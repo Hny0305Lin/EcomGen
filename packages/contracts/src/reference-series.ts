@@ -1,0 +1,92 @@
+import { Type, type Static } from "@sinclair/typebox";
+import type { ImageAspectRatio, StoryboardShotRole } from "./enums.js";
+
+export const SERIES_SOURCE_LABELS = {
+  PRODUCT: "商品照（角度未标注）", FRONT: "同款正面", BACK: "同款背面", DETAIL: "同款细节",
+  TRY_ON: "同款成人试穿 · 可参考模特", MODEL: "成人模特参考 · 已获授权", POSE: "姿态参考",
+  STYLE: "风格参考", LAYOUT: "版式参考",
+} as const;
+
+const SourceRole = Type.Union(Object.keys(SERIES_SOURCE_LABELS).map((role) => Type.Literal(role as keyof typeof SERIES_SOURCE_LABELS)));
+export type SeriesSourceRole = Static<typeof SourceRole>;
+export const isSeriesTruth = (role: SeriesSourceRole): boolean => role === "PRODUCT" || role === "FRONT" || role === "BACK" || role === "DETAIL" || role === "TRY_ON";
+
+const AssetId = Type.String({ format: "uuid" });
+const Coordinate = Type.Number({ minimum: 0, maximum: 1 });
+const HexColor = Type.String({ pattern: "^#[A-Fa-f0-9]{6}$" });
+const Source = Type.Object({ assetId: AssetId, role: SourceRole });
+const Evidence = Type.Object({
+  assetId: AssetId,
+  label: Type.String({ minLength: 1, maxLength: 28, pattern: "\\S" }),
+  x: Coordinate,
+  y: Coordinate,
+});
+export type SeriesEvidence = Static<typeof Evidence>;
+const Annotations = Type.Array(Evidence, { maxItems: 2 });
+
+export const ReferenceSeriesInput = Type.Object({
+  sources: Type.Array(Source, { minItems: 3, maxItems: 6 }),
+  evidence: Annotations,
+  autoGenerate: Type.Boolean(),
+  genericModel: Type.Boolean(),
+  family: Type.Union([Type.Literal("APPAREL"), Type.Literal("GENERAL")]),
+  shotIds: Type.Array(Type.String(), { minItems: 1, maxItems: 12, uniqueItems: true }),
+}, { $id: "#/components/schemas/ReferenceSeriesInput" });
+export type ReferenceSeriesInput = Static<typeof ReferenceSeriesInput>;
+
+export const SeriesShot = Type.Object({
+  planJobId: AssetId,
+  shotId: Type.String(),
+  intent: Type.String(),
+  execution: Type.Union([Type.Literal("SOURCE"), Type.Literal("GENERATE")]),
+  sourceId: Type.Optional(AssetId),
+  inputs: Type.Array(Source),
+  annotations: Annotations,
+  background: HexColor,
+  contentChannel: Type.Boolean(),
+  blocked: Type.Optional(Type.String()),
+}, { $id: "#/components/schemas/SeriesShot" });
+export type SeriesShot = Static<typeof SeriesShot>;
+export const SeriesAnnotations = Type.Array(Evidence, { maxItems: 2, $id: "#/components/schemas/SeriesAnnotations" });
+
+export interface SeriesShotDefinition {
+  id: string;
+  label: string;
+  intent: string;
+  template: string;
+  role: StoryboardShotRole;
+  ratio: ImageAspectRatio;
+  source?: "FRONT" | "BACK" | "MACRO" | "DETAIL_1" | "DETAIL_2" | "STRUCTURE";
+  model?: boolean;
+  content?: boolean;
+}
+
+/** 详情默认顺序与授权上限由 API、Worker、工作台共享。 */
+export const SERIES_SHOTS: readonly SeriesShotDefinition[] = [
+  { id: "half", label: "半身上身", intent: "首屏，腰部以上正面构图，展示上身局部和商品轮廓", template: "model-showcase", role: "HERO", ratio: "3:4", model: true },
+  { id: "front", label: "商品正面", intent: "正视，辨认正面轮廓和结构", template: "hero-image", role: "HERO", ratio: "3:4", source: "FRONT" },
+  { id: "back", label: "商品背面", intent: "背视，辨认背面覆盖和结构", template: "flat-lay", role: "DETAIL", ratio: "3:4", source: "BACK" },
+  { id: "full", label: "全身上身", intent: "完整站姿，保留头脚空间，展示整体比例", template: "try-on-virtual", role: "SCENE", ratio: "2:3", model: true },
+  { id: "macro", label: "材质微距", intent: "近看原图可辨认的材质与表面纹理", template: "detail-macro", role: "DETAIL", ratio: "4:3", source: "MACRO" },
+  { id: "detail-1", label: "细节说明一", intent: "呈现已标注的第一个可见部位", template: "detail-macro", role: "TRUST", ratio: "4:3", source: "DETAIL_1" },
+  { id: "detail-2", label: "细节说明二", intent: "呈现另一个独立、有图证的商品细节", template: "detail-macro", role: "VARIANT", ratio: "4:3", source: "DETAIL_2" },
+  { id: "structure", label: "结构标注与购买判断", intent: "显示已标注的结构，与购买相关的短标签指向其可见部位", template: "infographic", role: "CTA", ratio: "3:4", source: "STRUCTURE" },
+  { id: "selfie", label: "买家自拍风", intent: "手持自拍视角、近景和自然生活光，保留商品可读性", template: "ugc-style", role: "SCENE", ratio: "3:4", model: true, content: true },
+  { id: "phone", label: "手机摄影风上身", intent: "由他人手机拍摄的中远景和自然光，展示真实生活比例", template: "social-media", role: "SCENE", ratio: "3:4", model: true, content: true },
+  { id: "cover", label: "杂志封面风", intent: "编辑构图和有方向的光线，保留编辑留白", template: "magazine-editorial", role: "HERO", ratio: "3:4", model: true, content: true },
+  { id: "lifestyle", label: "使用场景", intent: "用类目适配的环境说明商品的可见使用方式", template: "lifestyle-scene", role: "SCENE", ratio: "4:3" },
+];
+
+export function defaultSeriesShotIds(family: ReferenceSeriesInput["family"]): string[] {
+  const general = ["front", "back", "lifestyle", "macro", "detail-1", "detail-2", "structure", "cover"];
+  return family === "APPAREL" ? SERIES_SHOTS.filter((shot) => shot.id !== "lifestyle").map((shot) => shot.id) : general;
+}
+
+/** 声明的能力优先；未知的兼容渠道保守使用单图。 */
+export function seriesImageInputLimit(model: { id: string; imageApiKind?: string | null; maxInputImages?: number }): number {
+  if (model.imageApiKind !== "gemini" && model.imageApiKind !== "openai_images") return 0;
+  if (model.maxInputImages !== undefined) return model.maxInputImages;
+  if (/^dall-e-3(?:$|[-_])/i.test(model.id)) return 0;
+  if (model.imageApiKind === "gemini" || /^gpt-image(?:$|[-_])/i.test(model.id)) return 6;
+  return 1;
+}

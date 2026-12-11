@@ -1,4 +1,4 @@
-import { App, Button, Form, Input, Select, Switch, Tooltip } from "antd";
+import { App, Button, Form, Input, InputNumber, Select, Switch, Tooltip } from "antd";
 import { CircleCheck, CircleX, ClipboardPaste, ListPlus, PlugZap, Plus, Trash2 } from "lucide-react";
 import { useState, type ClipboardEvent } from "react";
 
@@ -22,6 +22,7 @@ type SegmentationKindValue = SegmentationProtocolValue;
 
 interface ModelFormRow {
   id: string;
+  maxInputImages?: number;
   supportsVision: boolean;
   supportsThinking: boolean;
   supportsTools: boolean;
@@ -80,7 +81,8 @@ function toModelCapability(row: ModelFormRow): ModelCapability {
     // 分割与生图互斥：分割 kind 提交为 segmentationProtocol，其余按 imageApiKind
     ...(isSegmentationKind(row.kind)
       ? { imageApiKind: null, segmentationProtocol: row.kind }
-      : { imageApiKind: row.kind === "" ? null : row.kind }),
+      : { imageApiKind: row.kind === "" ? null : row.kind,
+          ...(row.kind && typeof row.maxInputImages === "number" ? { maxInputImages: row.maxInputImages } : {}) }),
   };
 }
 
@@ -114,6 +116,7 @@ export function ProviderFormView({ view, onDone }: Props) {
       apiKey: "",
       models: editing.models.map((m) => ({
         id: m.id,
+        maxInputImages: m.maxInputImages,
         supportsVision: m.supportsVision,
         supportsThinking: m.supportsThinking,
         supportsTools: m.supportsTools,
@@ -443,6 +446,11 @@ export function ProviderFormView({ view, onDone }: Props) {
                       onClick={() => remove(field.name)}
                     />
                   </div>
+                  {(kind === "gemini" || kind === "openai_images") && (
+                    <Form.Item name={[field.name, "maxInputImages"]} label="每次最多接收几张图" tooltip="包括商品图。留空按模型协议推断。0 表示仅支持文生图。">
+                      <InputNumber min={0} max={12} precision={0} placeholder="自动" />
+                    </Form.Item>
+                  )}
                   {kind === "" && (
                     <div className={styles.modelRowCaps}>
                       <span className={styles.capsLabel}>能力</span>

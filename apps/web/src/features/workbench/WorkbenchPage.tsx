@@ -11,6 +11,7 @@ import { completedViews, deriveView, parseView, type WorkbenchView } from "../..
 import { errorText } from "../../lib/errorText";
 import { loadSidebarCollapsed, saveSidebarCollapsed } from "../../lib/panelState";
 import { ResultsWorkspace } from "./ResultsWorkspace";
+import { ReferenceSeriesWorkspace } from "./ReferenceSeriesWorkspace";
 import { AssetsStage } from "./AssetsStage";
 import { SetupPanel } from "./SetupPanel";
 import { StoryboardStage } from "./StoryboardStage";
@@ -31,7 +32,14 @@ export function WorkbenchPage() {
   const project = useProject(projectId);
   useProjectEvents(projectId);
   const derived = project.data ? deriveView(project.data) : "setup";
+  const explicitView = searchParams.get("view") ?? searchParams.get("stage");
+  const isSeries = explicitView === "series" || (!explicitView && Boolean(project.data?.jobs.some((job) => job.referenceSeries)));
   const view = parseView(searchParams.get("view") ?? searchParams.get("stage"), derived);
+  const setSeriesBatch = (batch: string | null) => {
+    const params = new URLSearchParams({ view: "series" });
+    if (batch) params.set("batch", batch);
+    void navigate({ search: params.toString() }, { replace: isSeries && batch !== "new" });
+  };
   const done = useMemo(
     () => (project.data ? completedViews(project.data) : new Set<WorkbenchView>()),
     [project.data],
@@ -43,6 +51,7 @@ export function WorkbenchPage() {
     nextParams.set("view", next);
     nextParams.delete("stage");
     nextParams.delete("item");
+    nextParams.delete("batch");
     void navigate(`/projects/${projectId}?${nextParams.toString()}`, { replace: true });
   };
 
@@ -72,6 +81,14 @@ export function WorkbenchPage() {
   }
 
   const detail = project.data;
+  const seriesItemIds = new Set(detail.items.filter((item) => item.series).map((item) => item.id));
+  const ordinaryDetail = {
+    ...detail,
+    storyboard: detail.items.some((item) => item.series && item.storyboardVersion === detail.storyboard?.version) ? null : detail.storyboard,
+    items: detail.items.filter((item) => !item.series),
+    jobs: detail.jobs.filter((job) => !job.referenceSeries && !seriesItemIds.has(job.storyboardItemId ?? "")),
+    outputs: detail.outputs.filter((output) => !seriesItemIds.has(output.storyboardItemId)),
+  };
 
   return (
     <div className={styles.page}>
@@ -99,7 +116,7 @@ export function WorkbenchPage() {
             </button>
           </Tooltip>
         }
-        center={<StageBar current={view} completed={done} onChange={setView} />}
+        center={<StageBar current={isSeries ? undefined : view} completed={done} onChange={setView} />}
         settingsOpen={settingsOpen}
         onSettingsOpenChange={setSettingsOpen}
       />
@@ -123,7 +140,11 @@ export function WorkbenchPage() {
           )}
         </aside>
         <main className={styles.preview}>
-          {view === "setup" ? (
+          <div className={styles.previewHeader}>
+            <Button type={isSeries ? "primary" : "default"} onClick={() => setSeriesBatch(null)}>参考图生成系列图</Button>
+          </div>
+          {isSeries ? <ReferenceSeriesWorkspace detail={detail} batchId={searchParams.get("batch")} onBatch={setSeriesBatch} /> : null}
+          {!isSeries && view === "setup" ? (
             <div className={styles.setupPreview}>
               <div className={styles.previewHeader}>
                 <p className={styles.eyebrow}>素材</p>
@@ -132,8 +153,8 @@ export function WorkbenchPage() {
               <AssetsStage detail={detail} compact={false} />
             </div>
           ) : null}
-          {view === "storyboard" ? <StoryboardStage detail={detail} onGenerated={() => setView("results")} /> : null}
-          {view === "results" ? <ResultsWorkspace detail={detail} /> : null}
+          {!isSeries && view === "storyboard" ? <StoryboardStage detail={ordinaryDetail} onGenerated={() => setView("results")} /> : null}
+          {!isSeries && view === "results" ? <ResultsWorkspace detail={ordinaryDetail} /> : null}
         </main>
       </div>
     </div>

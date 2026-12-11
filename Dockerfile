@@ -15,6 +15,10 @@ RUN pnpm build
 FROM node:22-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production
+# Worker 在长图和切片中栅格化中文商品标注。
+RUN apt-get -o Acquire::Retries=5 update \
+ && apt-get -o Acquire::Retries=5 install -y --no-install-recommends fontconfig fonts-noto-cjk \
+ && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app /app
 EXPOSE 8787
 CMD ["node", "apps/api/dist/server.js"]

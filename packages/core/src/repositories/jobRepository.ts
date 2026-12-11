@@ -11,6 +11,7 @@ export interface JobRecord {
   /** 全局套图反推任务不绑定项目，projectId 为 null。 */
   projectId: string | null;
   storyboardItemId: string | null;
+  referenceSeries?: boolean;
   type: JobType;
   status: JobStatus;
   progress: number;
@@ -69,7 +70,7 @@ export class JobRepository {
   public constructor(private readonly db: SqliteDatabase) { }
 
   public createJob(input: Omit<JobRecord, "createdAt" | "updatedAt" | "progress" | "status" | "retryable" | "providerTaskId" | "error" | "requestFingerprint" | "providerId" | "modelId" | "estimatedCost" | "actualCost" | "cancelRequested" | "progressDetail"> & Partial<Pick<JobRecord, "status" | "progress" | "retryable" | "providerTaskId" | "error" | "requestFingerprint" | "providerId" | "modelId" | "estimatedCost" | "actualCost" | "cancelRequested" | "progressDetail">>): JobRecord {
-    const record: JobRecord = { ...input, status: input.status ?? "QUEUED", progress: input.progress ?? 0, retryable: input.retryable ?? true, requestFingerprint: input.requestFingerprint ?? null, providerId: input.providerId ?? null, modelId: input.modelId ?? null, estimatedCost: input.estimatedCost ?? null, actualCost: input.actualCost ?? null, cancelRequested: input.cancelRequested ?? false, providerTaskId: input.providerTaskId ?? null, error: input.error ?? null, progressDetail: input.progressDetail ?? null, createdAt: now(), updatedAt: now() };
+    const record: JobRecord = { ...input, status: input.status ?? "QUEUED", progress: input.progress ?? 0, retryable: input.retryable ?? true, requestFingerprint: input.requestFingerprint ?? null, providerId: input.providerId ?? null, modelId: input.modelId ?? null, estimatedCost: input.estimatedCost ?? null, actualCost: input.actualCost ?? null, cancelRequested: input.cancelRequested ?? false, providerTaskId: input.providerTaskId ?? null, error: input.error ?? null, referenceSeries: input.type === "PLAN" && Boolean(input.input.referenceSeries), progressDetail: input.progressDetail ?? null, createdAt: now(), updatedAt: now() };
     this.db.prepare(`INSERT INTO jobs (id,project_id,storyboard_item_id,type,status,progress,retryable,input_json,request_fingerprint,provider_id,model_id,estimated_cost_json,actual_cost_json,cancel_requested,provider_task_id,error_json,created_at,updated_at)
       VALUES (@id,@projectId,@storyboardItemId,@type,@status,@progress,@retryable,@input,@requestFingerprint,@providerId,@modelId,@estimatedCost,@actualCost,@cancelRequested,@providerTaskId,@error,@createdAt,@updatedAt)`).run({ ...record, retryable: record.retryable ? 1 : 0, cancelRequested: record.cancelRequested ? 1 : 0, input: json(record.input), estimatedCost: record.estimatedCost ? json(record.estimatedCost) : null, actualCost: record.actualCost ? json(record.actualCost) : null, error: record.error ? json(record.error) : null }); return record;
   }
@@ -105,6 +106,16 @@ export class JobRepository {
         this.db.prepare("UPDATE draft_slots SET status='QUEUED',error_json=NULL,updated_at=? WHERE job_id=? AND status='RUNNING'").run(updatedAt, row.id);
       }
       for (const row of unverifiable) {
+        const input = parse<JobRecord["input"]>(row.input_json);
+        if (input.series || input.referenceSeries) {
+          this.db.prepare("UPDATE jobs SET error_json=? WHERE id=?").run(
+            JSON.stringify({ message: "外部 Provider 请求结果未知，已停止自动重试以避免重复计费" }), row.id);
+        }
+        if (row.storyboard_item_id && input.series) {
+          this.db.prepare(`UPDATE storyboard_items SET status=CASE WHEN EXISTS (
+            SELECT 1 FROM outputs WHERE storyboard_item_id=storyboard_items.id
+          ) THEN 'GENERATED' ELSE 'CONFIRMED' END, updated_at=? WHERE id=?`).run(updatedAt, row.storyboard_item_id);
+        }
         this.db.prepare("UPDATE layer_plans SET status='FAILED',error_json=?,updated_at=? WHERE job_id=?").run(unknownMessage, updatedAt, row.id);
         // 已写出 PSD 的导出记录是完成事实的持久化证据：Job 崩溃在终态写入前也不改判它，PSD 与图层文件仍然可下载。
         this.db.prepare("UPDATE layer_exports SET status='FAILED',error_json=?,updated_at=? WHERE job_id=? AND psd_storage_path IS NULL").run(unknownMessage, updatedAt, row.id);
@@ -114,6 +125,10 @@ export class JobRepository {
     });
     write();
     return recovered.map((row) => mapJob({ ...row, status: "QUEUED", progress: 0, cancel_requested: 0 }));
+  }
+  public listPendingSeriesJobs(): JobRecord[] {
+    const rows = this.db.prepare("SELECT * FROM jobs WHERE status='QUEUED' AND ((type='PLAN' AND json_type(input_json, '$.referenceSeries')='object') OR (type='GENERATE' AND json_type(input_json, '$.series')='object'))").all() as Row[];
+    return rows.map(mapJob);
   }
   public listJobs(projectId: string): JobRecord[] { return (this.db.prepare("SELECT * FROM jobs WHERE project_id=? ORDER BY created_at DESC").all(projectId) as Row[]).map(mapJob); }
   /** 全局套图反推任务不绑定项目，无法走 listJobs；按 type 倒序取最近若干条供「最近反推」列表使用。 */
@@ -161,7 +176,7 @@ export class JobRepository {
   public listWebResearchAttempts(jobId: string): WebResearchAttemptRecord[] { return (this.db.prepare("SELECT * FROM web_research_attempts WHERE job_id=? ORDER BY rowid").all(jobId) as Row[]).map(mapWebResearchAttempt); }
 }
 
-function mapJob(row: Row): JobRecord { return { id: String(row.id), projectId: row.project_id == null ? null : String(row.project_id), storyboardItemId: row.storyboard_item_id ? String(row.storyboard_item_id) : null, type: row.type as JobType, status: row.status as JobStatus, progress: Number(row.progress), retryable: Boolean(row.retryable), input: parse(row.input_json), requestFingerprint: row.request_fingerprint ? String(row.request_fingerprint) : null, providerId: row.provider_id ? String(row.provider_id) : null, modelId: row.model_id ? String(row.model_id) : null, estimatedCost: row.estimated_cost_json ? parse(row.estimated_cost_json) : null, actualCost: row.actual_cost_json ? parse(row.actual_cost_json) : null, cancelRequested: Boolean(row.cancel_requested), providerTaskId: row.provider_task_id ? String(row.provider_task_id) : null, error: row.error_json ? parse(row.error_json) : null, progressDetail: row.progress_detail_json ? parse(row.progress_detail_json) : null, createdAt: String(row.created_at), updatedAt: String(row.updated_at) }; }
+function mapJob(row: Row): JobRecord { const input = parse<Record<string, unknown>>(row.input_json); return { referenceSeries: row.type === "PLAN" && Boolean(input.referenceSeries), id: String(row.id), projectId: row.project_id == null ? null : String(row.project_id), storyboardItemId: row.storyboard_item_id ? String(row.storyboard_item_id) : null, type: row.type as JobType, status: row.status as JobStatus, progress: Number(row.progress), retryable: Boolean(row.retryable), input, requestFingerprint: row.request_fingerprint ? String(row.request_fingerprint) : null, providerId: row.provider_id ? String(row.provider_id) : null, modelId: row.model_id ? String(row.model_id) : null, estimatedCost: row.estimated_cost_json ? parse(row.estimated_cost_json) : null, actualCost: row.actual_cost_json ? parse(row.actual_cost_json) : null, cancelRequested: Boolean(row.cancel_requested), providerTaskId: row.provider_task_id ? String(row.provider_task_id) : null, error: row.error_json ? parse(row.error_json) : null, progressDetail: row.progress_detail_json ? parse(row.progress_detail_json) : null, createdAt: String(row.created_at), updatedAt: String(row.updated_at) }; }
 function mapCopywritingResult(row: Row): CopywritingResultRecord { return { jobId: String(row.job_id), projectId: String(row.project_id), target: row.target as CopywritingTarget, content: String(row.content), createdAt: String(row.created_at) }; }
 function mapWebResearchAudit(row: Row): WebResearchAuditRecord { return { jobId: String(row.job_id), availability: row.availability as WebResearchAvailability, invocationCount: Number(row.invocation_count), successfulAttemptCount: Number(row.successful_attempt_count), failedAttemptCount: Number(row.failed_attempt_count), createdAt: String(row.created_at), updatedAt: String(row.updated_at) }; }
 function mapWebResearchAttempt(row: Row): WebResearchAttemptRecord { return { id: String(row.id), jobId: String(row.job_id), query: String(row.query), sourceId: String(row.source_id), sourceName: String(row.source_name), sourceKind: String(row.source_kind), status: row.status as WebResearchAttemptStatus, resultCount: Number(row.result_count), errorMessage: row.error_message ? String(row.error_message) : null, createdAt: String(row.created_at) }; }

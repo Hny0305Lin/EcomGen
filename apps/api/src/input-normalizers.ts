@@ -94,6 +94,7 @@ export function normalizeModels(value: unknown): ModelDefinition[] {
     return {
       id: readText(entry.id, `models[${index}].id`),
       supportsVision: Boolean(entry.supportsVision),
+      ...(typeof entry.maxInputImages === "number" ? { maxInputImages: entry.maxInputImages } : {}),
       supportsThinking: Boolean(entry.supportsThinking),
       supportsTools: Boolean(entry.supportsTools),
       supportsStructuredOutput: Boolean(entry.supportsStructuredOutput),

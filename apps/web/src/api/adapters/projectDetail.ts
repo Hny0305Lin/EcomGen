@@ -140,8 +140,12 @@ function adaptOutput(raw: unknown): Output | null {
         ? (raw.generationSnapshot.aspectRatio as ImageAspectRatio)
         : undefined,
       size: asString(raw.generationSnapshot.size),
+      providerId: asString(raw.generationSnapshot.providerId),
+      modelId: asString(raw.generationSnapshot.modelId),
       candidateIndex: asNumber(raw.generationSnapshot.candidateIndex),
       revision: asString(raw.generationSnapshot.revision),
+      compiledPrompt: asString(raw.generationSnapshot.compiledPrompt),
+      series: isRecord(raw.generationSnapshot.series) ? raw.generationSnapshot.series as NonNullable<Output["generationSnapshot"]>["series"] : undefined,
     }
     : null;
   return {
@@ -154,6 +158,8 @@ function adaptOutput(raw: unknown): Output | null {
     generationBatchId: asString(raw.generationBatchId) ?? null,
     generationSnapshot: snapshot,
     storagePath: asString(raw.storagePath),
+    width: asNumber(raw.width),
+    height: asNumber(raw.height),
     parentOutputId: asString(raw.parentOutputId) ?? null,
     rootOutputId: asString(raw.rootOutputId) ?? null,
     editSessionId: asString(raw.editSessionId) ?? null,
@@ -235,6 +241,7 @@ export function adaptJob(raw: unknown): Job | null {
     progress,
     retryable: raw.retryable === true,
     storyboardItemId: asString(raw.storyboardItemId) ?? null,
+    referenceSeries: raw.referenceSeries === true,
     createdAt,
     updatedAt: asString(raw.updatedAt),
     requestFingerprint: asString(raw.requestFingerprint) ?? null,
@@ -290,7 +297,10 @@ export function adaptStoryboardItem(raw: unknown): StoryboardItem | null {
     mode,
     status,
     promptInstruction,
+    compiledPrompt: asString(raw.compiledPrompt) ?? null,
     factClaims: asStringArray(raw.factClaims),
+    series: isRecord(raw.series) ? raw.series as StoryboardItem["series"] : null,
+    storyboardVersion: asNumber(raw.storyboardVersion),
     riskFlags: asStringArray(raw.riskFlags),
   };
 }

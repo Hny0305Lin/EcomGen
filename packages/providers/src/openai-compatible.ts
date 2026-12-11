@@ -13,6 +13,8 @@ export interface ImageGenerationInput {
   prompt: string;
   /** 同一业务执行重试时保持不变，供兼容 Provider 去重。 */
   idempotencyKey?: string;
+  /** 兼容渠道无法保证去重时，由调用方禁止自动重发已提交的调用。 */
+  disableTransientRetry?: boolean;
   size?: string;
   /** Gemini 使用的输出宽高比；OpenAI Images 适配器不读取此字段。 */
   imageAspectRatio?: string;
@@ -180,7 +182,7 @@ export class OpenAiCompatibleImageProvider {
       ...(input.outputFormat ? { output_format: input.outputFormat } : {}),
       ...(input.watermark !== undefined ? { watermark: input.watermark } : {}),
       n: 1
-    }), input.signal);
+    }), input.signal, input.disableTransientRetry);
     return this.readImageResponse(response, input.signal);
   }
 
@@ -225,14 +227,15 @@ export class OpenAiCompatibleImageProvider {
       form.append("image", new Blob([new Uint8Array(image.data)], { type: image.mimeType }), image.filename);
     }
     if (input.mask) form.append("mask", new Blob([new Uint8Array(input.mask.data)], { type: input.mask.mimeType }), input.mask.filename);
-    const response = await this.postWithRetry(new URL("images/edits", this.baseUrl()), this.headers(input.idempotencyKey ? { "Idempotency-Key": input.idempotencyKey } : {}), form, input.signal);
+    const response = await this.postWithRetry(new URL("images/edits", this.baseUrl()), this.headers(input.idempotencyKey ? { "Idempotency-Key": input.idempotencyKey } : {}), form, input.signal, input.disableTransientRetry);
     return this.readImageResponse(response, input.signal);
   }
 
-  /** 带一次瞬时错误重试的生图请求；幂等键由调用方提供，重试不会产生重复产物。 */
-  private async postWithRetry(url: URL, headers: Record<string, string>, body: BodyInit, cancel?: AbortSignal): Promise<Response> {
+  /** 兼容渠道的常规请求可按原策略对瞬时故障重试，需由上游实现幂等键去重。 */
+  private async postWithRetry(url: URL, headers: Record<string, string>, body: BodyInit, cancel?: AbortSignal, disableTransientRetry = false): Promise<Response> {
     let lastError: unknown;
-    for (let attempt = 0; attempt <= IMAGE_REQUEST_RETRIES; attempt += 1) {
+    const retries = disableTransientRetry ? 0 : IMAGE_REQUEST_RETRIES;
+    for (let attempt = 0; attempt <= retries; attempt += 1) {
       try {
         const response = await fetch(url, {
           method: "POST",
@@ -240,13 +243,13 @@ export class OpenAiCompatibleImageProvider {
           body,
           signal: requestSignal(cancel, imageRequestTimeoutMs())
         });
-        if (response.ok || !RETRYABLE_IMAGE_STATUS.has(response.status) || attempt === IMAGE_REQUEST_RETRIES) return response;
+        if (response.ok || !RETRYABLE_IMAGE_STATUS.has(response.status) || attempt === retries) return response;
         lastError = new ProviderError(await response.text(), response.status);
       } catch (error) {
         lastError = error;
         // 取消不是瞬时故障：重试会再发一次已计费的生成请求。
         if (cancel?.aborted) throw error;
-        if (!isTransientImageRequestError(error) || attempt === IMAGE_REQUEST_RETRIES) throw error;
+        if (!isTransientImageRequestError(error) || attempt === retries) throw error;
       }
     }
     throw lastError instanceof Error ? lastError : new ProviderError(String(lastError), 502);

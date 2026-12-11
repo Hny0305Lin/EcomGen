@@ -51,6 +51,7 @@ import {
   verifyModel,
   writeThumbnail,
 } from "../helpers.js";
+import { prepareReferenceSeries } from "../reference-series.js";
 import { parseBody } from "../http-input.js";
 import {
   enumArray,
@@ -281,6 +282,12 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
   });
   app.post("/api/v1/projects/:projectId/planning-jobs", async (request, reply) => {
     const projectId = parameter(request, "projectId"); const project = repository.getProject(projectId); if (!project) missing("project", projectId); const body = parseBody(CreatePlanningJobInput, request.body ?? {});
+    if (body.referenceSeries) {
+      const instruction = readText(body.userInstruction, "userInstruction");
+      const { job, reused } = prepareReferenceSeries(ctx, project, body.referenceSeries, instruction, request.headers["idempotency-key"] ?? null);
+      if (!reused) await enqueueOrMarkFailed(job, "plan");
+      return reply.code(reused && job.status !== "QUEUED" && job.status !== "RUNNING" ? 200 : 202).send(job);
+    }
     if (project.defaultMode === "PIXEL_PROTECTED" && !repository.listAssets(projectId).some((asset) => asset.role === "PRODUCT_TRUTH" && asset.mimeType.startsWith("image/"))) {
       throw new ApiError(400, "VALIDATION_ERROR", "PIXEL_PROTECTED planning requires at least one PRODUCT_TRUTH image");
     }

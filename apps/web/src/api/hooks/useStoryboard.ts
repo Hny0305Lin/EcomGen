@@ -62,11 +62,11 @@ export function useDeleteStoryboardItem(projectId: string) {
 export function useConfirmStoryboard(projectId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (version: number) => {
+    mutationFn: async (selection: number | { version: number; generationBatchId: string }) => {
       const raw = await unwrap(
         api.POST("/projects/{projectId}/storyboard/confirm", {
           params: { path: { projectId } },
-          body: { version },
+          body: typeof selection === "number" ? { version: selection } : selection,
         }),
       );
       const storyboard = adaptStoryboard(raw);

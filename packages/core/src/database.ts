@@ -887,6 +887,9 @@ function migrate(database: SqliteDatabase): void {
   database.exec("CREATE INDEX IF NOT EXISTS idx_outputs_hash ON outputs(hash)");
   // 每个模特至多一张选定定妆照：先清后设的切换写法在事务内满足该唯一约束。
   database.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_model_portraits_selected ON model_portraits(model_id) WHERE selected = 1");
+  if (!columnNames(database, "storyboard_items").has("series_json")) {
+    database.exec("ALTER TABLE storyboard_items ADD COLUMN series_json TEXT");
+  }
   backfillModelSpecDimensions(database);
 }
 

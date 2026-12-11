@@ -4,7 +4,7 @@ import { VIEW_META, VIEWS, type WorkbenchView } from "../lib/stages";
 import styles from "./StageBar.module.css";
 
 interface Props {
-  current: WorkbenchView;
+  current: WorkbenchView | undefined;
   completed: ReadonlySet<WorkbenchView>;
   onChange: (view: WorkbenchView) => void;
 }

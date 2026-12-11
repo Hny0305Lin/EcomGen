@@ -3,6 +3,7 @@ import type {
   ImageAspectRatio,
   ImageResolution,
   StoryboardMode,
+  SeriesShot,
   StoryboardShotRole,
 } from "@ecomgen/contracts";
 import type { SqliteDatabase } from "../database.js";
@@ -39,6 +40,7 @@ export interface StoryboardItemRecord {
   compiledPrompt: string | null;
   factClaims: string[];
   riskFlags: string[];
+  series?: SeriesShot | null;
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
@@ -53,13 +55,15 @@ export class StoryboardRepository {
     const project = this.projects.getProject(projectId);
     if (!project) throw new Error(`Project not found for storyboard ${projectId}`);
     const previous = this.getStoryboard(projectId);
-    const storyboard: StoryboardRecord = { projectId, version: (previous?.version ?? 0) + 1, status, campaignStyleLock, createdAt: previous?.createdAt ?? now(), updatedAt: now() };
+    const lastItem = this.db.prepare("SELECT MAX(storyboard_version) AS version FROM storyboard_items WHERE project_id=?").get(projectId) as { version: number | null };
+    const series = items.length > 0 && items.every((item) => Boolean(item.series));
+    const storyboard: StoryboardRecord = { projectId, version: Math.max(previous?.version ?? 0, lastItem.version ?? 0) + 1, status, campaignStyleLock, createdAt: previous?.createdAt ?? now(), updatedAt: now() };
     const write = this.db.transaction(() => {
-      this.db.prepare(`INSERT INTO storyboards (project_id,version,status,campaign_style_lock,created_at,updated_at) VALUES (@projectId,@version,@status,@campaignStyleLock,@createdAt,@updatedAt)
+      if (!series) this.db.prepare(`INSERT INTO storyboards (project_id,version,status,campaign_style_lock,created_at,updated_at) VALUES (@projectId,@version,@status,@campaignStyleLock,@createdAt,@updatedAt)
         ON CONFLICT(project_id) DO UPDATE SET version=excluded.version,status=excluded.status,campaign_style_lock=excluded.campaign_style_lock,updated_at=excluded.updated_at`).run(storyboard);
       const sortOffset = Number((this.db.prepare("SELECT COALESCE(MAX(sort_order), -1) AS value FROM storyboard_items WHERE project_id=?").get(projectId) as { value: number }).value) + 1;
-      const insert = this.db.prepare(`INSERT INTO storyboard_items (id,project_id,storyboard_version,asset_type,display_name,shot_role,template_variant,candidate_count,image_provider_id,image_model_id,image_resolution,image_aspect_ratio,referenced_assets_json,mode,status,prompt_instruction,compiled_prompt,fact_claims_json,risk_flags_json,sort_order,created_at,updated_at)
-        VALUES (@id,@projectId,@storyboardVersion,@assetType,@displayName,@shotRole,@templateVariant,@candidateCount,@imageProviderId,@imageModelId,@imageResolution,@imageAspectRatio,@referencedAssets,@mode,@status,@promptInstruction,@compiledPrompt,@factClaims,@riskFlags,@sortOrder,@createdAt,@updatedAt)`);
+      const insert = this.db.prepare(`INSERT INTO storyboard_items (id,project_id,storyboard_version,asset_type,display_name,shot_role,template_variant,candidate_count,image_provider_id,image_model_id,image_resolution,image_aspect_ratio,referenced_assets_json,mode,status,prompt_instruction,compiled_prompt,fact_claims_json,risk_flags_json,series_json,sort_order,created_at,updated_at)
+        VALUES (@id,@projectId,@storyboardVersion,@assetType,@displayName,@shotRole,@templateVariant,@candidateCount,@imageProviderId,@imageModelId,@imageResolution,@imageAspectRatio,@referencedAssets,@mode,@status,@promptInstruction,@compiledPrompt,@factClaims,@riskFlags,@series,@sortOrder,@createdAt,@updatedAt)`);
       items.forEach((item, index) => insert.run({
         ...item,
         shotRole: item.shotRole ?? null,
@@ -74,6 +78,7 @@ export class StoryboardRepository {
         referencedAssets: json(item.referencedAssets),
         factClaims: json(item.factClaims),
         riskFlags: json(item.riskFlags),
+        series: item.series ? json(item.series) : null,
         createdAt: storyboard.updatedAt,
         updatedAt: storyboard.updatedAt
       }));
@@ -87,17 +92,17 @@ export class StoryboardRepository {
     this.db.prepare("DELETE FROM storyboard_items WHERE id=?").run(id);
     return mapStoryboardItem(row as Row);
   }
-  public updateStoryboardItem(id: string, patch: Partial<Pick<StoryboardItemRecord, "assetType" | "displayName" | "templateVariant" | "candidateCount" | "imageProviderId" | "imageModelId" | "imageResolution" | "imageAspectRatio" | "referencedAssets" | "mode" | "promptInstruction" | "compiledPrompt" | "status" | "sortOrder" | "factClaims" | "riskFlags">>): StoryboardItemRecord | undefined {
+  public updateStoryboardItem(id: string, patch: Partial<Pick<StoryboardItemRecord, "assetType" | "displayName" | "templateVariant" | "candidateCount" | "imageProviderId" | "imageModelId" | "imageResolution" | "imageAspectRatio" | "referencedAssets" | "mode" | "promptInstruction" | "compiledPrompt" | "status" | "sortOrder" | "factClaims" | "riskFlags" | "series">>): StoryboardItemRecord | undefined {
     const current = this.getStoryboardItem(id); if (!current) return undefined; const next = { ...current, ...patch, updatedAt: now() };
-    this.db.prepare(`UPDATE storyboard_items SET asset_type=@assetType,display_name=@displayName,template_variant=@templateVariant,candidate_count=@candidateCount,image_provider_id=@imageProviderId,image_model_id=@imageModelId,image_resolution=@imageResolution,image_aspect_ratio=@imageAspectRatio,referenced_assets_json=@referencedAssets,mode=@mode,status=@status,prompt_instruction=@promptInstruction,compiled_prompt=@compiledPrompt,fact_claims_json=@factClaims,risk_flags_json=@riskFlags,sort_order=@sortOrder,updated_at=@updatedAt WHERE id=@id`)
-      .run({ ...next, referencedAssets: json(next.referencedAssets), factClaims: json(next.factClaims), riskFlags: json(next.riskFlags) }); return next;
+    this.db.prepare(`UPDATE storyboard_items SET asset_type=@assetType,display_name=@displayName,template_variant=@templateVariant,candidate_count=@candidateCount,image_provider_id=@imageProviderId,image_model_id=@imageModelId,image_resolution=@imageResolution,image_aspect_ratio=@imageAspectRatio,referenced_assets_json=@referencedAssets,mode=@mode,status=@status,prompt_instruction=@promptInstruction,compiled_prompt=@compiledPrompt,fact_claims_json=@factClaims,risk_flags_json=@riskFlags,series_json=@series,sort_order=@sortOrder,updated_at=@updatedAt WHERE id=@id`)
+      .run({ ...next, referencedAssets: json(next.referencedAssets), factClaims: json(next.factClaims), riskFlags: json(next.riskFlags), series: next.series ? json(next.series) : null }); return next;
   }
   public confirmStoryboard(projectId: string): StoryboardRecord | undefined {
     const current = this.getStoryboard(projectId); if (!current) return undefined;
     const updatedAt = now();
     const write = this.db.transaction(() => {
       this.db.prepare("UPDATE storyboards SET status='CONFIRMED',updated_at=? WHERE project_id=?").run(updatedAt, projectId);
-      this.db.prepare("UPDATE storyboard_items SET status='CONFIRMED',updated_at=? WHERE project_id=? AND status='DRAFT'").run(updatedAt, projectId);
+      this.db.prepare("UPDATE storyboard_items SET status='CONFIRMED',updated_at=? WHERE project_id=? AND status='DRAFT' AND series_json IS NULL").run(updatedAt, projectId);
     });
     write(); return this.getStoryboard(projectId);
   }
@@ -125,6 +130,7 @@ function mapStoryboardItem(row: Row): StoryboardItemRecord {
     compiledPrompt: row.compiled_prompt ? String(row.compiled_prompt) : null,
     factClaims: parse(row.fact_claims_json),
     riskFlags: parse(row.risk_flags_json),
+    series: row.series_json ? parse<SeriesShot>(row.series_json) : null,
     sortOrder: Number(row.sort_order),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at)

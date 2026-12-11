@@ -1754,6 +1754,59 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ReferenceSeriesInput: {
+            sources: {
+                /** Format: uuid */
+                assetId: string;
+                /** @enum {string} */
+                role: "PRODUCT" | "FRONT" | "BACK" | "DETAIL" | "TRY_ON" | "MODEL" | "POSE" | "STYLE" | "LAYOUT";
+            }[];
+            evidence: {
+                /** Format: uuid */
+                assetId: string;
+                label: string;
+                x: number;
+                y: number;
+            }[];
+            autoGenerate: boolean;
+            genericModel: boolean;
+            /** @enum {string} */
+            family: "APPAREL" | "GENERAL";
+            shotIds: string[];
+        };
+        SeriesAnnotations: {
+            /** Format: uuid */
+            assetId: string;
+            label: string;
+            x: number;
+            y: number;
+        }[];
+        SeriesShot: {
+            /** Format: uuid */
+            planJobId: string;
+            shotId: string;
+            intent: string;
+            /** @enum {string} */
+            execution: "SOURCE" | "GENERATE";
+            /** Format: uuid */
+            sourceId?: string;
+            inputs: {
+                /** Format: uuid */
+                assetId: string;
+                /** @enum {string} */
+                role: "PRODUCT" | "FRONT" | "BACK" | "DETAIL" | "TRY_ON" | "MODEL" | "POSE" | "STYLE" | "LAYOUT";
+            }[];
+            annotations: {
+                /** Format: uuid */
+                assetId: string;
+                label: string;
+                x: number;
+                y: number;
+            }[];
+            background: string;
+            contentChannel: boolean;
+            blocked?: string;
+        };
         /** @enum {string} */
         PlatformTarget: "TAOBAO" | "JD" | "PDD" | "DOUYIN" | "AMAZON" | "SHOPIFY";
         /** @enum {string} */
@@ -1822,6 +1875,7 @@ export interface components {
             data: unknown;
         };
         ModelCapabilities: {
+            maxInputImages?: number;
             supportsVision: boolean;
             supportsThinking: boolean;
             supportsTools: boolean;
@@ -1836,6 +1890,7 @@ export interface components {
         ModelDefinition: {
             id: string;
         } & {
+            maxInputImages?: number;
             supportsVision: boolean;
             supportsThinking: boolean;
             supportsTools: boolean;
@@ -1892,6 +1947,7 @@ export interface components {
             longImage?: components["schemas"]["LongImageExportConfig"];
         };
         CreatePlanningJobInput: {
+            referenceSeries?: components["schemas"]["ReferenceSeriesInput"];
             planningMode?: components["schemas"]["PlanningMode"];
             requestedTypes?: string[];
             /** @description 套图分镜 assetType 列表（<suiteId>::<shotId>，仅手动规划使用）；每个分镜生成一条分镜，可与 requestedTypes 混选。 */
@@ -2175,6 +2231,7 @@ export interface components {
             webResearchAvailable: boolean;
         };
         Job: {
+            referenceSeries?: boolean;
             /** Format: uuid */
             id: string;
             type: components["schemas"]["JobType"];
@@ -2320,6 +2377,7 @@ export interface components {
         };
         ModelCapability: {
             id: string;
+            maxInputImages?: number;
             supportsVision: boolean;
             supportsThinking: boolean;
             supportsTools: boolean;
@@ -2345,6 +2403,8 @@ export interface components {
             jobId: string;
             /** @description Content hash of the image; addresses the 512px webp thumbnail at GET /files/thumbnails/{hash}. */
             hash: string;
+            width?: number | null;
+            height?: number | null;
             candidateIndex?: number;
             generationSnapshot?: {
                 /** Format: uuid */
@@ -2359,6 +2419,11 @@ export interface components {
                 outputFormat?: components["schemas"]["ImageOutputFormat"];
                 candidateIndex?: number;
                 revision?: string;
+                compiledPrompt?: string;
+                series?: components["schemas"]["SeriesShot"];
+                assetHashes?: {
+                    [key: string]: string;
+                };
             } | null;
             url?: string;
             storagePath?: string;
@@ -2514,6 +2579,8 @@ export interface components {
             items: components["schemas"]["StoryboardItem"][];
         };
         StoryboardItem: {
+            storyboardVersion?: number;
+            series?: components["schemas"]["SeriesShot"] | null;
             /** Format: uuid */
             id: string;
             /** @description Immutable ecom-details-image template ID; it cannot be changed after planning. */
@@ -2535,6 +2602,7 @@ export interface components {
             status: "DRAFT" | "CONFIRMED" | "GENERATING" | "GENERATED";
             /** @description Final image-generation prompt produced by Pi Agent. Must instruct the image model to preserve exact product identity. Worker prefixes selected image roles in their actual request order before sending it to the image model. */
             promptInstruction: string;
+            compiledPrompt?: string | null;
             factClaims?: string[];
             riskFlags: string[];
         };
@@ -2607,6 +2675,7 @@ export interface components {
             enabled?: boolean;
         };
         UpdateStoryboardItemInput: {
+            seriesAnnotations?: components["schemas"]["SeriesAnnotations"];
             /** @description Immutable ecom-details-image template ID; it cannot be changed after planning. */
             assetType?: string;
             displayName?: string;
@@ -2667,6 +2736,8 @@ export interface components {
             turn: components["schemas"]["EditTurn"];
         };
         ConfirmStoryboardInput: {
+            /** Format: uuid */
+            generationBatchId?: string;
             /** @description The storyboard version the client confirmed; must match the current version or the request is rejected with 409. */
             version: number;
         };

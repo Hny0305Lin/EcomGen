@@ -2442,6 +2442,195 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
   schemas:
+    ReferenceSeriesInput:
+      type: object
+      required:
+        - sources
+        - evidence
+        - autoGenerate
+        - genericModel
+        - family
+        - shotIds
+      properties:
+        sources:
+          minItems: 3
+          maxItems: 6
+          type: array
+          items:
+            type: object
+            required:
+              - assetId
+              - role
+            properties:
+              assetId:
+                format: uuid
+                type: string
+              role:
+                type: string
+                enum:
+                  - PRODUCT
+                  - FRONT
+                  - BACK
+                  - DETAIL
+                  - TRY_ON
+                  - MODEL
+                  - POSE
+                  - STYLE
+                  - LAYOUT
+        evidence:
+          maxItems: 2
+          type: array
+          items:
+            type: object
+            required:
+              - assetId
+              - label
+              - x
+              - y
+            properties:
+              assetId:
+                format: uuid
+                type: string
+              label:
+                minLength: 1
+                maxLength: 28
+                pattern: \S
+                type: string
+              x:
+                minimum: 0
+                maximum: 1
+                type: number
+              y:
+                minimum: 0
+                maximum: 1
+                type: number
+        autoGenerate:
+          type: boolean
+        genericModel:
+          type: boolean
+        family:
+          type: string
+          enum:
+            - APPAREL
+            - GENERAL
+        shotIds:
+          minItems: 1
+          maxItems: 12
+          uniqueItems: true
+          type: array
+          items:
+            type: string
+    SeriesAnnotations:
+      maxItems: 2
+      type: array
+      items:
+        type: object
+        required:
+          - assetId
+          - label
+          - x
+          - y
+        properties:
+          assetId:
+            format: uuid
+            type: string
+          label:
+            minLength: 1
+            maxLength: 28
+            pattern: \S
+            type: string
+          x:
+            minimum: 0
+            maximum: 1
+            type: number
+          y:
+            minimum: 0
+            maximum: 1
+            type: number
+    SeriesShot:
+      type: object
+      required:
+        - planJobId
+        - shotId
+        - intent
+        - execution
+        - inputs
+        - annotations
+        - background
+        - contentChannel
+      properties:
+        planJobId:
+          format: uuid
+          type: string
+        shotId:
+          type: string
+        intent:
+          type: string
+        execution:
+          type: string
+          enum:
+            - SOURCE
+            - GENERATE
+        sourceId:
+          format: uuid
+          type: string
+        inputs:
+          type: array
+          items:
+            type: object
+            required:
+              - assetId
+              - role
+            properties:
+              assetId:
+                format: uuid
+                type: string
+              role:
+                type: string
+                enum:
+                  - PRODUCT
+                  - FRONT
+                  - BACK
+                  - DETAIL
+                  - TRY_ON
+                  - MODEL
+                  - POSE
+                  - STYLE
+                  - LAYOUT
+        annotations:
+          maxItems: 2
+          type: array
+          items:
+            type: object
+            required:
+              - assetId
+              - label
+              - x
+              - y
+            properties:
+              assetId:
+                format: uuid
+                type: string
+              label:
+                minLength: 1
+                maxLength: 28
+                pattern: \S
+                type: string
+              x:
+                minimum: 0
+                maximum: 1
+                type: number
+              y:
+                minimum: 0
+                maximum: 1
+                type: number
+        background:
+          pattern: ^#[A-Fa-f0-9]{6}$
+          type: string
+        contentChannel:
+          type: boolean
+        blocked:
+          type: string
     PlatformTarget:
       type: string
       enum:
@@ -2712,6 +2901,10 @@ components:
         - supportsStructuredOutput
         - imageApiKind
       properties:
+        maxInputImages:
+          minimum: 0
+          maximum: 12
+          type: integer
         supportsVision:
           type: boolean
         supportsThinking:
@@ -2756,6 +2949,10 @@ components:
             - supportsStructuredOutput
             - imageApiKind
           properties:
+            maxInputImages:
+              minimum: 0
+              maximum: 12
+              type: integer
             supportsVision:
               type: boolean
             supportsThinking:
@@ -2898,6 +3095,8 @@ components:
     CreatePlanningJobInput:
       type: object
       properties:
+        referenceSeries:
+          $ref: "#/components/schemas/ReferenceSeriesInput"
         planningMode:
           $ref: "#/components/schemas/PlanningMode"
         requestedTypes:
@@ -3634,6 +3833,8 @@ components:
         - retryable
         - createdAt
       properties:
+        referenceSeries:
+          type: boolean
         id:
           format: uuid
           type: string
@@ -4019,6 +4220,10 @@ components:
       properties:
         id:
           type: string
+        maxInputImages:
+          minimum: 0
+          maximum: 12
+          type: integer
         supportsVision:
           type: boolean
         supportsThinking:
@@ -4077,6 +4282,16 @@ components:
         hash:
           description: Content hash of the image; addresses the 512px webp thumbnail at GET /files/thumbnails/{hash}.
           type: string
+        width:
+          anyOf:
+            - minimum: 1
+              type: integer
+            - type: "null"
+        height:
+          anyOf:
+            - minimum: 1
+              type: integer
+            - type: "null"
         candidateIndex:
           minimum: 1
           type: integer
@@ -4106,6 +4321,15 @@ components:
                   type: integer
                 revision:
                   type: string
+                compiledPrompt:
+                  type: string
+                series:
+                  $ref: "#/components/schemas/SeriesShot"
+                assetHashes:
+                  type: object
+                  patternProperties:
+                    ^(.*)$:
+                      type: string
             - type: "null"
         url:
           type: string
@@ -4586,6 +4810,13 @@ components:
         - promptInstruction
         - riskFlags
       properties:
+        storyboardVersion:
+          minimum: 1
+          type: integer
+        series:
+          anyOf:
+            - $ref: "#/components/schemas/SeriesShot"
+            - type: "null"
         id:
           format: uuid
           type: string
@@ -4636,6 +4867,10 @@ components:
         promptInstruction:
           description: Final image-generation prompt produced by Pi Agent. Must instruct the image model to preserve exact product identity. Worker prefixes selected image roles in their actual request order before sending it to the image model.
           type: string
+        compiledPrompt:
+          anyOf:
+            - type: string
+            - type: "null"
         factClaims:
           type: array
           items:
@@ -4855,6 +5090,8 @@ components:
     UpdateStoryboardItemInput:
       type: object
       properties:
+        seriesAnnotations:
+          $ref: "#/components/schemas/SeriesAnnotations"
         assetType:
           description: Immutable ecom-details-image template ID; it cannot be changed after planning.
           type: string
@@ -5014,6 +5251,9 @@ components:
       required:
         - version
       properties:
+        generationBatchId:
+          format: uuid
+          type: string
         version:
           minimum: 1
           description: The storyboard version the client confirmed; must match the current version or the request is rejected with 409.

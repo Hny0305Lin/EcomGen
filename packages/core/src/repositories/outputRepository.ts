@@ -6,13 +6,14 @@ import type {
   ImageAspectRatio,
   ImageResolution,
   ReferenceSelection,
+  SeriesShot,
 } from "@ecomgen/contracts";
 import type { SqliteDatabase } from "../database.js";
 import { type Row, json, now, parse } from "./internal.js";
 
 export interface GenerationSnapshot {
-  providerId: string;
-  modelId: string;
+  providerId?: string;
+  modelId?: string;
   resolution: ImageResolution;
   aspectRatio: ImageAspectRatio;
   size: string;
@@ -27,6 +28,10 @@ export interface GenerationSnapshot {
   compositePolicy?: CompositePolicy;
   referenceSelections?: ReferenceSelection[];
   referenceHashes?: Record<string, string | null>;
+  series?: SeriesShot;
+  compiledPrompt?: string;
+  revision?: string;
+  assetHashes?: Record<string, string>;
 }
 
 export interface OutputRecord {

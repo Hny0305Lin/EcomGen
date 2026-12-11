@@ -5,6 +5,8 @@ import { createJobQueue, createRedisConnection, enqueue, queueKindForJobType, ty
 import { ProviderError } from "@ecomgen/providers";
 import { VisionDerivativeCache } from "./vision-cache.js";
 import { createWorkerContext, JobCancelled, projectIdFor, startJobCancellation, type WorkerContext } from "./context.js";
+import { EXTERNAL_REQUEST_STARTED } from "@ecomgen/core";
+import { executeReferenceSeries } from "./job-reference-series.js";
 import { executePlan } from "./job-plan.js";
 import { executeCopywriting } from "./job-copywrite.js";
 import { executeSuiteForge } from "./job-suite-forge.js";
@@ -12,6 +14,7 @@ import { executeModelCast } from "./job-model-cast.js";
 import { executePatternDerive, executePatternExtract, executePatternForge, executePatternTileCheck, executePatternVariant } from "./job-patterns.js";
 import { executeDraftCutout, executeDraftEdit, executeDraftGenerate, executeDraftProcess } from "./job-pattern-drafts.js";
 import { executePrintPack } from "./job-print-pack.js";
+import { executeSeriesGeneration } from "./job-series-generation.js";
 import { executeGeneration } from "./job-generation.js";
 import { executeEditGeneration, executeEditPlan } from "./job-edit.js";
 import { executeLayerExport, executeLayerPlan } from "./job-layers.js";
@@ -48,12 +51,14 @@ const ctx: WorkerContext = createWorkerContext({ repository, suiteCatalog, stora
 
 const worker = new Worker<EcomJobPayload>(QUEUE_NAME, async (queueJob) => {
   const job = repository.getJob(queueJob.data.jobId); if (!job) throw new Error(`Database job is missing: ${queueJob.data.jobId}`);
-  if (job.status === "CANCELLED" || job.cancelRequested) return;
+  if (job.status === "CANCELLED" || job.status === "SUCCEEDED" || (job.status === "FAILED" && !job.retryable) || job.cancelRequested) return;
   await ctx.updateJob(job, { status: "RUNNING", progress: 5, error: null });
   const cancellation = startJobCancellation(repository, job);
   try {
-    if (queueJob.data.kind === "plan") await executePlan(ctx, job);
+    if (queueJob.data.kind === "plan" && job.input.referenceSeries) await executeReferenceSeries(ctx, job);
+    else if (queueJob.data.kind === "plan") await executePlan(ctx, job);
     else if (queueJob.data.kind === "copywrite") await executeCopywriting(ctx, job);
+    else if (queueJob.data.kind === "generate" && job.input.series) await executeSeriesGeneration(ctx, job, cancellation.signal);
     else if (queueJob.data.kind === "generate") await executeGeneration(ctx, job, cancellation.signal);
     else if (queueJob.data.kind === "edit_plan") await executeEditPlan(ctx, job);
     else if (queueJob.data.kind === "edit_generate") await executeEditGeneration(ctx, job, cancellation.signal);
@@ -76,6 +81,7 @@ const worker = new Worker<EcomJobPayload>(QUEUE_NAME, async (queueJob) => {
     // 避免终态写入前进程崩溃时恢复层误判任务仍在付费请求窗口内。
     const current = repository.getJob(job.id);
     if (current?.cancelRequested || current?.status === "CANCELLED") {
+      restoreSeriesItem(job);
       await ctx.updateJob(job, { status: "CANCELLED", progress: current.progress, providerTaskId: null });
       settlePipelineStep(repository, job.id, "CANCELLED", null);
     } else {
@@ -84,7 +90,7 @@ const worker = new Worker<EcomJobPayload>(QUEUE_NAME, async (queueJob) => {
       await advancePatternPipeline(ctx, job);
     }
   } catch (error) {
-    if (error instanceof JobCancelled) { await ctx.updateJob(job, { status: "CANCELLED", cancelRequested: true, providerTaskId: null }); return; }
+    if (error instanceof JobCancelled) { restoreSeriesItem(job); await ctx.updateJob(job, { status: "CANCELLED", cancelRequested: true, providerTaskId: null }); return; }
     const message = error instanceof Error ? error.message : String(error);
     if (job.type === "EDIT_PLAN" || job.type === "EDIT_GENERATE") {
       const turnId = typeof job.input.editTurnId === "string" ? job.input.editTurnId : "";
@@ -93,7 +99,11 @@ const worker = new Worker<EcomJobPayload>(QUEUE_NAME, async (queueJob) => {
         if (turn) await events.publish(projectIdFor(job), "edit-turn.updated", { turn });
       }
     }
-    await ctx.updateJob(job, { status: "FAILED", progress: 100, error: { message, providerStatus: error instanceof ProviderError ? error.status : undefined } });
+    const paidState = repository.getJob(job.id)?.providerTaskId;
+    const unknown = Boolean(job.input.series || job.input.referenceSeries) && paidState === EXTERNAL_REQUEST_STARTED
+      && (!(error instanceof ProviderError) || error.status >= 500 || error.status === 408);
+    restoreSeriesItem(job);
+    await ctx.updateJob(job, { status: "FAILED", progress: 100, providerTaskId: null, ...(unknown ? { retryable: false } : {}), error: { message: unknown ? `外部 Provider 请求结果未知，已停止重试以避免重复计费。${message}` : message, providerStatus: error instanceof ProviderError ? error.status : undefined } });
     settlePipelineStep(repository, job.id, "FAILED", { message });
     throw error;
   } finally {
@@ -101,12 +111,29 @@ const worker = new Worker<EcomJobPayload>(QUEUE_NAME, async (queueJob) => {
   }
 }, { connection: redis, concurrency: Number(process.env.WORKER_CONCURRENCY ?? 2) });
 
+function restoreSeriesItem(job: JobRecord): void {
+  if (!job.input.series || !job.storyboardItemId) return;
+  const hasOutput = repository.listOutputs(projectIdFor(job)).some((output) => output.storyboardItemId === job.storyboardItemId);
+  repository.updateStoryboardItem(job.storyboardItemId, { status: hasOutput ? "GENERATED" : "CONFIRMED" });
+}
+
+async function enqueuePendingSeries(): Promise<void> {
+  for (const pending of repository.listPendingSeriesJobs()) {
+    await enqueue(executionQueue, { jobId: pending.id, kind: queueKindForJobType(pending.type) });
+  }
+}
+await enqueuePendingSeries();
+const seriesQueueTimer = setInterval(() => {
+  void enqueuePendingSeries().catch((error: unknown) => console.error("Unable to reconcile queued reference series jobs", error));
+}, 10_000);
+seriesQueueTimer.unref();
+
 worker.on("failed", (job, error) => { console.error(`Queue job ${job?.id ?? "unknown"} failed: ${error instanceof Error ? error.message : String(error)}`); });
 // 进程存活不等于已在消费：未连接队列时入队的任务只会静默等待。启动日志是 e2e 与运维
 // 唯一可观察的就绪信号，Mock E2E 依赖这一行判定可以开始提交任务。
 await worker.waitUntilReady();
 console.log("ecomgen worker ready");
-async function stop(): Promise<void> { clearInterval(referenceCleanupTimer); await worker.close(); await executionQueue.close(); await executionRedis.quit(); await events.close(); await redis.quit(); }
+async function stop(): Promise<void> { clearInterval(referenceCleanupTimer); clearInterval(seriesQueueTimer); await worker.close(); await executionQueue.close(); await executionRedis.quit(); await events.close(); await redis.quit(); }
 process.once("SIGINT", () => { void stop().then(() => process.exit(0)); });
 process.once("SIGTERM", () => { void stop().then(() => process.exit(0)); });
 

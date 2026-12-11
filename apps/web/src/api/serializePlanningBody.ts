@@ -5,6 +5,7 @@ export type PlanningJobInput = components["schemas"]["CreatePlanningJobInput"];
 export function serializePlanningBody(input: PlanningJobInput): string {
   const types = input.requestedTypes ?? input.imageTypes;
   return JSON.stringify({
+    referenceSeries: input.referenceSeries,
     planningMode: input.planningMode,
     requestedTypes: types,
     requestedSuiteShots: input.requestedSuiteShots,

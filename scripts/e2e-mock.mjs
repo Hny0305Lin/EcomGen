@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { crc32, deflateSync, gzipSync } from "node:zlib";
+import { mockSeriesImages, mockSeriesPlan, testReferenceSeries } from "./e2e-reference-series.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const dataDir = join(root, "data-e2e-mock");
@@ -58,6 +59,8 @@ const cancellation = { hangingRequests: 0, abortedBeforeResponse: 0 };
 // 取消场景的规划结果：模式必须是 CREATIVE，PIXEL_PROTECTED 会要求项目存在商品真值图。
 const hangingPlan = () => ({ campaignStyleLock: "clean off-white ecommerce system", items: [{ ...plan.items[0], mode: "CREATIVE", promptInstruction: `${plan.items[0].promptInstruction} ${hangingImagePromptMarker}` }] });
 const children = [];
+let seriesInterruptedRequests = 0;
+const seriesCalls = [];
 // 与 apps/worker 的启动日志配对；改动任一侧都要同步，否则这里会退化成启动超时。
 const WORKER_READY_LINE = "ecomgen worker ready";
 let workerReady = false;
@@ -65,11 +68,22 @@ let mock;
 
 try {
   rmSync(dataDir, { recursive: true, force: true });
+  const seriesFixtures = await mockSeriesImages();
   mock = createServer(async (request, response) => {
     const body = await readBody(request);
     if (request.url === "/v1/chat/completions") {
       const requestBody = JSON.parse(body.toString("utf8"));
       const requestText = body.toString("utf8");
+      const series = mockSeriesPlan(requestBody);
+      if (series) {
+        await delay(800);
+        response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+        for (const [delta, finish_reason] of [[{ content: JSON.stringify(series) }, null], [{}, "stop"]]) {
+          response.write(`data: ${JSON.stringify({ id: "mock-series", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
+        }
+        response.end("data: [DONE]\n\n");
+        return;
+      }
       if (requestText.includes("Existing final prompt:")) {
         response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
         response.write(`data: ${JSON.stringify({ id: "mock-revision", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: JSON.stringify({ prompt: plan.items[0].promptInstruction + " Revision applied: initial." }) }, finish_reason: null }] })}\n\n`);
@@ -167,7 +181,25 @@ try {
         }));
         return;
       }
-      observed.imagePrompt = body.toString("utf8");
+      const seriesPrompt = body.toString("utf8");
+      const seriesMarker = /series-fixture:([a-z\d-]+)/i.exec(seriesPrompt)?.[1];
+      if (seriesMarker) {
+        const images = seriesFixtures.map((fixture, index) => ({ index, offset: body.indexOf(fixture) }));
+        seriesCalls.push({ marker: seriesMarker, images: images.filter(({ offset }) => offset >= 0).sort((a, b) => a.offset - b.offset).map(({ index }) => index) });
+        if (seriesPrompt.includes("series-fixture:interrupted")) {
+          seriesInterruptedRequests += 1;
+          return;
+        }
+        await delay(900);
+        if (seriesPrompt.includes("series-fixture:unknown")) { response.destroy(); return; }
+        if (seriesPrompt.includes("series-fixture:gateway")) { response.writeHead(502).end('{"error":{"message":"mock gateway lost the result"}}'); return; }
+        if (seriesPrompt.includes("series-fixture:rejected")) { response.writeHead(400).end('{"error":{"message":"mock rejected shot"}}'); return; }
+        const image = seriesPrompt.includes("series-fixture:cover") ? seriesFixtures[4] : seriesFixtures[3];
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ data: [{ b64_json: image.toString("base64") }] }));
+        return;
+      }
+      observed.imagePrompt = seriesPrompt;
       // 取消场景：上游一直不返回。若 Worker 取消没有真正中断连接，这里永远不会观测到 abort。
       if (observed.imagePrompt.includes(hangingImagePromptMarker)) {
         cancellation.hangingRequests += 1;
@@ -266,7 +298,8 @@ try {
   };
   children.push(start("apps/api/dist/server.js", environment));
   await waitFor(async () => (await fetch(`http://127.0.0.1:${apiPort}/health`)).ok);
-  children.push(start("apps/worker/dist/worker.js", environment));
+  let workerProcess = start("apps/worker/dist/worker.js", environment);
+  children.push(workerProcess);
   // Worker 未就绪时提交的任务只会停在队列里，直到下一个 waitJob 超时；这里等它自己报告已连接，
   // 把启动竞态暴露成明确的启动失败，而不是误导性的任务超时。
   await waitFor(() => workerReady, 15_000, "worker readiness");
@@ -280,6 +313,7 @@ try {
       { id: "mock-reasoner", supportsVision: true, supportsThinking: true, supportsTools: true, supportsStructuredOutput: true, imageApiKind: null },
       { id: "mock-text", supportsVision: false, supportsThinking: true, supportsTools: true, supportsStructuredOutput: true, imageApiKind: null },
       { id: "mock-image", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: "openai_images" },
+      { id: "mock-series-image", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: "openai_images", maxInputImages: 6 },
       { id: "sam-3", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: null, segmentationProtocol: "fal" },
       { id: "grounded-sam-2", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: null, segmentationProtocol: "grounded_sam" },
       { id: "doubao-seedream-5.0-pro-layerize", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: null, segmentationProtocol: "seedream_layerize" },
@@ -965,6 +999,19 @@ try {
   assert.equal(layerizeBody.generationConfig.imageConfig.background, undefined);
   const geminiPsd = readPsd(Buffer.from(await (await fetch(`${base}${geminiResult.psdDownloadUrl}`)).arrayBuffer()), { skipLayerImageData: true, skipCompositeImageData: true });
   assert.deepEqual(geminiPsd.children.map((l) => l.name), ["背景", "01 保温杯瓶身"]);
+  await testReferenceSeries({
+    base, providerId: provider.id, fixtures: seriesFixtures, requestJson, waitFor, waitJob, seriesCalls,
+    interruptedRequests: () => seriesInterruptedRequests,
+    restartWorker: async () => {
+      const exited = new Promise((resolveExit) => workerProcess.once("exit", resolveExit));
+      workerProcess.kill("SIGKILL");
+      await exited;
+      workerReady = false;
+      workerProcess = start("apps/worker/dist/worker.js", environment);
+      children.push(workerProcess);
+      await waitFor(() => workerReady, 15_000, "worker restart readiness");
+    },
+  });
   console.log("Mock E2E passed: plan -> confirm -> generate -> export -> custom template MANUAL plan & generate -> suite forge -> model cast & select -> pattern extract (segment + generate) /forge/upload/derive & print pack (centered + tile + mockup) & listing & packaging pipeline (full chain + seam-risk stop & resolution) -> cancel aborts in-flight generation -> Gemini NB3 (probe/discover + native transparent + gemini_layerize)");
 } finally {
   await Promise.all(children.map(stop));

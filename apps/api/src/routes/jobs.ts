@@ -57,6 +57,6 @@ export function registerJobRoutes(app: FastifyInstance, ctx: ApiContext): void {
     }
     // 重试即替代原任务：先终结原失败任务再入队新任务，前端结果区不再残留旧卡片；retryable 在此关闭使并发双击得到 409。
     repository.updateJob(id, { status: "CANCELLED", cancelRequested: true, retryable: false });
-    const retry = repository.createJob({ id: randomUUID(), projectId: job.projectId, storyboardItemId: job.storyboardItemId, type: job.type, input, providerId: job.providerId, modelId: job.modelId, estimatedCost: job.estimatedCost }); createLayerRecord?.(retry.id); await enqueueOrMarkFailed(retry, queueKindForJobType(retry.type), { onFail: (jobId) => markDomainRecordFailed(repository, retry.type as JobType, jobId) }); return reply.code(202).send(retry);
+    const retry = repository.createJob({ id: randomUUID(), projectId: job.projectId, storyboardItemId: job.storyboardItemId, type: job.type, input, providerId: job.providerId, modelId: job.modelId, requestFingerprint: job.referenceSeries ? job.requestFingerprint : undefined, estimatedCost: job.estimatedCost }); createLayerRecord?.(retry.id); await enqueueOrMarkFailed(retry, queueKindForJobType(retry.type), { onFail: (jobId) => markDomainRecordFailed(repository, retry.type as JobType, jobId) }); return reply.code(202).send(retry);
   });
 }

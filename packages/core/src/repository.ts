@@ -108,7 +108,7 @@ export class EcomRepository {
   private readonly exports: ExportRepository;
   private readonly library: LibraryRepository;
 
-  public constructor(db: SqliteDatabase) {
+  public constructor(private readonly db: SqliteDatabase) {
     this.providers = new ProviderRepository(db);
     this.searchSources = new SearchSourceRepository(db);
     this.userContent = new UserContentRepository(db);
@@ -133,6 +133,9 @@ export class EcomRepository {
       getModel: (id) => this.models.getModel(id),
     });
   }
+
+  /** 用于同时提交分镜、子任务与父任务检查点。 */
+  public writeTransaction<T>(operation: () => T): T { return this.db.transaction(operation).immediate(); }
 
   // ---- providers ----
   public listProviders(): ProviderRecord[] { return this.providers.listProviders(); }
@@ -278,6 +281,7 @@ export class EcomRepository {
   public updateJob(id: string, patch: Parameters<JobRepository["updateJob"]>[1]): JobRecord | undefined { return this.jobs.updateJob(id, patch); }
   public findJobByFingerprint(projectId: string | null, fingerprint: string): JobRecord | undefined { return this.jobs.findJobByFingerprint(projectId, fingerprint); }
   public recoverInterruptedJobs(): JobRecord[] { return this.jobs.recoverInterruptedJobs(); }
+  public listPendingSeriesJobs(): JobRecord[] { return this.jobs.listPendingSeriesJobs(); }
   public listJobs(projectId: string): JobRecord[] { return this.jobs.listJobs(projectId); }
   public listJobsByType(type: Parameters<JobRepository["listJobsByType"]>[0], limit: number): JobRecord[] { return this.jobs.listJobsByType(type, limit); }
   public listJobsByIds(ids: readonly string[]): Map<string, JobRecord> { return this.jobs.listJobsByIds(ids); }

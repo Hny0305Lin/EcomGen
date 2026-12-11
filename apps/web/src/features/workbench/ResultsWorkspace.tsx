@@ -1,6 +1,6 @@
 import { App, Button, Checkbox, Modal, Radio, Select, Tooltip } from "antd";
 import { ChevronDown, ChevronUp, Download, X } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { exportDownloadUrl, type Output, type ProjectDetail } from "../../api/adapters/projectDetail";
 import { useCreateExportJob, useExport } from "../../api/hooks/useExport";
@@ -23,25 +23,48 @@ const LONG_IMAGE_WIDTH_OPTIONS = [
   { value: 1200, label: "高清 · 1200px" },
 ];
 
+interface SeriesExportState {
+  selected: string[];
+  order: string[];
+  reviewedItems: string[];
+  orderCustomized?: boolean;
+  exportId?: string;
+}
+
+function loadSeriesExport(batchId?: string): SeriesExportState {
+  const blank: SeriesExportState = { selected: [], order: [], reviewedItems: [] };
+  if (!batchId) return blank;
+  try {
+    return JSON.parse(localStorage.getItem(`ecomgen.series-export.${batchId}`) ?? "null") ?? blank;
+  } catch {
+    return blank;
+  }
+}
+
 export function ResultsWorkspace({
-  detail,
+  detail, seriesBatchId, renderSeries,
 }: {
   detail: ProjectDetail;
+  seriesBatchId?: string;
+  renderSeries?: (selected: string[], update: (ids: string[]) => void) => ReactNode;
 }) {
   const { notification } = App.useApp();
   const generate = useCreateGenerationJobs(detail.id);
   const retryJob = useRetryJob(detail.id);
   const cancelJob = useCancelJob(detail.id);
   const createExport = useCreateExportJob(detail.id);
-  const [activeExportId, setActiveExportId] = useState<string | undefined>(undefined);
-  const [selectedOutputIds, setSelectedOutputIds] = useState<string[]>([]);
+  const [initialExport] = useState(() => loadSeriesExport(seriesBatchId));
+  const [activeExportId, setActiveExportId] = useState(initialExport.exportId);
+  const [selectedOutputIds, setSelectedOutputIds] = useState(initialExport.selected);
+  const [reviewedItems, setReviewedItems] = useState(initialExport.reviewedItems);
   // 导出方式与长图选项在弹窗内选择，确认后随请求一次性提交
   const [exportOpen, setExportOpen] = useState(false);
   const [exportMode, setExportMode] = useState<"zip" | "longImage">("zip");
   const [longImageWidth, setLongImageWidth] = useState<750 | 790 | 1200>(750);
   const [longImageSlices, setLongImageSlices] = useState(false);
   // 拼接顺序状态：默认按分镜序，用户在导出弹窗调整后保留。
-  const [stitchOrder, setStitchOrder] = useState<string[]>([]);
+  const [stitchOrder, setStitchOrder] = useState(initialExport.order);
+  const [orderCustomized, setOrderCustomized] = useState(Boolean(initialExport.orderCustomized));
   // 拖拽排序用 pointer 事件自管：原生 DnD 做不了插入占位与容器边缘自动滚动。
   // 指针捕获挂在滚动容器上，被拖项 display:none 也不会丢失捕获。
   const screensRef = useRef<HTMLDivElement | null>(null);
@@ -53,8 +76,8 @@ export function ResultsWorkspace({
   const [dragHeight, setDragHeight] = useState(0);
   const liveExport = useExport(activeExportId);
   const templateNames = useTemplateNames();
-  const active = activeGenerateJobs(detail.jobs);
-  const failed = detail.jobs.filter((job) => job.type === "GENERATE" && job.status === "FAILED");
+  const active = seriesBatchId ? [] : activeGenerateJobs(detail.jobs);
+  const failed = seriesBatchId ? [] : detail.jobs.filter((job) => job.type === "GENERATE" && job.status === "FAILED");
   const record = liveExport.data;
   const packing = createExport.isPending || record?.status === "QUEUED" || record?.status === "RUNNING";
   const readyUrl = record?.status === "SUCCEEDED" ? exportDownloadUrl(record) : null;
@@ -72,27 +95,56 @@ export function ResultsWorkspace({
     .map((id) => outputById.get(id))
     .filter((output): output is Output => Boolean(output));
 
+  const sliceHeight = seriesBatchId ? Math.max(960, ...longImagePreviewOutputs.map((output, index) =>
+    Math.round(longImageWidth * (output.height ?? 0) / (output.width || 1)) + (index ? 32 : 0))) : 960;
+  const sliceTooTall = exportMode === "longImage" && longImageSlices && sliceHeight > 2000;
+
   // 选择变化时保留用户已调整的顺序，新增/删除的屏按默认序增减。
   useEffect(() => {
     setStitchOrder((current) => {
+      if (seriesBatchId && !orderCustomized) {
+        return current.length === defaultStitchOrder.length && current.every((id, index) => id === defaultStitchOrder[index]) ? current : defaultStitchOrder;
+      }
       const selected = new Set(selectedOutputIds);
       const kept = current.filter((id) => selected.has(id));
       const keptSet = new Set(kept);
       const additions = defaultStitchOrder.filter((id) => selected.has(id) && !keptSet.has(id));
-      return [...kept, ...additions];
+      if (kept.length === current.length && additions.length === 0) return current;
+      return kept.length === 0 ? additions : [...kept, ...additions];
     });
-  }, [selectedOutputIds, defaultStitchOrder]);
+  }, [selectedOutputIds, defaultStitchOrder, seriesBatchId, orderCustomized]);
 
   useEffect(() => {
     const available = new Set(detail.outputs.map((output) => output.id));
-    setSelectedOutputIds((current) => current.filter((id) => available.has(id)));
+    setSelectedOutputIds((current) => current.every((id) => available.has(id)) ? current : current.filter((id) => available.has(id)));
   }, [detail.outputs]);
+
+  useEffect(() => {
+    if (!seriesBatchId) return;
+    const newlyReady = detail.items.filter((item) => !reviewedItems.includes(item.id) && detail.outputs.some((output) => output.storyboardItemId === item.id));
+    if (!newlyReady.length) return;
+    const defaults = newlyReady.flatMap((item) => item.series?.execution === "SOURCE" && !item.series.contentChannel
+      ? detail.outputs.find((output) => output.storyboardItemId === item.id)?.id ?? []
+      : []);
+    setReviewedItems((items) => [...items, ...newlyReady.map((item) => item.id)]);
+    if (defaults.length) setSelectedOutputIds((current) => [...new Set([...current, ...defaults])]);
+  }, [seriesBatchId, detail.items, detail.outputs, reviewedItems]);
+
+  useEffect(() => {
+    if (!seriesBatchId) return;
+    try {
+      localStorage.setItem(`ecomgen.series-export.${seriesBatchId}`, JSON.stringify({
+        selected: selectedOutputIds, order: stitchOrder, reviewedItems, exportId: activeExportId, orderCustomized,
+      } satisfies SeriesExportState));
+    } catch { /* Storage can be unavailable in private browsing. */ }
+  }, [seriesBatchId, selectedOutputIds, stitchOrder, reviewedItems, activeExportId, orderCustomized]);
 
   useEffect(() => {
     if (record?.status === "FAILED") notification.error({ title: "打包失败，请重新下载" });
   }, [record?.status, notification]);
 
   const moveScreen = (from: number, to: number) => {
+    setOrderCustomized(true);
     setStitchOrder((current) => {
       if (to < 0 || to >= current.length) return current;
       const next = current.slice();
@@ -187,10 +239,10 @@ export function ResultsWorkspace({
     try {
       const bundle = await createExport.mutateAsync({
         // 长图模式提交用户调整后的拼接顺序；顺序参与指纹，调整后再导出会生成新任务。
-        outputIds: exportMode === "longImage" ? stitchOrder : ids,
+        outputIds: exportMode === "longImage" || seriesBatchId ? stitchOrder : ids,
         platformTargets: detail.platformTargets,
         ...(exportMode === "longImage"
-          ? { longImage: { targetWidth: longImageWidth, ...(longImageSlices ? { sliceHeight: 960 } : {}) } }
+          ? { longImage: { targetWidth: longImageWidth, ...(longImageSlices ? { sliceHeight } : {}) } }
           : {}),
       });
       if (bundle.export) setActiveExportId(bundle.export.id);
@@ -246,7 +298,9 @@ export function ResultsWorkspace({
       })}
 
       <div className={styles.resultsToolbar}>
-        <Button size="small" onClick={() => setSelectedOutputIds(detail.outputs.map((output) => output.id))} disabled={detail.outputs.length === 0}>全选图片</Button>
+        <Button size="small" onClick={() => setSelectedOutputIds(seriesBatchId
+          ? detail.items.flatMap((item) => detail.outputs.find((output) => output.storyboardItemId === item.id)?.id ?? [])
+          : detail.outputs.map((output) => output.id))} disabled={detail.outputs.length === 0}>全选图片</Button>
         <Button size="small" onClick={() => setSelectedOutputIds([])} disabled={selectedOutputIds.length === 0}>清空选择</Button>
         {packing ? <span className={styles.hint}>打包中…</span> : null}
         {readyUrl ? (
@@ -265,7 +319,7 @@ export function ResultsWorkspace({
         </Button>
       </div>
 
-      <ReviewStage
+      {renderSeries ? renderSeries(selectedOutputIds, setSelectedOutputIds) : <ReviewStage
         detail={detail}
         selectedOutputIds={selectedOutputIds}
         onSelectionChange={setSelectedOutputIds}
@@ -274,7 +328,7 @@ export function ResultsWorkspace({
             notification.error({ title: "重新生成失败", description: errorText(error) });
           });
         }}
-      />
+      />}
 
       <Modal
         title="打包下载"
@@ -286,7 +340,7 @@ export function ResultsWorkspace({
         }}
         okText="开始导出"
         cancelText="取消"
-        okButtonProps={{ loading: packing }}
+        okButtonProps={{ loading: packing, disabled: sliceTooTall }}
         width={680}
         destroyOnHidden
       >
@@ -322,6 +376,7 @@ export function ResultsWorkspace({
                 >
                   同时导出切片（按屏边界切，不裁穿画面）
                 </Checkbox>
+                {sliceTooTall ? <p className={styles.exportDialogHint}>有一屏超过切片的 2000 px 高度上限。可选择更窄的长图宽度，或取消切片。</p> : null}
               </div>
             ) : null}
             <p className={styles.exportDialogHint}>

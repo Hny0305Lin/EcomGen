@@ -4,6 +4,7 @@ import {
   ReasoningProtocolProfile, ReferencePurpose, ReferenceSource, SearchSourceKind, StoryboardMode,
   StoryboardShotRole, TargetMarket, UserAssetKind, LibraryItemSource, LibraryItemKind
 } from "./enums.js";
+import { ReferenceSeriesInput, SeriesAnnotations, SeriesShot } from "./reference-series.js";
 import * as api from "./api-schemas.js";
 import * as requests from "./api-requests.js";
 // 模特契约文件同时导出取值元组常量（供编译器与前端做键）与 TypeBox schema；
@@ -32,6 +33,7 @@ import { EventEnvelope, ModelCapabilities, ModelDefinition } from "./legacy-sche
 
 /** All schemas emitted into OpenAPI components.schemas. */
 export const API_SCHEMA_REGISTRY = {
+  ReferenceSeriesInput, SeriesAnnotations, SeriesShot,
   PlatformTarget, TargetMarket, StoryboardMode, PromptLanguage, StoryboardShotRole, AssetRole, UserAssetKind, LibraryItemSource, LibraryItemKind, ImageResolution, ImageAspectRatio, ImageQuality, ImageOutputFormat,
   PlanningMode, CopywritingTarget, JobType, JobStatus, ReasoningProtocolProfile, SearchSourceKind,
   EcomSuiteOrigin,
