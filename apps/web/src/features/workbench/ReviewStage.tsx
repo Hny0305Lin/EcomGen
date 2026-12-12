@@ -7,6 +7,7 @@ import { useProviders } from "../../api/hooks/useProviders";
 import { useStoryboard } from "../../api/hooks/useStoryboard";
 import { useTemplateNames } from "../../api/hooks/useTemplates";
 import { ModeBadge } from "../../components/ModeBadge";
+import { EcommerceRecipeBadges } from "../../components/EcommerceRecipeBadges";
 import { downloadOriginal, outputFileName } from "../../lib/downloadImage";
 import { errorText } from "../../lib/errorText";
 import { outputPreviewUrl } from "../../lib/assetUrl";
@@ -206,6 +207,7 @@ export function ReviewStage({
                         <button type="button" className={styles.reviewCollapse} onClick={() => toggleExpanded(groupKey)}>收起</button>
                       ) : null}
                     </h2>
+                    <EcommerceRecipeBadges ids={group.item.ecommerceSkillRecipeIds} className={styles.recipeBadges} />
                     <div className={styles.reviewGrid}>
                       {visibleOutputs.map((output, index) => {
                         return (
@@ -436,6 +438,7 @@ function LightboxModal({
             <div className={styles.lightboxMeta}>
               <p className={styles.shotType}>{label}</p>
               <ModeBadge mode={item.mode} />
+              <EcommerceRecipeBadges ids={output.generationSnapshot?.ecommerceSkillRecipeIds ?? item.ecommerceSkillRecipeIds} className={styles.recipeBadges} />
               <p className={styles.promptPreview}>{item.promptInstruction}</p>
               <Button
                 icon={<Download size={14} strokeWidth={1.75} />}

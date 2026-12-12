@@ -19,6 +19,15 @@ function renderSetup() {
   );
 }
 
+function renderStoryboard() {
+  return renderWithProviders(
+    <Routes>
+      <Route path="/projects/:projectId" element={<WorkbenchPage />} />
+    </Routes>,
+    { initialEntries: [`/projects/${PROJECT_ID}?view=storyboard`] },
+  );
+}
+
 /** 规划提交类用例的公共前置：/projects 与 planning-jobs 的 stub，并收集最后一次请求体。 */
 function usePlanningCapture() {
   const captured: Record<string, unknown> = {};
@@ -57,6 +66,23 @@ describe("工作台 · 规划", () => {
     expect(captured).not.toHaveProperty("targetImageCount");
   });
 
+  it("分镜页选择固定分镜后会随手动规划请求提交", async () => {
+    const user = userEvent.setup();
+    const captured = usePlanningCapture();
+
+    renderStoryboard();
+    await user.click(await screen.findByRole("button", { name: "眼罩或手机遮脸风" }));
+    expect(screen.getByRole("button", { name: "眼罩或手机遮脸风" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "1 配置" }));
+    expect(await screen.findByText("已选择 1 个固定分镜，本次将按固定范围手动规划。")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "生成分镜" }));
+
+    await waitFor(() => expect(captured).toMatchObject({
+      planningMode: "MANUAL",
+      requestedFixedShotIds: ["face-obscured"],
+    }));
+  });
+
   it("AI 智能规划不提交手动选择的图片类型", async () => {
     const user = userEvent.setup();
     const captured = usePlanningCapture();
@@ -71,6 +97,18 @@ describe("工作台 · 规划", () => {
     await waitFor(() => expect(captured).toMatchObject({ planningMode: "AI", targetImageCount: 6 }));
     expect(captured).not.toHaveProperty("requestedTypes");
     expect(captured).not.toHaveProperty("imageTypes");
+  });
+
+  it("将所选电商视觉配方随规划任务提交", async () => {
+    const user = userEvent.setup();
+    const captured = usePlanningCapture();
+
+    renderSetup();
+    await screen.findByDisplayValue("无线耳机 SPU");
+    await user.click(screen.getByRole("button", { name: "一图裂变套图" }));
+    await user.click(screen.getByRole("button", { name: "生成分镜" }));
+
+    await waitFor(() => expect(captured.ecommerceSkillRecipeIds).toEqual(["fission-pattern"]));
   });
 
   it("AI 规划图片数在 1 到 12 之间调整并随请求提交", async () => {

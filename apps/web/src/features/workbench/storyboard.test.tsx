@@ -1,10 +1,11 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { Route, Routes } from "react-router";
 import { describe, expect, it } from "vitest";
 
 import {
+  GENERATE_JOB_FIXTURE,
   PLAN_JOB_FIXTURE,
   PROJECT_ID,
   STORYBOARD_FIXTURE,
@@ -34,6 +35,37 @@ const detailWithBoard = projectDetailPayload({
 });
 
 describe("工作台 · 分镜", () => {
+  it("将完整固定范围与 AI 分镜卡片分开展示", async () => {
+    const expected = [
+      "半身上身",
+      "商品正面",
+      "商品背面",
+      "全身上身",
+      "材质微距",
+      "细节说明",
+      "细节说明二",
+      "结构标注与购买判断",
+      "买家自拍风",
+      "眼罩或手机遮脸风",
+      "手机摄影风上身",
+      "杂志封面风",
+      "使用场景",
+    ];
+    server.use(
+      http.get(`${BASE}/projects/:projectId`, () => HttpResponse.json(detailWithBoard)),
+      http.get(`${BASE}/projects/:projectId/storyboard`, () => HttpResponse.json(storyboardPayload())),
+    );
+
+    renderBoard();
+    const range = await screen.findByRole("region", { name: "固定分镜范围" });
+    const options = within(range).getAllByRole("button").map((button) => button.textContent);
+
+    expect(options).toEqual(expected);
+    expect(within(range).getAllByRole("button")).toHaveLength(expected.length);
+    expect(screen.getByText("常驻选项")).toBeInTheDocument();
+    expect(screen.getByText(/选择固定镜头后.*加入本次规划/)).toBeInTheDocument();
+  });
+
   it("规划完成后停留在分镜页会自动刷新卡片", async () => {
     let completed = false;
     const emptyDetail = projectDetailPayload({
@@ -57,21 +89,29 @@ describe("工作台 · 分镜", () => {
 
     renderBoard();
     expect(await screen.findByText("还没有分镜")).toBeInTheDocument();
+    const fixedRange = screen.getByRole("region", { name: "固定分镜范围" });
+    expect(within(fixedRange).getAllByRole("button")).toHaveLength(13);
     expect(
       await screen.findByRole("button", { name: "白底/纯色底产品主图 分镜" }, { timeout: 5_000 }),
     ).toBeInTheDocument();
+    expect(within(fixedRange).getAllByRole("button")).toHaveLength(13);
   });
 
   it("卡片显示中文名称，点击后弹窗编辑", async () => {
     const user = userEvent.setup();
+    const recipeItems = [
+      { ...STORYBOARD_ITEM_FIXTURE, ecommerceSkillRecipeIds: ["item-selling-point"] },
+      STORYBOARD_ITEM_B_FIXTURE,
+    ];
     server.use(
-      http.get(`${BASE}/projects/:projectId`, () => HttpResponse.json(detailWithBoard)),
+      http.get(`${BASE}/projects/:projectId`, () => HttpResponse.json(projectDetailPayload({ storyboard: STORYBOARD_FIXTURE, items: recipeItems }))),
       http.get(`${BASE}/projects/:projectId/storyboard`, () =>
-        HttpResponse.json(storyboardPayload()),
+        HttpResponse.json(storyboardPayload(STORYBOARD_FIXTURE, recipeItems)),
       ),
     );
     renderBoard();
     expect(await screen.findByRole("button", { name: "白底/纯色底产品主图 分镜" })).toBeInTheDocument();
+    expect(within(screen.getByRole("button", { name: "白底/纯色底产品主图 分镜" })).getByText("卖点主图")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "场景化生活图 分镜" })).toBeInTheDocument();
     expect(screen.queryByText("hero-image")).not.toBeInTheDocument();
     expect(screen.queryByText("通用")).not.toBeInTheDocument();
@@ -178,6 +218,36 @@ describe("工作台 · 分镜", () => {
     await waitFor(() => {
       expect(storyboardGets).toBeGreaterThan(before);
     });
+  });
+
+  it("固定分镜卡片可通过正常入口提交生图任务", async () => {
+    const user = userEvent.setup();
+    const fixedItem = {
+      ...STORYBOARD_ITEM_FIXTURE,
+      assetType: "fixed-shot/face-obscured",
+      displayName: "眼罩或手机遮脸风",
+      status: "CONFIRMED" as const,
+    };
+    const confirmedBoard = { ...STORYBOARD_FIXTURE, status: "CONFIRMED" as const };
+    let generationBody: Record<string, unknown> | undefined;
+    server.use(
+      http.get(`${BASE}/projects/:projectId`, () =>
+        HttpResponse.json(projectDetailPayload({ storyboard: confirmedBoard, items: [fixedItem] })),
+      ),
+      http.get(`${BASE}/projects/:projectId/storyboard`, () =>
+        HttpResponse.json(storyboardPayload(confirmedBoard, [fixedItem])),
+      ),
+      http.post(`${BASE}/projects/:projectId/generation-jobs`, async ({ request }) => {
+        generationBody = await request.json() as Record<string, unknown>;
+        return HttpResponse.json({ jobs: [{ ...GENERATE_JOB_FIXTURE, storyboardItemId: fixedItem.id }] }, { status: 202 });
+      }),
+    );
+
+    renderBoard();
+    await user.click(await screen.findByRole("checkbox", { name: "选择眼罩或手机遮脸风" }));
+    await user.click(screen.getByRole("button", { name: "确认并生成" }));
+
+    await waitFor(() => expect(generationBody).toEqual({ storyboardItemIds: [fixedItem.id] }));
   });
 });
 

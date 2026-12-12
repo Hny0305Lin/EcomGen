@@ -11,6 +11,7 @@ import {
   IMAGE_OUTPUT_FORMATS,
   IMAGE_QUALITIES,
   IMAGE_RESOLUTIONS,
+  fixedShotFromAssetType,
 } from "@ecomgen/contracts";
 import type { ImageAspectRatio, ImageOutputFormat, ImageQuality, ImageResolution, StoryboardMode } from "@ecomgen/contracts";
 import type { ApiContext } from "../context.js";
@@ -40,7 +41,7 @@ export function registerStoryboardRoutes(app: FastifyInstance, ctx: ApiContext):
       const project = repository.getProject(current.projectId);
       if (!project) missing("project", current.projectId);
       const series = current.series;
-      if (body.seriesAnnotations !== undefined && (series.execution !== "SOURCE" || !series.annotations.length
+      if (body.seriesAnnotations !== undefined && (!series.sourceId || !series.annotations.length
         || body.seriesAnnotations.length !== series.annotations.length || body.seriesAnnotations.some((entry) => entry.assetId !== series.sourceId))) {
         throw new ApiError(400, "VALIDATION_ERROR", "标注必须来自此镜已授权的商品照片");
       }
@@ -52,6 +53,9 @@ export function registerStoryboardRoutes(app: FastifyInstance, ctx: ApiContext):
         ...(body.promptInstruction === undefined ? {} : { promptInstruction: readText(body.promptInstruction, "promptInstruction"), compiledPrompt: null }) });
     }
     if (body.seriesAnnotations !== undefined) throw new ApiError(400, "VALIDATION_ERROR", "标注仅适用于系列图");
+    if (fixedShotFromAssetType(current.assetType) && (body.assetType !== undefined || body.displayName !== undefined)) {
+      throw new ApiError(409, "CONFLICT", "固定分镜的类型和名称不可修改");
+    }
     if (current.status === "GENERATED" && (body.assetType !== undefined || body.displayName !== undefined || body.templateVariant !== undefined || body.referencedAssets !== undefined || body.mode !== undefined || body.promptInstruction !== undefined)) {
       throw new ApiError(409, "CONFLICT", "Generated storyboard items only allow generation-setting updates");
     }
@@ -89,7 +93,7 @@ export function registerStoryboardRoutes(app: FastifyInstance, ctx: ApiContext):
     const itemId = parameter(request, "itemId");
     const current = repository.getStoryboardItem(itemId);
     if (!current) missing("storyboard item", itemId);
-    if (current.series || current.status === "GENERATING" || current.status === "GENERATED") {
+    if (current.series || fixedShotFromAssetType(current.assetType) || current.status === "GENERATING" || current.status === "GENERATED") {
       throw new ApiError(409, "CONFLICT", "Generated or generating storyboard items cannot be deleted");
     }
     repository.deleteStoryboardItem(itemId);

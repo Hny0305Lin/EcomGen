@@ -70,22 +70,28 @@ function useEditedProject() {
 
 describe("工作台 · 结果", () => {
   it("按中文分镜名分组，每张成图提供单图下载入口", async () => {
+    const recipeItems = [
+      { ...confirmed.items[0]!, ecommerceSkillRecipeIds: ["item-selling-point"] },
+      confirmed.items[1]!,
+    ];
     server.use(
       http.get(`${BASE}/projects/:projectId`, () =>
         HttpResponse.json(
           projectDetailPayload({
             ...confirmed,
+            items: recipeItems,
             outputs: [OUTPUT_FIXTURE, OUTPUT_B_FIXTURE],
           }),
         ),
       ),
       http.get(`${BASE}/projects/:projectId/storyboard`, () =>
-        HttpResponse.json(storyboardPayload(confirmed.storyboard, confirmed.items)),
+        HttpResponse.json(storyboardPayload(confirmed.storyboard, recipeItems)),
       ),
     );
 
     renderResults();
     expect(await screen.findByRole("heading", { name: /白底\/纯色底产品主图/ })).toBeInTheDocument();
+    expect(screen.getByLabelText("使用的电商视觉配方")).toHaveTextContent("卖点主图");
     expect(screen.getByRole("heading", { name: /场景化生活图/ })).toBeInTheDocument();
     expect(screen.queryByText("hero-image")).not.toBeInTheDocument();
     const downloadButtons = await screen.findAllByRole("button", { name: "下载原图" });

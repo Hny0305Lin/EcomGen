@@ -9,6 +9,8 @@ export function serializePlanningBody(input: PlanningJobInput): string {
     planningMode: input.planningMode,
     requestedTypes: types,
     requestedSuiteShots: input.requestedSuiteShots,
+    requestedFixedShotIds: input.requestedFixedShotIds,
+    ecommerceSkillRecipeIds: input.ecommerceSkillRecipeIds,
     imageTypes: types,
     userInstruction: input.userInstruction,
     candidatesPerType: input.candidatesPerType,

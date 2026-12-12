@@ -217,8 +217,6 @@ export function assertProjectAssetCapacity(repository: Pick<EcomRepository, "lis
   }
 }
 
-export function assertProjectAssetHashUnique(repository: Pick<EcomRepository, "listAssets">, projectId: string, hash: string): void {
-  if (repository.listAssets(projectId).some((asset) => asset.hash === hash)) {
-    throw new ApiError(400, "VALIDATION_ERROR", "相同图片已上传到项目");
-  }
+export function findProjectAssetByHash(repository: Pick<EcomRepository, "listAssets">, projectId: string, hash: string) {
+  return repository.listAssets(projectId).find((asset) => asset.hash === hash);
 }

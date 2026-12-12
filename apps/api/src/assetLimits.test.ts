@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { assertProjectAssetCapacity, assertProjectAssetHashUnique } from "./helpers.js";
+import { assertProjectAssetCapacity } from "./helpers.js";
 
-function repository(roles: string[], hashes: string[] = []) {
+function repository(roles: string[]) {
   return {
-    listAssets: () => roles.map((role, index) => ({ id: `${index}`, role, mimeType: "image/png", hash: hashes[index] ?? `${index}` })),
+    listAssets: () => roles.map((role, index) => ({ id: `${index}`, role, mimeType: "image/png" })),
   };
 }
 
@@ -15,10 +15,5 @@ describe("project asset limits", () => {
 
   it("keeps the two image categories independently bounded", () => {
     expect(() => assertProjectAssetCapacity(repository([...Array(6).fill("PRODUCT_TRUTH"), ...Array(5).fill("STYLE_REFERENCE")]) as never, "project", "STYLE_REFERENCE")).not.toThrow();
-  });
-
-  it("rejects identical asset content regardless of its upload name or role", () => {
-    expect(() => assertProjectAssetHashUnique(repository(["PRODUCT_TRUTH"], ["same-content"]) as never, "project", "same-content")).toThrow("相同图片已上传到项目");
-    expect(() => assertProjectAssetHashUnique(repository(["PRODUCT_TRUTH"], ["other-content"]) as never, "project", "same-content")).not.toThrow();
   });
 });

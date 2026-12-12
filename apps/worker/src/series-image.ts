@@ -1,5 +1,5 @@
 import sharp, { type OverlayOptions } from "sharp";
-import type { ImageAspectRatio, SeriesShot } from "@ecomgen/contracts";
+import { SERIES_SHOTS, type ImageAspectRatio, type SeriesShot } from "@ecomgen/contracts";
 
 /** 商品证据使用原图像素。仅按标注点裁切、等比缩放和排版。 */
 export async function renderSeriesSource(input: Buffer, shot: SeriesShot, ratio: ImageAspectRatio, resolution: string): Promise<Buffer> {
@@ -66,6 +66,17 @@ export function seriesPrompt(prompt: string, shot: SeriesShot, english: boolean)
     POSE: "pose only; ignore identity and clothing", STYLE: "lighting, atmosphere and palette only; ignore product, clothing, identity and text",
     LAYOUT: "layout and framing only; ignore product, clothing, identity and text",
   } as const;
+  const modeled = SERIES_SHOTS.find((definition) => definition.id === shot.shotId)?.model === true;
+  const humanPhotography = modeled
+    ? english
+      ? "Photograph the adult model as a real person in commercial fashion photography. Keep natural facial proportions, subtle left-right asymmetry, believable expression and relaxed posture. Preserve true skin tone, fine natural skin texture and small facial hairs without beauty-filter smoothing or exaggerated pore sharpening. Use physically plausible hands, contact shadows, fabric tension and folds. Let directional natural or studio light shape the face with realistic lens perspective and depth of field. Avoid waxy or plastic skin, doll-like symmetry, oversized eyes, CGI, 3D rendering and illustration."
+      : "将成人模特拍成真实商业时装摄影中的真人。保持自然五官比例、轻微左右不对称、可信的表情和放松姿态。保留真实肤色、细腻自然的皮肤纹理与少量面部绒毛，不使用磨皮美颜，也不把毛孔过度锐化。手部结构、身体接触阴影、衣料受力和褶皱应符合真实摄影。用方向明确的自然光或棚拍光塑造面部，呈现真实镜头透视和景深。避免蜡感或塑料皮肤、娃娃般对称、夸张大眼、CGI、3D 渲染和插画质感。"
+    : undefined;
+  const annotationInstruction = shot.shotId === "structure" && shot.annotations.length > 0
+    ? english
+      ? `Use these exact user-supplied visible-structure labels only: ${shot.annotations.map((entry) => entry.label).join(", ")}. Place each as a short label in clear whitespace with a fine leader line to the matching visible garment feature. Add no material, size, quality, or purchase claims.`
+      : `只使用用户提供的以下可见结构短标签：${shot.annotations.map((entry) => entry.label).join("、")}。将每个标签简短放在留白处，并用细引线连接到同款商品中对应的可见部位。不要添加材质、尺码、质量或购买承诺。`
+    : undefined;
   return [
     ...shot.inputs.map((entry, index) => `Image ${index + 1}: ${roles[entry.role]}.`),
     english ? "Match the actual product exactly. Preserve color, silhouette, labels, logos and all visible construction. Use the actual product images to resolve conflicts. Use adults only. Do not add or redraw any product features, promotional copy, claims, reviews, or captions."
@@ -73,6 +84,8 @@ export function seriesPrompt(prompt: string, shot: SeriesShot, english: boolean)
     !shot.inputs.some((entry) => entry.role === "TRY_ON" || entry.role === "MODEL")
       ? english ? "If the composition requires a person, use a generic adult model." : "若构图需要人物，使用通用成人模特。"
       : english ? "Preserve the authorized adult model identity for every modeled view." : "所有上身视图使用同一位获准参考的成人模特。",
+    humanPhotography,
+    annotationInstruction,
     prompt.trim(),
   ].join("\n");
 }

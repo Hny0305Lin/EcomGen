@@ -5,6 +5,7 @@ import {
   MODEL_HAIR_LENGTHS,
   MODEL_MARKS_MAX,
   MODEL_SPEC_DEFAULTS,
+  type ModelCastLayout,
   type ModelSpec,
 } from "@ecomgen/contracts";
 
@@ -880,6 +881,18 @@ function countWords(text: string): number {
 /** 编译产物的词数预算（不含 notes）。 */
 export const MODEL_PROMPT_WORD_BUDGET = PROMPT_WORD_BUDGET;
 
+/** 把模特库档案编译为系列图可复用的身份描述，不带定妆照的服装、姿态、背景与布光要求。 */
+export function compileModelIdentityPrompt(spec: ModelSpec, notes: string): string {
+  const ageOption = AGE.options[spec.age];
+  const bodyText = `${STATURE.options[spec.stature].prompt} and ${BUILD.options[spec.build].prompt}`;
+  const identity = `${ageOption.prompt} ${GENDER.options[spec.gender].prompt} fashion model with ${HERITAGE.options[spec.heritage].prompt} features, ${bodyText}.`;
+  const features = `${FACE_SHAPE.options[spec.faceShape].prompt} with ${EYE_COLOR.options[spec.eyeColor].prompt} ${EYE_SHAPE.options[spec.eyeShape].prompt}, ${BROW_SHAPE.options[spec.browShape].prompt}, ${NOSE_SHAPE.options[spec.noseShape].prompt} and ${LIP_SHAPE.options[spec.lipShape].prompt}; ${HAIR_COLOR.options[spec.hairColor].prompt} ${HAIR_LENGTH.options[spec.hairLength].prompt} hair in ${HAIRSTYLE.options[spec.hairstyle].prompt}, ${HAIR_TEXTURE.options[spec.hairTexture].prompt}, ${HAIRLINE.options[spec.hairline].prompt}; ${COMPLEXION.options[spec.complexion].prompt}, ${SKIN_TEXTURE.options[spec.skinTexture].prompt}, ${FACIAL_HAIR.options[spec.facialHair].prompt}.`;
+  const marks = spec.distinctiveMarks.map((mark) => MARKS.options[mark].prompt);
+  const asymmetries = pickAsymmetries(spec);
+  return [identity, features, marks.length ? `${marks.join(", ")}.` : "", `Naturally asymmetric details: ${asymmetries.join(", ")}.`, notes.trim() ? `Additional identity requirements: ${notes.trim()}` : ""]
+    .filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+}
+
 /**
  * 把四层 spec 确定性编译为定妆照 prompt：一个 250 词以内的英文流畅段落。
  * notes 以 "Additional requirements" 追加，属于用户硬性要求、不计入词数预算。
@@ -955,9 +968,16 @@ export const MODEL_REFERENCE_FACE_PREFIX = "Identity reference: use the attached
  * 实发定妆照 prompt：无参考脸时就是编译正文；有参考脸时前置身份锚点句（人脸随请求上传）。
  * 参考脸是模特的唯一身份基准，因此锚点句只声明「以这张脸为准」，不重复描述五官。
  */
-export function compileModelCastPrompt(spec: ModelSpec, notes: string, hasReferenceFace: boolean): string {
+export function compileModelCastPrompt(
+  spec: ModelSpec,
+  notes: string,
+  hasReferenceFace: boolean,
+  viewLayout: ModelCastLayout = "PORTRAIT",
+): string {
   const body = compileModelPortraitPrompt(spec, notes);
-  return hasReferenceFace ? `${MODEL_REFERENCE_FACE_PREFIX} ${body}` : body;
+  const identity = hasReferenceFace ? `${MODEL_REFERENCE_FACE_PREFIX} ` : "";
+  if (viewLayout === "PORTRAIT") return `${identity}${body}`;
+  return `${identity}${body} The following grid layout and camera views override any single-shot framing, pose, or camera instruction above. Create one landscape six-view identity contact sheet, arranged as exactly three columns by two rows with six equally sized panels and narrow neutral gutters. Each panel shows the same person specified above from a distinct view: straight-on head-and-shoulders, three-quarter left, left profile, right profile, three-quarter right, and a relaxed waist-up front view. Keep the same facial structure, age, skin tone, hairstyle, hairline, hair color, body proportions, neutral fitted base wardrobe, grey studio background, and soft daylight in every panel. Only the camera angle and crop vary. Keep the panels photographic and consistent, with natural skin texture and small human asymmetries. No text, labels, borders, props, accessories, extra panels, duplicated view, or different people.`;
 }
 
 /** 模特库列表行的中文身份摘要，如「女 · 28 岁上下 · 东亚 · 高挑 172cm · 匀称」。 */

@@ -35,7 +35,7 @@ vi.mock("@earendil-works/pi-ai/api/openai-completions.lazy", () => ({
 }));
 
 import { getBuiltinSuite } from "@ecomgen/ecom-suite";
-import { COMPOSITE_POLICIES, EDIT_EXECUTION_MODES, EDIT_OPERATIONS } from "@ecomgen/contracts";
+import { COMPOSITE_POLICIES, EDIT_EXECUTION_MODES, EDIT_OPERATIONS, SERIES_SHOTS, fixedShotAssetType } from "@ecomgen/contracts";
 
 import { planImageEdit, planStoryboard, reviseImagePrompt, type EditPlannerInput, type PlannerInput } from "./planner.js";
 import { EDIT_PLAN_OUTPUT_SCHEMA } from "./structured-output.js";
@@ -110,9 +110,44 @@ describe("planStoryboard", () => {
     await planStoryboard({ ...input, planningMode: "MANUAL", requestedTypes: ["hero-image"] });
 
     expect(captured.prompt).toContain("Manual selection is authoritative");
-    expect(captured.prompt).toContain("Do not add a platform feed extra shot");
+    expect(captured.prompt).toContain("Do not add other shots or a platform feed extra.");
     const result = await planStoryboard({ ...input, planningMode: "MANUAL", requestedTypes: ["hero-image"] });
     expect(result.items[0]?.displayName).toBe("整机斜侧展示首图");
+  });
+
+  it("将所有固定分镜 ID 映射为可规划的独立分镜，并锁定名称和镜头角色", async () => {
+    const fixedShots = SERIES_SHOTS;
+    captured.responseText = JSON.stringify({
+      campaignStyleLock: "clean",
+      items: fixedShots.map((shot, index) => ({
+        assetType: fixedShotAssetType(shot.id),
+        displayName: `模型改写名称 ${index + 1}`,
+        shotRole: shot.role,
+        templateVariant: null,
+        candidateCount: 1,
+        referencedAssets: [],
+        mode: "CREATIVE",
+        promptInstruction: `为商品生成${shot.label}画面，保持商品身份准确。`,
+        factClaims: [],
+        riskFlags: [],
+        sortOrder: index,
+      })),
+    });
+
+    const result = await planStoryboard({
+      ...input,
+      planningMode: "MANUAL",
+      requestedTypes: [],
+      requestedFixedShotIds: fixedShots.map((shot) => shot.id),
+    });
+
+    expect(result.items).toHaveLength(fixedShots.length);
+    expect(result.items.map((item) => item.assetType)).toEqual(fixedShots.map((shot) => fixedShotAssetType(shot.id)));
+    expect(result.items.map((item) => item.displayName)).toEqual(fixedShots.map((shot) => shot.label));
+    expect(result.items.map((item) => item.shotRole)).toEqual(fixedShots.map((shot) => shot.role));
+    expect(new Set(result.items.map((item) => item.assetType)).size).toBe(fixedShots.length);
+    expect(captured.prompt).toContain('"requestedFixedShots"');
+    expect(captured.prompt).toContain('"shotId":"face-obscured"');
   });
 
   it("expands requested suite shots one by one and rejects unresolved placeholders", async () => {

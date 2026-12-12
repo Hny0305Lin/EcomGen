@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { isSeriesTruth, SERIES_SHOTS, seriesImageInputLimit, type ReferenceSeriesInput, type SeriesEvidence } from "@ecomgen/contracts";
+import { isSeriesTruth, SERIES_SHOTS, seriesImageInputLimit, type ModelSpec, type ReferenceSeriesInput, type SeriesEvidence } from "@ecomgen/contracts";
 import { requestFingerprint, type AssetRecord, type ProjectRecord } from "@ecomgen/core";
 import type { ApiContext } from "./context.js";
 import { ApiError } from "./errors.js";
@@ -39,6 +39,21 @@ export function prepareReferenceSeries(ctx: ApiContext, project: ProjectRecord, 
     }
     return asset satisfies AssetRecord;
   });
+  let modelIdentity: { name: string; spec: ModelSpec; notes: string } | undefined;
+  if (input.modelId) {
+    if (input.genericModel) throw new ApiError(400, "VALIDATION_ERROR", "选择模特库身份档案后，请关闭通用成人模特");
+    const model = ctx.repository.getModel(input.modelId);
+    const modelSource = input.sources.filter((source) => source.role === "MODEL");
+    const selectedPortrait = model ? ctx.repository.listModelPortraits(model.id).find((portrait) => portrait.selected) : undefined;
+    const portraitAsset = modelSource.length === 1 ? assetsById.get(modelSource[0]!.assetId) : undefined;
+    if (!model || !selectedPortrait || !portraitAsset || portraitAsset.hash !== selectedPortrait.hash) {
+      throw new ApiError(400, "VALIDATION_ERROR", "所选模特的定妆照已变化或缺失，请重新从模特库添加");
+    }
+    if (!["EARLY_20S", "LATE_20S", "EARLY_30S", "MID_30S", "MID_40S", "SENIOR"].includes(model.spec.age)) {
+      throw new ApiError(400, "VALIDATION_ERROR", "系列图中的模特必须为成人，请先调整模特库年龄设定");
+    }
+    modelIdentity = { name: model.name, spec: model.spec, notes: model.notes };
+  }
   for (const entry of input.evidence) {
     const role = roles.get(entry.assetId);
     if (role !== "FRONT" && role !== "BACK" && role !== "DETAIL" && role !== "PRODUCT") {
@@ -54,11 +69,12 @@ export function prepareReferenceSeries(ctx: ApiContext, project: ProjectRecord, 
     ...input,
     evidence: validateSeriesEvidence(input.evidence, project),
     inputLimit: seriesImageInputLimit(imageModel),
+    ...(modelIdentity ? { modelIdentity } : {}),
     project,
     assets,
   };
   const fingerprint = requestFingerprint({
-    type: "PLAN", projectId: project.id, instruction, input: { ...input, evidence: snapshot.evidence },
+    type: "PLAN", projectId: project.id, instruction, input: { ...input, evidence: snapshot.evidence, modelIdentity },
     projectRevision: project.planningRevision, imageModel, assets: assets.map(({ id, hash }) => ({ id, hash })), idempotencyKey,
   });
   return ctx.repository.writeTransaction(() => {

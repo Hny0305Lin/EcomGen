@@ -30,7 +30,7 @@ export interface PlanningConfigSnapshot {
   payload: {
     // promptLanguage 后于其他字段加入：旧快照没有它，保持可选，套用时由调用方落到默认值
     project: Pick<Project, "name" | "category" | "productDescription" | "verifiedFacts" | "prohibitedClaims" | "brandGuidelines" | "platformTargets" | "targetMarket" | "copyLanguage" | "reasoningProviderId" | "reasoningModelId" | "imageProviderId" | "imageModelId" | "segmentationModel" | "defaultMode" | "imageResolution" | "imageAspectRatio" | "candidatesPerType" | "webResearchEnabled"> & { promptLanguage?: Project["promptLanguage"] };
-    planning: { planningMode: PlanningMode; requestedTypes: string[]; requestedSuiteShots?: string[]; targetImageCount: number | null; userInstruction: string | null };
+    planning: { planningMode: PlanningMode; requestedTypes: string[]; requestedSuiteShots?: string[]; requestedFixedShotIds?: string[]; ecommerceSkillRecipeIds?: string[]; targetImageCount: number | null; userInstruction: string | null };
   };
   createdAt: string;
 }
@@ -145,6 +145,7 @@ function adaptOutput(raw: unknown): Output | null {
       candidateIndex: asNumber(raw.generationSnapshot.candidateIndex),
       revision: asString(raw.generationSnapshot.revision),
       compiledPrompt: asString(raw.generationSnapshot.compiledPrompt),
+      ecommerceSkillRecipeIds: asStringArray(raw.generationSnapshot.ecommerceSkillRecipeIds),
       series: isRecord(raw.generationSnapshot.series) ? raw.generationSnapshot.series as NonNullable<Output["generationSnapshot"]>["series"] : undefined,
     }
     : null;
@@ -299,6 +300,7 @@ export function adaptStoryboardItem(raw: unknown): StoryboardItem | null {
     promptInstruction,
     compiledPrompt: asString(raw.compiledPrompt) ?? null,
     factClaims: asStringArray(raw.factClaims),
+    ecommerceSkillRecipeIds: asStringArray(raw.ecommerceSkillRecipeIds),
     series: isRecord(raw.series) ? raw.series as StoryboardItem["series"] : null,
     storyboardVersion: asNumber(raw.storyboardVersion),
     riskFlags: asStringArray(raw.riskFlags),

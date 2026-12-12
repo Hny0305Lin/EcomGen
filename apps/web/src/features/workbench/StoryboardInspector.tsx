@@ -1,8 +1,10 @@
 import { App, Input, Segmented, Select, Tag } from "antd";
+import { fixedShotFromAssetType } from "@ecomgen/contracts";
 import { ShieldCheck, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import type { StoryboardItem } from "../../api/adapters/projectDetail";
+import { EcommerceRecipeBadges } from "../../components/EcommerceRecipeBadges";
 import type { SuiteSummary } from "../../api/adapters/suites";
 import type { EcomTemplate } from "../../api/adapters/templates";
 import { useUpdateStoryboardItem, type UpdateStoryboardItemInput } from "../../api/hooks/useStoryboard";
@@ -153,6 +155,7 @@ export function StoryboardInspector({
           </Tag>
         </div>
       ) : null}
+      <EcommerceRecipeBadges ids={item.ecommerceSkillRecipeIds} className={styles.recipeBadges} />
 
       <p className={styles.fieldLabel}>模式</p>
       <Segmented
@@ -283,6 +286,8 @@ function sourceTagOf(
   suiteShot: { suiteId: string; shotId: string } | undefined,
   suitePending: boolean,
 ): { label: string; hint: string } | undefined {
+  const fixedShot = fixedShotFromAssetType(assetType);
+  if (fixedShot) return { label: "固定分镜", hint: `${fixedShot.label} · ${fixedShot.intent}` };
   if (suiteShot) {
     if (!suite) {
       return suitePending ? undefined : { label: "套图分镜", hint: `套图库中已找不到该套图（${assetType}）` };

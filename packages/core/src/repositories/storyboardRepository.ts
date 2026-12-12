@@ -40,6 +40,7 @@ export interface StoryboardItemRecord {
   compiledPrompt: string | null;
   factClaims: string[];
   riskFlags: string[];
+  ecommerceSkillRecipeIds?: string[];
   series?: SeriesShot | null;
   sortOrder: number;
   createdAt: string;
@@ -62,8 +63,8 @@ export class StoryboardRepository {
       if (!series) this.db.prepare(`INSERT INTO storyboards (project_id,version,status,campaign_style_lock,created_at,updated_at) VALUES (@projectId,@version,@status,@campaignStyleLock,@createdAt,@updatedAt)
         ON CONFLICT(project_id) DO UPDATE SET version=excluded.version,status=excluded.status,campaign_style_lock=excluded.campaign_style_lock,updated_at=excluded.updated_at`).run(storyboard);
       const sortOffset = Number((this.db.prepare("SELECT COALESCE(MAX(sort_order), -1) AS value FROM storyboard_items WHERE project_id=?").get(projectId) as { value: number }).value) + 1;
-      const insert = this.db.prepare(`INSERT INTO storyboard_items (id,project_id,storyboard_version,asset_type,display_name,shot_role,template_variant,candidate_count,image_provider_id,image_model_id,image_resolution,image_aspect_ratio,referenced_assets_json,mode,status,prompt_instruction,compiled_prompt,fact_claims_json,risk_flags_json,series_json,sort_order,created_at,updated_at)
-        VALUES (@id,@projectId,@storyboardVersion,@assetType,@displayName,@shotRole,@templateVariant,@candidateCount,@imageProviderId,@imageModelId,@imageResolution,@imageAspectRatio,@referencedAssets,@mode,@status,@promptInstruction,@compiledPrompt,@factClaims,@riskFlags,@series,@sortOrder,@createdAt,@updatedAt)`);
+      const insert = this.db.prepare(`INSERT INTO storyboard_items (id,project_id,storyboard_version,asset_type,display_name,shot_role,template_variant,candidate_count,image_provider_id,image_model_id,image_resolution,image_aspect_ratio,referenced_assets_json,mode,status,prompt_instruction,compiled_prompt,fact_claims_json,risk_flags_json,ecommerce_skill_recipe_ids_json,series_json,sort_order,created_at,updated_at)
+        VALUES (@id,@projectId,@storyboardVersion,@assetType,@displayName,@shotRole,@templateVariant,@candidateCount,@imageProviderId,@imageModelId,@imageResolution,@imageAspectRatio,@referencedAssets,@mode,@status,@promptInstruction,@compiledPrompt,@factClaims,@riskFlags,@ecommerceSkillRecipeIds,@series,@sortOrder,@createdAt,@updatedAt)`);
       items.forEach((item, index) => insert.run({
         ...item,
         shotRole: item.shotRole ?? null,
@@ -78,6 +79,7 @@ export class StoryboardRepository {
         referencedAssets: json(item.referencedAssets),
         factClaims: json(item.factClaims),
         riskFlags: json(item.riskFlags),
+        ecommerceSkillRecipeIds: json(item.ecommerceSkillRecipeIds ?? []),
         series: item.series ? json(item.series) : null,
         createdAt: storyboard.updatedAt,
         updatedAt: storyboard.updatedAt
@@ -130,6 +132,7 @@ function mapStoryboardItem(row: Row): StoryboardItemRecord {
     compiledPrompt: row.compiled_prompt ? String(row.compiled_prompt) : null,
     factClaims: parse(row.fact_claims_json),
     riskFlags: parse(row.risk_flags_json),
+    ecommerceSkillRecipeIds: parse(row.ecommerce_skill_recipe_ids_json ?? "[]"),
     series: row.series_json ? parse<SeriesShot>(row.series_json) : null,
     sortOrder: Number(row.sort_order),
     createdAt: String(row.created_at),

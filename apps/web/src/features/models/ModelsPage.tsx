@@ -23,7 +23,7 @@ import {
   type ModelOptionDef,
   type ModelSpecLayerId,
 } from "@ecomgen/ecom-skill";
-import { IMAGE_OUTPUT_FORMATS, MODEL_CAST_CANDIDATES_MAX, imageParamSupportFor, type ModelSpec } from "@ecomgen/contracts";
+import { IMAGE_OUTPUT_FORMATS, MODEL_CAST_CANDIDATES_MAX, imageParamSupportFor, type ModelCastLayout, type ModelSpec } from "@ecomgen/contracts";
 
 import {
   useCreateModelCastJob,
@@ -50,7 +50,7 @@ import { ModelDesigner } from "./ModelDesigner";
 import styles from "./ModelsPage.module.css";
 
 /** 模特定妆照是人像摄影，只保留竖构图与方形画幅；横版（3:2/4:3/16:9/21:9）没有业务意义。 */
-const MODEL_ASPECT_RATIOS: ReadonlyArray<string> = ["AUTO", "2:3", "3:4", "4:5", "9:16", "1:1"];
+const MODEL_ASPECT_RATIOS: ReadonlyArray<string> = ["AUTO", "2:3", "3:4", "3:2", "4:5", "9:16", "1:1"];
 
 /**
  * 展示层字段视图：MODEL_SPEC_FIELDS 的泛型键在渲染层统一放宽为 string。
@@ -141,6 +141,7 @@ export function ModelsPage() {
   const imageOptions = useMemo(() => modelOptions(providers, "image"), [providers]);
   const [modelPair, setModelPair] = useState<string>(imageOptions[0]?.value ?? "");
   const [aspectRatio, setAspectRatio] = useState<string>("AUTO");
+  const [viewLayout, setViewLayout] = useState<ModelCastLayout>("PORTRAIT");
   // 出图参数缺省值与 Worker 侧一致（1K / high）；无真实档位的维度按能力矩阵直接不渲染。
   const [imageResolution, setImageResolution] = useState<string>("1K");
   const [quality, setQuality] = useState<string>("high");
@@ -153,6 +154,7 @@ export function ModelsPage() {
     return imageParamSupportFor(modelId, kind as "openai_images" | "gemini" | "custom" | null);
   }, [modelPair, providers]);
   const effectiveResolution = castModelSupport.resolutionTiers.includes(imageResolution as never) ? imageResolution : "1K";
+  const effectiveAspectRatio = viewLayout === "SIX_VIEW" ? "3:2" : aspectRatio;
   const pairRef = useRef(modelPair);
   pairRef.current = modelPair;
   // 参考脸上传入口挂在圆圈本身，需要用它去点隐藏的 file input。
@@ -169,11 +171,11 @@ export function ModelsPage() {
       void queryClient.invalidateQueries({ queryKey: qk.modelPortraits(selected.id) });
     }
     void queryClient.invalidateQueries({ queryKey: qk.models });
-    if (status === "SUCCEEDED") message.success("定妆照已生成");
+    if (status === "SUCCEEDED") message.success(viewLayout === "SIX_VIEW" ? "6 视图身份参考图已生成" : "定妆照已生成");
     else message.error(`定妆照生成失败：${jobErrorText(castJob.data) ?? "请检查生图模型配置"}`);
     // selected 只用来定位失效范围，其引用变化不应重触发本 effect。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [castJobId, castJob.data, message, queryClient]);
+  }, [castJobId, castJob.data, message, queryClient, viewLayout]);
 
   const cast = useCreateModelCastJob();
   const selectPortrait = useSelectModelPortrait();
@@ -197,7 +199,8 @@ export function ModelsPage() {
         body: {
           providerId,
           imageModelId,
-          aspectRatio: aspectRatio as never,
+          viewLayout,
+          aspectRatio: effectiveAspectRatio as never,
           imageResolution: effectiveResolution as never,
           quality: quality as never,
           ...(outputFormat ? { outputFormat: outputFormat as never } : {}),
@@ -411,11 +414,25 @@ export function ModelsPage() {
                       options={imageOptions.map((option) => ({ value: option.value, label: option.label }))}
                     />
                   </div>
+                  <div className={`${styles.castField} ${styles.castFieldLayout}`}>
+                    <span className={styles.castLabel}>人物图</span>
+                    <Select
+                      style={{ width: "100%" }}
+                      value={viewLayout}
+                      disabled={castRunning || Boolean(castJobId)}
+                      onChange={setViewLayout}
+                      options={[
+                        { value: "PORTRAIT", label: "单张定妆照" },
+                        { value: "SIX_VIEW", label: "6 视图身份表" },
+                      ]}
+                    />
+                  </div>
                   <div className={`${styles.castField} ${styles.castFieldRatio}`}>
                     <span className={styles.castLabel}>画幅</span>
                     <Select
                       style={{ width: "100%" }}
-                      value={aspectRatio}
+                      value={effectiveAspectRatio}
+                      disabled={viewLayout === "SIX_VIEW"}
                       onChange={setAspectRatio}
                       options={MODEL_ASPECT_RATIOS.map((value) => ({ value, label: value }))}
                     />
@@ -484,7 +501,7 @@ export function ModelsPage() {
                   </Button>
                 </div>
                 <p className={styles.castHint}>
-                  提示词由当前规格确定性编译。新候选追加到下方定妆照，不会覆盖已选定的那张；参数完全相同时会复用上一次的结果。
+                  提示词由当前规格确定性编译。生成 6 视图时沿用当前选中的定妆照锁定人物身份，并固定为三列两行。新候选追加到下方定妆照，不会覆盖已选定的那张；参数完全相同时会复用上一次的结果。
                 </p>
                 {castRunning ? (
                   <div className={styles.castProgress} role="status">
@@ -631,7 +648,7 @@ export function ModelsPage() {
                     <ChevronDown size={14} strokeWidth={1.75} className={styles.chevron} />
                     定妆提示词
                   </summary>
-                  <p className={styles.promptBlock}>{compileModelCastPrompt(selected.spec, selected.notes, selected.hasReferenceFace)}</p>
+                  <p className={styles.promptBlock}>{compileModelCastPrompt(selected.spec, selected.notes, selected.hasReferenceFace || (viewLayout === "SIX_VIEW" && Boolean(selected.selectedPortrait)), viewLayout)}</p>
                 </details>
               </aside>
             </div>

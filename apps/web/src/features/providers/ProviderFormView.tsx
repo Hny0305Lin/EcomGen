@@ -82,7 +82,7 @@ function toModelCapability(row: ModelFormRow): ModelCapability {
     ...(isSegmentationKind(row.kind)
       ? { imageApiKind: null, segmentationProtocol: row.kind }
       : { imageApiKind: row.kind === "" ? null : row.kind,
-          ...(row.kind && typeof row.maxInputImages === "number" ? { maxInputImages: row.maxInputImages } : {}) }),
+          ...(typeof row.maxInputImages === "number" ? { maxInputImages: row.maxInputImages } : {}) }),
   };
 }
 
@@ -479,6 +479,15 @@ export function ProviderFormView({ view, onDone }: Props) {
                         <span>结构化</span>
                       </label>
                     </div>
+                  )}
+                  {kind === "" && (
+                    <Form.Item
+                      name={[field.name, "maxInputImages"]}
+                      label="每次最多接收几张图"
+                      tooltip="填写模型实际支持的输入图数量。留空表示未知，不能用于要求图像输入的电商配方。"
+                    >
+                      <InputNumber min={0} max={12} precision={0} placeholder="未声明" />
+                    </Form.Item>
                   )}
                   {testRow?.state === "ok" && (
                     <p className={styles.testOk}>

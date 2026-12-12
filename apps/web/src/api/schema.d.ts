@@ -1761,6 +1761,11 @@ export interface components {
                 /** @enum {string} */
                 role: "PRODUCT" | "FRONT" | "BACK" | "DETAIL" | "TRY_ON" | "MODEL" | "POSE" | "STYLE" | "LAYOUT";
             }[];
+            /**
+             * Format: uuid
+             * @description 选用模特库身份档案；需同时提供该模特当前选定的定妆照作为 MODEL 素材。
+             */
+            modelId?: string;
             evidence: {
                 /** Format: uuid */
                 assetId: string;
@@ -1862,7 +1867,7 @@ export interface components {
         /** @enum {string} */
         EditSessionStatus: "ACTIVE" | "ARCHIVED";
         /** @enum {string} */
-        ErrorCode: "VALIDATION_ERROR" | "NOT_FOUND" | "CONFLICT" | "CAPABILITY_UNSUPPORTED" | "PROVIDER_NOT_CONFIGURED" | "RATE_LIMITED" | "INTERNAL_ERROR" | "PROVIDER_ERROR" | "QUEUE_UNAVAILABLE";
+        ErrorCode: "VALIDATION_ERROR" | "NOT_FOUND" | "CONFLICT" | "CAPABILITY_UNSUPPORTED" | "MISSING_REQUIRED_ASSET" | "PROVIDER_NOT_CONFIGURED" | "RATE_LIMITED" | "INTERNAL_ERROR" | "PROVIDER_ERROR" | "QUEUE_UNAVAILABLE";
         EventEnvelope: {
             /** Format: uuid */
             id: string;
@@ -1952,7 +1957,11 @@ export interface components {
             requestedTypes?: string[];
             /** @description 套图分镜 assetType 列表（<suiteId>::<shotId>，仅手动规划使用）；每个分镜生成一条分镜，可与 requestedTypes 混选。 */
             requestedSuiteShots?: string[];
+            /** @description 从固定分镜范围中选取的镜头 ID，仅手动规划使用。 */
+            requestedFixedShotIds?: string[];
             imageTypes?: string[];
+            /** @description Selected read-only ecommerce visual recipes. Their source and version are recorded in the repository. */
+            ecommerceSkillRecipeIds?: string[];
             userInstruction?: string;
             candidatesPerType?: number;
             targetImageCount?: number;
@@ -2420,6 +2429,7 @@ export interface components {
                 candidateIndex?: number;
                 revision?: string;
                 compiledPrompt?: string;
+                ecommerceSkillRecipeIds?: string[];
                 series?: components["schemas"]["SeriesShot"];
                 assetHashes?: {
                     [key: string]: string;
@@ -2583,12 +2593,13 @@ export interface components {
             series?: components["schemas"]["SeriesShot"] | null;
             /** Format: uuid */
             id: string;
-            /** @description Immutable ecom-details-image template ID; it cannot be changed after planning. */
+            /** @description Immutable template, fixed-shot, or suite-shot identifier; it cannot be changed after planning. */
             assetType: string;
             displayName: string;
             /** @description Visual-task semantics assigned during planning; immutable. Null on items planned before this field existed. */
             shotRole?: components["schemas"]["StoryboardShotRole"] | null;
             templateVariant?: string | null;
+            ecommerceSkillRecipeIds?: string[];
             candidateCount: number;
             /** Format: uuid */
             imageProviderId?: string;
@@ -2719,7 +2730,9 @@ export interface components {
             planningMode?: components["schemas"]["PlanningMode"];
             requestedTypes?: string[];
             requestedSuiteShots?: string[];
+            requestedFixedShotIds?: string[];
             imageTypes?: string[];
+            ecommerceSkillRecipeIds?: string[];
             userInstruction?: string;
             candidatesPerType?: number;
             targetImageCount?: number;
@@ -2752,6 +2765,8 @@ export interface components {
             baseOutputId?: string;
             message: string;
             annotations?: string;
+            /** @description JSON array of one selected edit recipe ID. */
+            ecommerceSkillRecipeIds?: string;
             /** Format: binary */
             editMask?: string;
             /** Format: binary */
@@ -2902,8 +2917,11 @@ export interface components {
             /** @constant */
             planningMode: "MANUAL";
             requestedTypes?: string[];
-            /** @description 手动规划必须提供 requestedTypes 与 requestedSuiteShots 中至少一项。 */
+            /** @description 手动规划可选的套图分镜 assetType 列表。 */
             requestedSuiteShots?: string[];
+            /** @description 手动规划可选的固定分镜 ID 列表。 */
+            requestedFixedShotIds?: string[];
+            ecommerceSkillRecipeIds?: string[];
             userInstruction?: string;
             candidatesPerType?: number;
             imageResolution?: components["schemas"]["ImageResolution"];
@@ -3090,6 +3108,8 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
+        /** @enum {string} */
+        ModelCastLayout: "PORTRAIT" | "SIX_VIEW";
         EcomModel: {
             /** Format: uuid */
             id: string;
@@ -3123,11 +3143,12 @@ export interface components {
             spec?: components["schemas"]["ModelSpec"];
             notes?: string;
         };
-        /** @description 发起一次选角生成：按模特当前 spec 编译定妆照 prompt，产出 candidateCount 张候选。 */
+        /** @description 发起一次选角生成：按模特当前 spec 编译定妆照或六视图身份参考图 prompt，产出 candidateCount 张候选。 */
         CreateModelCastJobInput: {
             /** Format: uuid */
             providerId: string;
             imageModelId: string;
+            viewLayout?: components["schemas"]["ModelCastLayout"];
             aspectRatio: components["schemas"]["ImageAspectRatio"];
             /** @description 输出分辨率档位；仅当所选模型支持（Seedream/Gemini 3）时生效，gpt-image 固定 1K 输出。 */
             imageResolution?: components["schemas"]["ImageResolution"];

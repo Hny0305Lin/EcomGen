@@ -36,6 +36,10 @@ components:
                   - POSE
                   - STYLE
                   - LAYOUT
+        modelId:
+          format: uuid
+          description: 选用模特库身份档案；需同时提供该模特当前选定的定妆照作为 MODEL 素材。
+          type: string
         evidence:
           maxItems: 2
           type: array
@@ -74,7 +78,7 @@ components:
             - GENERAL
         shotIds:
           minItems: 1
-          maxItems: 12
+          maxItems: 13
           uniqueItems: true
           type: array
           items:
@@ -415,6 +419,7 @@ components:
         - NOT_FOUND
         - CONFLICT
         - CAPABILITY_UNSUPPORTED
+        - MISSING_REQUIRED_ASSET
         - PROVIDER_NOT_CONFIGURED
         - RATE_LIMITED
         - INTERNAL_ERROR
@@ -669,9 +674,26 @@ components:
           items:
             minLength: 1
             type: string
+        requestedFixedShotIds:
+          maxItems: 13
+          uniqueItems: true
+          description: 从固定分镜范围中选取的镜头 ID，仅手动规划使用。
+          type: array
+          items:
+            minLength: 1
+            type: string
         imageTypes:
           type: array
           items:
+            type: string
+        ecommerceSkillRecipeIds:
+          maxItems: 6
+          uniqueItems: true
+          description: Selected read-only ecommerce visual recipes. Their source and version are recorded in the repository.
+          type: array
+          items:
+            minLength: 1
+            maxLength: 64
             type: string
         userInstruction:
           maxLength: 4000
@@ -1882,6 +1904,12 @@ components:
                   type: string
                 compiledPrompt:
                   type: string
+                ecommerceSkillRecipeIds:
+                  type: array
+                  items:
+                    minLength: 1
+                    maxLength: 64
+                    type: string
                 series:
                   $ref: "#/components/schemas/SeriesShot"
                 assetHashes:
@@ -2380,7 +2408,7 @@ components:
           format: uuid
           type: string
         assetType:
-          description: Immutable ecom-details-image template ID; it cannot be changed after planning.
+          description: Immutable template, fixed-shot, or suite-shot identifier; it cannot be changed after planning.
           type: string
         displayName:
           type: string
@@ -2393,6 +2421,12 @@ components:
           anyOf:
             - type: string
             - type: "null"
+        ecommerceSkillRecipeIds:
+          type: array
+          items:
+            minLength: 1
+            maxLength: 64
+            type: string
         candidateCount:
           minimum: 1
           maximum: 4
@@ -2763,9 +2797,24 @@ components:
           items:
             minLength: 1
             type: string
+        requestedFixedShotIds:
+          maxItems: 13
+          uniqueItems: true
+          type: array
+          items:
+            minLength: 1
+            type: string
         imageTypes:
           type: array
           items:
+            type: string
+        ecommerceSkillRecipeIds:
+          maxItems: 6
+          uniqueItems: true
+          type: array
+          items:
+            minLength: 1
+            maxLength: 64
             type: string
         userInstruction:
           maxLength: 4000
@@ -2841,6 +2890,9 @@ components:
           maxLength: 4000
           type: string
         annotations:
+          type: string
+        ecommerceSkillRecipeIds:
+          description: JSON array of one selected edit recipe ID.
           type: string
         editMask:
           format: binary
@@ -3187,10 +3239,26 @@ components:
             type: string
         requestedSuiteShots:
           maxItems: 12
-          description: 手动规划必须提供 requestedTypes 与 requestedSuiteShots 中至少一项。
+          description: 手动规划可选的套图分镜 assetType 列表。
           type: array
           items:
             minLength: 1
+            type: string
+        requestedFixedShotIds:
+          maxItems: 13
+          uniqueItems: true
+          description: 手动规划可选的固定分镜 ID 列表。
+          type: array
+          items:
+            minLength: 1
+            type: string
+        ecommerceSkillRecipeIds:
+          maxItems: 6
+          uniqueItems: true
+          type: array
+          items:
+            minLength: 1
+            maxLength: 64
             type: string
         userInstruction:
           maxLength: 4000
@@ -3855,6 +3923,11 @@ components:
         createdAt:
           format: date-time
           type: string
+    ModelCastLayout:
+      type: string
+      enum:
+        - PORTRAIT
+        - SIX_VIEW
     EcomModel:
       type: object
       required:
@@ -3945,7 +4018,7 @@ components:
           maxLength: 2000
           type: string
     CreateModelCastJobInput:
-      description: 发起一次选角生成：按模特当前 spec 编译定妆照 prompt，产出 candidateCount 张候选。
+      description: 发起一次选角生成：按模特当前 spec 编译定妆照或六视图身份参考图 prompt，产出 candidateCount 张候选。
       type: object
       required:
         - providerId
@@ -3958,6 +4031,8 @@ components:
         imageModelId:
           minLength: 1
           type: string
+        viewLayout:
+          $ref: "#/components/schemas/ModelCastLayout"
         aspectRatio:
           $ref: "#/components/schemas/ImageAspectRatio"
         imageResolution:

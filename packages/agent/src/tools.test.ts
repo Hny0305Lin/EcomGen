@@ -99,4 +99,13 @@ describe("Pi planning business tools", () => {
     expect(payload.suites[0]!.shots[0]!.promptTemplate.length).toBeGreaterThan(0);
     await expect(readSuite.execute("call-suite-missing", { suiteIds: ["missing-suite"] })).rejects.toThrow("Unknown ecom suite");
   });
+
+  it("exposes only selected ecommerce recipe guidance and keeps it read-only", async () => {
+    const tools = createPlanningTools(taobaoContext, undefined, [], [], ["fission-pattern"]);
+    const recipeTool = tools.find((tool) => tool.name === "read_ecommerce_skill_recipes");
+    expect(recipeTool).toBeDefined();
+    const result = await recipeTool!.execute("recipe-call", { recipeIds: ["fission-pattern"] });
+    expect(result.details).toMatchObject({ recipes: [{ id: "fission-pattern", requiredAssets: [{ role: "PRODUCT_TRUTH", minimum: 1 }] }] });
+    await expect(recipeTool!.execute("unselected-call", { recipeIds: ["item-detail"] })).rejects.toThrow("not selected");
+  });
 });

@@ -66,6 +66,41 @@ describe("设置抽屉 · Provider", () => {
     });
   });
 
+  it("推理模型开启视觉后，可保存声明的输入图数量", async () => {
+    const user = userEvent.setup();
+    let captured: unknown;
+    server.use(
+      http.post(`${BASE}/providers`, async ({ request }) => {
+        captured = await request.json();
+        return HttpResponse.json(
+          { ...PROVIDER_FIXTURE, id: "11111111-2222-4333-8444-555555555555" },
+          { status: 201 },
+        );
+      }),
+    );
+
+    openDrawer();
+    await user.click(await screen.findByRole("button", { name: /添加 Provider/ }));
+    await user.type(screen.getByLabelText(/名称/), "视觉推理 Provider");
+    await user.type(screen.getByLabelText("Base URL"), "https://api.test.local/v1");
+    await user.type(screen.getByLabelText("API Key"), "sk-test");
+    await user.type(screen.getByPlaceholderText("模型 ID，如 gpt-image-1"), "vision-reasoner");
+    await user.click(screen.getAllByRole("switch")[0]!);
+
+    const maxInputImages = await screen.findByPlaceholderText("未声明");
+    await user.type(maxInputImages, "2");
+    await user.click(screen.getByRole("button", { name: /^添加$/ }));
+
+    await waitFor(() => expect(captured).toMatchObject({
+      models: [{
+        id: "vision-reasoner",
+        supportsVision: true,
+        maxInputImages: 2,
+        imageApiKind: null,
+      }],
+    }));
+  });
+
   it("测试连通性：按模型能力发送 kind 并展示延迟", async () => {
     const user = userEvent.setup();
     let captured: unknown;
@@ -195,10 +230,7 @@ describe("设置抽屉 · Provider", () => {
     openDrawer();
     await user.click(await screen.findByRole("button", { name: "编辑 OpenAI 官方" }));
 
-    expect(screen.getAllByText("视觉")).toHaveLength(1);
-    expect(screen.getAllByText("思考")).toHaveLength(1);
-    expect(screen.getAllByText("工具")).toHaveLength(1);
-    expect(screen.getAllByText("结构化")).toHaveLength(1);
+    expect(screen.getAllByRole("switch")).toHaveLength(4);
   });
 
   it("新添加的模型必须保存后才能测试", async () => {

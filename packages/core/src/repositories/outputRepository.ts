@@ -32,6 +32,7 @@ export interface GenerationSnapshot {
   compiledPrompt?: string;
   revision?: string;
   assetHashes?: Record<string, string>;
+  ecommerceSkillRecipeIds?: string[];
 }
 
 export interface OutputRecord {

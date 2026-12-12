@@ -1,8 +1,9 @@
 import type { JobRecord } from "@ecomgen/core";
-import { userAssetKindForRole } from "@ecomgen/contracts";
+import { fixedShotFromAssetType, userAssetKindForRole } from "@ecomgen/contracts";
 import type { ImageAspectRatio, ImageResolution, PlanningMode } from "@ecomgen/contracts";
 import { planStoryboard } from "@ecomgen/agent";
 import { buildReasoningModel } from "@ecomgen/providers";
+import { getEcommerceSkillRecipes, minimumAssetsForRecipes } from "@ecomgen/ecom-skill";
 import { assignImageHandles, imageHandle, selectVisionAssets, visionAttachmentMetadata } from "./visual-assets.js";
 import type { WorkerContext } from "./context.js";
 
@@ -14,10 +15,33 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
   const project = projectFor(job); const provider = providerFor(project.reasoningProviderId); const model = provider.models.find((candidate) => candidate.id === project.reasoningModelId);
   if (!model) throw new Error("Configured reasoning model no longer exists in its provider");
   await updateJob(job, { progress: 25 });
+  const input = job.input as { planningMode?: PlanningMode; requestedTypes?: string[]; requestedSuiteShots?: string[]; requestedFixedShotIds?: string[]; ecommerceSkillRecipeIds?: string[]; userInstruction?: string; candidatesPerType?: number; targetImageCount?: number; imageResolution?: ImageResolution; imageAspectRatio?: ImageAspectRatio };
   const assets = repository.listAssets(project.id);
-  const visualAssets = selectVisionAssets(assets);
+  let visualAssets = selectVisionAssets(assets);
+  const ecommerceRecipes = input.ecommerceSkillRecipeIds?.length ? getEcommerceSkillRecipes(input.ecommerceSkillRecipeIds, "PLAN") : [];
+  if (ecommerceRecipes.length > 0) {
+    const requiredAssets = minimumAssetsForRecipes(ecommerceRecipes);
+    const requiredImageCount = requiredAssets.reduce((total, requirement) => total + requirement.minimum, 0);
+    if (!model.supportsVision || !model.supportsTools || !model.supportsStructuredOutput || (model.maxInputImages ?? 0) < requiredImageCount) {
+      throw new Error(`CAPABILITY_UNSUPPORTED: 所选推理模型需支持图像输入（至少 ${requiredImageCount} 张）、工具调用和结构化输出`);
+    }
+    const imageProvider = project.imageProviderId ? providerFor(project.imageProviderId) : undefined;
+    const imageModel = imageProvider?.models.find((candidate) => candidate.id === project.imageModelId);
+    if (!imageModel || (imageModel.imageApiKind !== "openai_images" && imageModel.imageApiKind !== "gemini") || (imageModel.maxInputImages ?? 0) < requiredImageCount) {
+      throw new Error(`CAPABILITY_UNSUPPORTED: 所选生图模型需支持本次配方要求的 ${requiredImageCount} 张输入图和可执行的图像 API`);
+    }
+    const selected = new Set<string>();
+    for (const requirement of requiredAssets) {
+      const matches = requirement.role === "PRODUCT_TRUTH"
+        ? visualAssets.filter((asset) => asset.role === "PRODUCT_TRUTH")
+        : visualAssets.filter((asset) => asset.role === "STYLE_REFERENCE" || asset.role === "LAYOUT_REFERENCE");
+      if (matches.length < requirement.minimum) throw new Error(`MISSING_REQUIRED_ASSET: 电商视觉配方所需素材已不可用（${requirement.role}）`);
+      for (const asset of matches.slice(0, requirement.minimum)) selected.add(asset.id);
+    }
+    visualAssets = [...visualAssets.filter((asset) => selected.has(asset.id)), ...visualAssets.filter((asset) => !selected.has(asset.id))]
+      .slice(0, model.maxInputImages);
+  }
   const referenceImages = model.supportsVision ? await visionImageContents(visualAssets) : undefined;
-  const input = job.input as { planningMode?: PlanningMode; requestedTypes?: string[]; requestedSuiteShots?: string[]; userInstruction?: string; candidatesPerType?: number; targetImageCount?: number; imageResolution?: ImageResolution; imageAspectRatio?: ImageAspectRatio };
   if (input.imageResolution || input.imageAspectRatio || input.candidatesPerType) {
     repository.updateProject(project.id, {
       imageResolution: input.imageResolution ?? project.imageResolution,
@@ -50,6 +74,8 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
     planningMode: input.planningMode ?? "AI",
     requestedTypes: input.requestedTypes,
     requestedSuiteShots: input.requestedSuiteShots,
+    requestedFixedShotIds: input.requestedFixedShotIds,
+    ecommerceSkillRecipeIds: input.ecommerceSkillRecipeIds,
     suites: suiteCatalog.listSuites(),
     userTemplates: compiledUserTemplates(),
     userInstruction: input.userInstruction,
@@ -64,7 +90,17 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
     } : undefined
   });
   throwIfCancelled(job);
-  const storyboard = repository.saveStoryboard(project.id, plan.campaignStyleLock, "DRAFT", plan.items.map((item) => ({ ...item, status: "DRAFT", compiledPrompt: null })));
+  const effectiveAspectRatio = input.imageAspectRatio ?? project.imageAspectRatio;
+  const storyboard = repository.saveStoryboard(project.id, plan.campaignStyleLock, "DRAFT", plan.items.map((item) => {
+    const fixedShot = fixedShotFromAssetType(item.assetType);
+    return {
+      ...item,
+      ...(fixedShot ? { imageAspectRatio: effectiveAspectRatio === "AUTO" ? fixedShot.ratio : effectiveAspectRatio } : {}),
+      ecommerceSkillRecipeIds: input.ecommerceSkillRecipeIds ?? [],
+      status: "DRAFT",
+      compiledPrompt: null,
+    };
+  }));
   repository.createPlanningConfigSnapshot({
     projectId: project.id,
     sourceJobId: job.id,
@@ -80,7 +116,7 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
         candidatesPerType: input.candidatesPerType ?? project.candidatesPerType, webResearchEnabled: project.webResearchEnabled,
       },
       planning: {
-        planningMode: input.planningMode ?? "AI", requestedTypes: input.requestedTypes ?? [], requestedSuiteShots: input.requestedSuiteShots ?? [],
+        planningMode: input.planningMode ?? "AI", requestedTypes: input.requestedTypes ?? [], requestedSuiteShots: input.requestedSuiteShots ?? [], requestedFixedShotIds: input.requestedFixedShotIds ?? [], ecommerceSkillRecipeIds: input.ecommerceSkillRecipeIds ?? [],
         targetImageCount: input.targetImageCount ?? null, userInstruction: input.userInstruction ?? null,
       },
     },

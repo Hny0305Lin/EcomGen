@@ -133,11 +133,14 @@ export function registerModelRoutes(app: FastifyInstance, ctx: ApiContext): void
     const body = parseBody(CreateModelCastJobInput, request.body);
     verifyModel(repository, body.providerId, body.imageModelId, "image");
     const candidateCount = body.candidateCount ?? 1;
+    const viewLayout = body.viewLayout ?? "PORTRAIT";
+    const aspectRatio = viewLayout === "SIX_VIEW" ? "3:2" : body.aspectRatio;
+    const selectedPortrait = viewLayout === "SIX_VIEW" ? repository.listModelPortraits(model.id).find((portrait) => portrait.selected) : undefined;
     const idempotencyKey = (request.headers["idempotency-key"] as string | undefined) ?? null;
-    const fingerprint = requestFingerprint({ type: "MODEL_CAST", modelId: model.id, spec: model.spec, notes: model.notes, referenceFaceHash: model.referenceFaceHash, providerId: body.providerId, imageModelId: body.imageModelId, aspectRatio: body.aspectRatio, imageResolution: body.imageResolution ?? null, quality: body.quality ?? null, outputFormat: body.outputFormat ?? null, candidateCount, idempotencyKey });
+    const fingerprint = requestFingerprint({ type: "MODEL_CAST", modelId: model.id, spec: model.spec, notes: model.notes, referenceFaceHash: model.referenceFaceHash, portraitReferenceHash: selectedPortrait?.hash ?? null, viewLayout, providerId: body.providerId, imageModelId: body.imageModelId, aspectRatio, imageResolution: body.imageResolution ?? null, quality: body.quality ?? null, outputFormat: body.outputFormat ?? null, candidateCount, idempotencyKey });
     const existing = repository.findJobByFingerprint(null, fingerprint);
     if (existing && reusableFingerprintedJob(existing, repository.listModelPortraitsByJobId(existing.id).length > 0)) return reply.code(existing.status === "SUCCEEDED" ? 200 : 202).send(existing);
-    const job = repository.createJob({ id: randomUUID(), projectId: null, storyboardItemId: null, type: "MODEL_CAST", input: { modelId: model.id, aspectRatio: body.aspectRatio, imageResolution: body.imageResolution ?? null, quality: body.quality ?? null, outputFormat: body.outputFormat ?? null, candidateCount, spec: model.spec, notes: model.notes, referenceFacePath: model.referenceFacePath }, requestFingerprint: fingerprint, providerId: body.providerId, modelId: body.imageModelId, estimatedCost: { status: "UNKNOWN", unit: "provider-defined" } });
+    const job = repository.createJob({ id: randomUUID(), projectId: null, storyboardItemId: null, type: "MODEL_CAST", input: { modelId: model.id, viewLayout, aspectRatio, imageResolution: body.imageResolution ?? null, quality: body.quality ?? null, outputFormat: body.outputFormat ?? null, candidateCount, spec: model.spec, notes: model.notes, referenceFacePath: model.referenceFacePath, portraitReferencePath: selectedPortrait?.storagePath ?? null }, requestFingerprint: fingerprint, providerId: body.providerId, modelId: body.imageModelId, estimatedCost: { status: "UNKNOWN", unit: "provider-defined" } });
     await enqueueOrMarkFailed(job, "model_cast");
     return reply.code(202).send(job);
   });

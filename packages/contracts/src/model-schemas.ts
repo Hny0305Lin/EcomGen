@@ -183,6 +183,12 @@ export type ModelList = Static<typeof ModelList>;
 export const ModelPortraitList = Type.Object({ items: Type.Array(schemaRef(ModelPortrait)) }, { $id: "#/components/schemas/ModelPortraitList" });
 export type ModelPortraitList = Static<typeof ModelPortraitList>;
 
+export const ModelCastLayout = Type.Union([
+  Type.Literal("PORTRAIT"),
+  Type.Literal("SIX_VIEW"),
+], { $id: "#/components/schemas/ModelCastLayout" });
+export type ModelCastLayout = Static<typeof ModelCastLayout>;
+
 export const CreateModelInput = Type.Object({
   name: Type.String({ minLength: 1, maxLength: MAX_MODEL_NAME_LENGTH }),
   spec: schemaRef(ModelSpec),
@@ -200,10 +206,11 @@ export type UpdateModelInput = Static<typeof UpdateModelInput>;
 export const CreateModelCastJobInput = Type.Object({
   providerId: Type.String({ format: "uuid" }),
   imageModelId: Type.String({ minLength: 1 }),
+  viewLayout: Type.Optional(schemaRef(ModelCastLayout)),
   aspectRatio: schemaRef(ImageAspectRatio),
   imageResolution: Type.Optional(schemaRef(ImageResolution, { description: "输出分辨率档位；仅当所选模型支持（Seedream/Gemini 3）时生效，gpt-image 固定 1K 输出。" })),
   quality: Type.Optional(schemaRef(ImageQuality, { description: "生图质量档位；仅 gpt-image 家族消费，其余模型忽略。缺省 high。" })),
   outputFormat: Type.Optional(schemaRef(ImageOutputFormat, { description: "产物图片格式；仅支持的模型（gpt-image / Seedream 4.5+）会收到该参数，缺省 png。" })),
   candidateCount: Type.Optional(Type.Integer({ minimum: 1, maximum: MODEL_CAST_CANDIDATES_MAX, default: 1 })),
-}, { $id: "#/components/schemas/CreateModelCastJobInput", description: "发起一次选角生成：按模特当前 spec 编译定妆照 prompt，产出 candidateCount 张候选。" });
+}, { $id: "#/components/schemas/CreateModelCastJobInput", description: "发起一次选角生成：按模特当前 spec 编译定妆照或六视图身份参考图 prompt，产出 candidateCount 张候选。" });
 export type CreateModelCastJobInput = Static<typeof CreateModelCastJobInput>;

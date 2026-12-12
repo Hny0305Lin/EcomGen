@@ -1,4 +1,5 @@
 import { App, Button, Input, Modal } from "antd";
+import { defaultSeriesShotIds, fixedShotFromAssetType, SERIES_SHOTS } from "@ecomgen/contracts";
 import { motion } from "motion/react";
 import { Check, Trash2, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -8,6 +9,7 @@ import { useCreateGenerationJobs } from "../../api/hooks/useGeneration";
 import { useConfirmStoryboard, useDeleteStoryboardItem, useStoryboard, useUpdateStoryboardItem } from "../../api/hooks/useStoryboard";
 import { useTemplateNames } from "../../api/hooks/useTemplates";
 import { ModeBadge } from "../../components/ModeBadge";
+import { EcommerceRecipeBadges } from "../../components/EcommerceRecipeBadges";
 import { isApiError } from "../../api/errors";
 import { transition } from "../../design/motion";
 import { errorText } from "../../lib/errorText";
@@ -17,13 +19,23 @@ import { isGenerationLocked } from "../../lib/generateSelection";
 import { StoryboardInspector } from "./StoryboardInspector";
 import styles from "./workbench.module.css";
 
+const fixedShots = defaultSeriesShotIds("APPAREL")
+  .map((id) => SERIES_SHOTS.find((shot) => shot.id === id))
+  .filter((shot): shot is (typeof SERIES_SHOTS)[number] => Boolean(shot));
+
 export function StoryboardStage({
   detail,
+  selectedFixedShotIds,
+  onToggleFixedShot,
   onGenerated,
 }: {
   detail: ProjectDetail;
+  selectedFixedShotIds?: string[];
+  onToggleFixedShot?: (shotId: string) => void;
   onGenerated?: () => void;
 }) {
+  const fixedShotIds = selectedFixedShotIds ?? [];
+  const toggleFixedShot = onToggleFixedShot ?? (() => undefined);
   const { notification } = App.useApp();
   const board = useStoryboard(detail.id);
   const confirm = useConfirmStoryboard(detail.id);
@@ -89,81 +101,105 @@ export function StoryboardStage({
     );
   };
 
-  if (items.length === 0) {
-    return (
-      <div className={styles.placeholder}>
-        <h2>还没有分镜</h2>
-        <p>先在左侧完成配置并生成分镜。Agent 不会自动生图。</p>
-      </div>
-    );
-  }
-
   return (
-    <div className={styles.boardWrap}>
-      <motion.div
-        className={styles.board}
-        data-locked={locked}
-        animate={locked ? { opacity: [0.96, 1] } : { opacity: 1 }}
-        transition={transition.fast}
-      >
-        {items.map((item) => {
-          const label = itemDisplayName(item, templateNames);
-          return (
-            <StoryboardCard
-              key={item.id}
-              item={item}
-              label={label}
-              selected={item.id === editingId}
-              checked={selectedIds.includes(item.id)}
-              deletable={!isGenerationLocked(item)}
-              deleting={remove.isPending}
-              onSelect={() => setEditingId(item.id)}
-              onToggle={() => toggleSelection(item.id)}
-              onDelete={() => requestDelete(item)}
-            />
-          );
-        })}
-      </motion.div>
-
-      <div className={styles.confirmBar}>
-        <div className={styles.selectionSummary} aria-live="polite">
-          <strong>{selectedItems.length} 个已选分镜</strong>
-          <span>共 {items.length} 个 · 预计 {selectedExpected}/{expected} 张候选</span>
+    <div className={styles.storyboardStage}>
+      <section className={styles.fixedShotRange} aria-label="固定分镜范围">
+        <div className={styles.fixedShotRangeHeader}>
+          <h2>固定分镜范围</h2>
+          <span>常驻选项</span>
         </div>
-        <div className={styles.confirmActions}>
-          <Button className={styles.selectAllAction} onClick={() => setSelectedIds(allSelected ? [] : items.map((item) => item.id))}>
-            {allSelected ? "取消全选" : "全选"}
-          </Button>
-          <Button
-            type="primary"
-            className={styles.selectedGenerateAction}
-            loading={confirm.isPending || generate.isPending}
-            disabled={!storyboard || selectedItems.length === 0}
-            onClick={() => void onConfirmAndGenerate(selectedItems.map((item) => item.id))}
+        <p className={styles.fixedShotRangeHint}>选择固定镜头后，点击左侧「生成分镜」会将它加入本次规划，随后可确认并生图。</p>
+        <div className={styles.fixedShotRangeChoices} role="group" aria-label="固定分镜选项">
+          {fixedShots.map((shot) => (
+            <button
+              key={shot.id}
+              type="button"
+              className={styles.fixedShotRangeOption}
+              data-on={fixedShotIds.includes(shot.id)}
+              aria-pressed={fixedShotIds.includes(shot.id)}
+              title={shot.intent}
+              onClick={() => toggleFixedShot(shot.id)}
+            >
+              {shot.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {items.length === 0 ? (
+        <div className={styles.placeholder}>
+          <h2>还没有分镜</h2>
+          <p>先在左侧完成配置并生成分镜。Agent 不会自动生图。</p>
+        </div>
+      ) : (
+        <div className={styles.boardWrap}>
+          <motion.div
+            className={styles.board}
+            data-locked={locked}
+            animate={locked ? { opacity: [0.96, 1] } : { opacity: 1 }}
+            transition={transition.fast}
           >
-            确认并生成
-          </Button>
-        </div>
-      </div>
+            {items.map((item) => {
+              const label = itemDisplayName(item, templateNames);
+              const fixedShot = fixedShotFromAssetType(item.assetType);
+              return (
+                <StoryboardCard
+                  key={item.id}
+                  item={item}
+                  label={label}
+                  selected={item.id === editingId}
+                  checked={selectedIds.includes(item.id)}
+                  deletable={!isGenerationLocked(item) && !fixedShot}
+                  deleting={remove.isPending}
+                  onSelect={() => setEditingId(item.id)}
+                  onToggle={() => toggleSelection(item.id)}
+                  onDelete={() => requestDelete(item)}
+                />
+              );
+            })}
+          </motion.div>
 
-      <Modal
-        open={Boolean(editing)}
-        title={editing ? <StoryboardTitleEditor item={editing} editable={!isGenerationLocked(editing)} onSave={(displayName) => update.mutateAsync({ itemId: editing.id, body: { displayName } })} /> : "编辑分镜"}
-        footer={null}
-        onCancel={() => setEditingId(null)}
-        width={560}
-        destroyOnHidden
-      >
-        {editing ? (
-          // key 按分镜 ID 重建实例：切换分镜视为卸载，Inspector 关闭前的未保存修改走 flush
-          <StoryboardInspector
-            key={editing.id}
-            projectId={detail.id}
-            item={editing}
-            templates={templateNames}
-          />
-        ) : null}
-      </Modal>
+          <div className={styles.confirmBar}>
+            <div className={styles.selectionSummary} aria-live="polite">
+              <strong>{selectedItems.length} 个已选分镜</strong>
+              <span>共 {items.length} 个 · 预计 {selectedExpected}/{expected} 张候选</span>
+            </div>
+            <div className={styles.confirmActions}>
+              <Button className={styles.selectAllAction} onClick={() => setSelectedIds(allSelected ? [] : items.map((item) => item.id))}>
+                {allSelected ? "取消全选" : "全选"}
+              </Button>
+              <Button
+                type="primary"
+                className={styles.selectedGenerateAction}
+                loading={confirm.isPending || generate.isPending}
+                disabled={!storyboard || selectedItems.length === 0}
+                onClick={() => void onConfirmAndGenerate(selectedItems.map((item) => item.id))}
+              >
+                确认并生成
+              </Button>
+            </div>
+          </div>
+
+          <Modal
+            open={Boolean(editing)}
+            title={editing ? <StoryboardTitleEditor item={editing} editable={!isGenerationLocked(editing) && !fixedShotFromAssetType(editing.assetType)} onSave={(displayName) => update.mutateAsync({ itemId: editing.id, body: { displayName } })} /> : "编辑分镜"}
+            footer={null}
+            onCancel={() => setEditingId(null)}
+            width={560}
+            destroyOnHidden
+          >
+            {editing ? (
+              // key 按分镜 ID 重建实例：切换分镜视为卸载，Inspector 关闭前的未保存修改走 flush
+              <StoryboardInspector
+                key={editing.id}
+                projectId={detail.id}
+                item={editing}
+                templates={templateNames}
+              />
+            ) : null}
+          </Modal>
+        </div>
+      )}
     </div>
   );
 }
@@ -277,6 +313,7 @@ function StoryboardCard({
           <span className={styles.scopeChip}>{item.candidateCount} 张候选</span>
           <ModeBadge mode={item.mode} />
           <span className={styles.statusPill}>{ITEM_STATUS_LABEL[item.status]}</span>
+          <EcommerceRecipeBadges ids={item.ecommerceSkillRecipeIds} className={styles.recipeBadges} />
         </div>
       </button>
       {deletable ? (

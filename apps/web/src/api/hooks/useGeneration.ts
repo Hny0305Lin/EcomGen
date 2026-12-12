@@ -6,6 +6,7 @@ import { ApiError } from "../errors";
 import { qk } from "../queryKeys";
 import type { GenerationJobInput } from "../serializeGenerationBody";
 import { serializeGenerationBody } from "../serializeGenerationBody";
+import { randomUuid } from "../../lib/randomUuid";
 
 function readJobs(raw: unknown): Job[] {
   const record = raw && typeof raw === "object" ? (raw as { jobs?: unknown }) : {};
@@ -23,6 +24,7 @@ export function useCreateGenerationJobs(projectId: string) {
     mutationFn: async (input: GenerationJobInput): Promise<Job[]> => {
       const { data, response } = await api.POST("/projects/{projectId}/generation-jobs", {
         params: { path: { projectId } },
+        headers: input.revision === "retry" ? { "Idempotency-Key": randomUuid() } : undefined,
         body: input,
         bodySerializer: serializeGenerationBody,
       });

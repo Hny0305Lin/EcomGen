@@ -11,6 +11,7 @@ import { assertEditCapabilities, assertSameDimensions, compositeMaskedEdit, comp
 import { generationKeyFor, mimeForStoragePath, outputDerivatives } from "./context.js";
 import { openAiEditSize, openAiImageQuality } from "./image-params.js";
 import { enqueue } from "@ecomgen/jobs";
+import { getEcommerceSkillRecipes } from "@ecomgen/ecom-skill";
 import type { WorkerContext } from "./context.js";
 
 interface EditGenerationConfig { reasoningProviderId: string; reasoningModelId: string; imageProviderId: string; imageModelId: string; imageResolution: ImageResolution; candidateCount: number; }
@@ -75,6 +76,17 @@ export async function executeEditPlan(ctx: WorkerContext, job: JobRecord): Promi
     const asset = selection.source === "PROJECT" ? assets.find((candidate) => candidate.id === selection.id) : temporaryAssets.find((candidate) => candidate.id === selection.id);
     return asset ? [{ id: asset.id, name: asset.originalName, role: "role" in asset ? asset.role : "TEMPORARY", source: selection.source, purpose: selection.purpose, order: selection.order }] : [];
   });
+  const recipeIds = Array.isArray((turn.annotations as Record<string, unknown>).ecommerceSkillRecipeIds)
+    ? (turn.annotations as Record<string, unknown>).ecommerceSkillRecipeIds as string[]
+    : [];
+  const recipeGuidance = recipeIds.length ? getEcommerceSkillRecipes(recipeIds, "EDIT").map((recipe) => `${recipe.name}: ${recipe.promptGuidance}`) : undefined;
+  const imageCapabilities = imageModel ? imageEditCapabilitiesFor(imageModel) : null;
+  if (recipeGuidance && (!model.supportsVision || !model.supportsStructuredOutput || (model.maxInputImages ?? 0) < 1)) {
+    throw new Error("CAPABILITY_UNSUPPORTED: 当前推理模型未声明支持图像输入和结构化输出");
+  }
+  if (recipeGuidance && (!imageModel || !imageCapabilities || (imageModel.maxInputImages ?? 0) < 1 + references.length || (references.length > 1 && !imageCapabilities.supportsMultiReference))) {
+    throw new Error(`CAPABILITY_UNSUPPORTED: 当前图片模型未声明支持本次编辑需要的 ${1 + references.length} 张输入图`);
+  }
   const source = repository.getOutput(turn.baseOutputId); if (!source) throw new Error("Edit source output is missing");
   let plan;
   try {
@@ -88,7 +100,8 @@ export async function executeEditPlan(ctx: WorkerContext, job: JobRecord): Promi
       referenceAssets: references,
       memorySummary: effectiveEditMemory(repository, session, turn.baseOutputId),
       projectFacts: project.verifiedFacts,
-      imageCapabilities: imageModel ? imageEditCapabilitiesFor(imageModel) ?? undefined : undefined,
+      recipeGuidance,
+      imageCapabilities: imageCapabilities ?? undefined,
       sourceImage: model.supportsVision ? await visionSourceImage(source.storagePath) : undefined
     });
   } catch (error) {
@@ -136,6 +149,12 @@ export async function executeEditGeneration(ctx: WorkerContext, job: JobRecord, 
   const model = provider.models.find((candidate) => candidate.id === config.imageModelId);
   if (!model || (model.imageApiKind !== "openai_images" && model.imageApiKind !== "gemini")) throw new Error("CAPABILITY_UNSUPPORTED: 当前模型不支持图像编辑");
   const capabilities = imageEditCapabilitiesFor(model); if (!capabilities) throw new Error("CAPABILITY_UNSUPPORTED: 当前模型不支持图像编辑");
+  const recipeIds = Array.isArray((turn.annotations as Record<string, unknown>).ecommerceSkillRecipeIds)
+    ? (turn.annotations as Record<string, unknown>).ecommerceSkillRecipeIds as string[]
+    : [];
+  if (recipeIds.length > 0 && ((model.maxInputImages ?? 0) < 1 + turn.referenceSelections.length || (turn.referenceSelections.length > 1 && !capabilities.supportsMultiReference))) {
+    throw new Error(`CAPABILITY_UNSUPPORTED: 当前图片模型未声明支持本次编辑需要的 ${1 + turn.referenceSelections.length} 张输入图`);
+  }
   if (plan.executionMode === "MODEL_DIRECTED" && !capabilities.supportsUnmaskedEdit) throw new Error("CAPABILITY_UNSUPPORTED: 当前模型不支持无蒙版编辑");
   await updateJob(job, { progress: 30 });
   const sourceImage = await storage.read(source.storagePath);
@@ -194,7 +213,7 @@ export async function executeEditGeneration(ctx: WorkerContext, job: JobRecord, 
           : await sharp(result.image).png().toBuffer();
     const stored = await storage.putOutput(project.id, composed, ".png", generationKey);
     const { width, height } = await outputDerivatives(storage, stored.hash, composed);
-    const output = repository.createOutput({ projectId: project.id, storyboardItemId: source.storyboardItemId, jobId: job.id, candidateIndex, generationSnapshot: { providerId: provider.id, modelId: model.id, resolution: config.imageResolution, aspectRatio: project.imageAspectRatio, size: "source", candidateIndex, operation: plan.operation, executionMode: plan.executionMode, targetDescription: plan.targetDescription, targetConfidence: plan.targetConfidence, sourceOutputId: source.id, maskHash: turn.editMaskHash, protectMaskHash: turn.protectMaskHash, compositePolicy: plan.compositePolicy, referenceSelections: turn.referenceSelections, referenceHashes: Object.fromEntries(turn.referenceSelections.map((selection) => { const asset = selection.source === "PROJECT" ? assets.find((candidate) => candidate.id === selection.id) : temporaryAssets.find((candidate) => candidate.id === selection.id); return [selection.id, asset?.hash ?? null]; })) }, storagePath: stored.path, hash: stored.hash, width, height, generationKey, parentOutputId: source.id, rootOutputId: source.rootOutputId ?? source.id, editSessionId: session.id, editTurnId: turn.id });
+    const output = repository.createOutput({ projectId: project.id, storyboardItemId: source.storyboardItemId, jobId: job.id, candidateIndex, generationSnapshot: { providerId: provider.id, modelId: model.id, resolution: config.imageResolution, aspectRatio: project.imageAspectRatio, size: "source", candidateIndex, ecommerceSkillRecipeIds: recipeIds, operation: plan.operation, executionMode: plan.executionMode, targetDescription: plan.targetDescription, targetConfidence: plan.targetConfidence, sourceOutputId: source.id, maskHash: turn.editMaskHash, protectMaskHash: turn.protectMaskHash, compositePolicy: plan.compositePolicy, referenceSelections: turn.referenceSelections, referenceHashes: Object.fromEntries(turn.referenceSelections.map((selection) => { const asset = selection.source === "PROJECT" ? assets.find((candidate) => candidate.id === selection.id) : temporaryAssets.find((candidate) => candidate.id === selection.id); return [selection.id, asset?.hash ?? null]; })) }, storagePath: stored.path, hash: stored.hash, width, height, generationKey, parentOutputId: source.id, rootOutputId: source.rootOutputId ?? source.id, editSessionId: session.id, editTurnId: turn.id });
     await updateJob(job, { providerTaskId: null });
     createdOutputs.push(output);
   }

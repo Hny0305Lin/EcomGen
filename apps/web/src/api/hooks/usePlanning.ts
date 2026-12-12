@@ -6,6 +6,7 @@ import { ApiError } from "../errors";
 import { qk } from "../queryKeys";
 import type { PlanningJobInput } from "../serializePlanningBody";
 import { serializePlanningBody } from "../serializePlanningBody";
+import { randomUuid } from "../../lib/randomUuid";
 
 export type PlanningJobResult = Job & { reused: boolean };
 
@@ -15,6 +16,7 @@ export function useCreatePlanningJob(projectId: string) {
     mutationFn: async (input: PlanningJobInput): Promise<PlanningJobResult> => {
       const { data, response } = await api.POST("/projects/{projectId}/planning-jobs", {
         params: { path: { projectId } },
+        headers: input.referenceSeries ? { "Idempotency-Key": randomUuid() } : undefined,
         body: input,
         bodySerializer: serializePlanningBody,
       });

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Agent, type AgentTool } from "@earendil-works/pi-agent-core";
 import type { Model } from "@earendil-works/pi-ai";
-import { ECOM_TEMPLATES_HASH } from "@ecomgen/ecom-skill";
+import { ECOM_TEMPLATES_HASH, ECOMMERCE_SKILL_RECIPES_HASH } from "@ecomgen/ecom-skill";
 import { boundedAgentStream } from "./stream.js";
 import { withStructuredOutput, type StructuredOutputSchema } from "./structured-output.js";
 
@@ -19,7 +19,7 @@ export interface AgentRuntimeOptions {
 
 export function promptVersion(options: Pick<AgentRuntimeOptions, "systemPrompt" | "tools" | "outputSchema" | "model">): string {
   const stableTools = options.tools.map((tool) => ({ name: tool.name, description: tool.description, parameters: tool.parameters }));
-  return createHash("sha256").update(JSON.stringify({ systemPrompt: options.systemPrompt, tools: stableTools, outputSchema: options.outputSchema, skillHash: ECOM_TEMPLATES_HASH, api: options.model.api, provider: options.model.provider })).digest("hex").slice(0, 16);
+  return createHash("sha256").update(JSON.stringify({ systemPrompt: options.systemPrompt, tools: stableTools, outputSchema: options.outputSchema, skillHash: ECOM_TEMPLATES_HASH, ecommerceRecipeHash: ECOMMERCE_SKILL_RECIPES_HASH, api: options.model.api, provider: options.model.provider })).digest("hex").slice(0, 16);
 }
 
 export function createAgent(options: AgentRuntimeOptions): Agent {

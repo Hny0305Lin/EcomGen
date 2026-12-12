@@ -86,6 +86,35 @@ describe("EcomRepository", () => {
     expect(repository.deleteUserTemplate("custom-ab12cd34")).toBe(false);
     database.close();
   });
+  it("分镜配方元数据保存并读取", () => {
+    const database = openDatabase(":memory:");
+    const repository = new EcomRepository(database);
+    const provider = seedProvider(repository);
+    const project = repository.createProject(makeProjectInput(provider));
+    repository.saveStoryboard(project.id, "", "DRAFT", [storyboardItem({ ecommerceSkillRecipeIds: ["item-selling-point", "item-detail"] })]);
+    expect(repository.listStoryboardItems(project.id)[0]?.ecommerceSkillRecipeIds).toEqual(["item-selling-point", "item-detail"]);
+    database.close();
+  });
+  it("旧分镜库迁移后将配方记录初始化为空", () => {
+    const directory = mkdtempSync(join(tmpdir(), "ecomgen-recipe-migration-"));
+    const filename = join(directory, "ecomgen.db");
+    try {
+      const database = openDatabase(filename);
+      const repository = new EcomRepository(database);
+      const provider = seedProvider(repository);
+      const project = repository.createProject(makeProjectInput(provider));
+      repository.saveStoryboard(project.id, "", "DRAFT", [storyboardItem({ promptInstruction: "preserve the cup" })]);
+      database.exec("ALTER TABLE storyboard_items DROP COLUMN ecommerce_skill_recipe_ids_json");
+      database.close();
+
+      const migrated = openDatabase(filename);
+      const oldItem = new EcomRepository(migrated).listStoryboardItems(project.id)[0];
+      expect(oldItem).toMatchObject({ promptInstruction: "preserve the cup", ecommerceSkillRecipeIds: [] });
+      migrated.close();
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
   it("删除 Provider 时级联置空项目引用，项目进入待重新选择状态", () => {
     const database = openDatabase(":memory:");
     const repository = new EcomRepository(database);
@@ -626,12 +655,13 @@ describe("EcomRepository", () => {
       storyboardItemId: item.id,
       jobId: job.id,
       candidateIndex: 1,
-      generationSnapshot: { providerId: provider.id, modelId: "image", resolution: "1K", aspectRatio: "AUTO", size: "1024x1024", candidateIndex: 1 },
+      generationSnapshot: { providerId: provider.id, modelId: "image", resolution: "1K", aspectRatio: "AUTO", size: "1024x1024", candidateIndex: 1, ecommerceSkillRecipeIds: ["item-selling-point"] },
       storagePath: "outputs/cup.png",
       hash: "hash",
       generationKey: "generation-key-1"
     });
     expect(output.candidateIndex).toBe(1);
+    expect(repository.getOutput(output.id)?.generationSnapshot?.ecommerceSkillRecipeIds).toEqual(["item-selling-point"]);
     expect(repository.getOutputByGenerationKey("generation-key-1")?.id).toBe(output.id);
     const duplicate = repository.createOutput({
       projectId: project.id,

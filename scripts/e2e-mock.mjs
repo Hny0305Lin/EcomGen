@@ -185,7 +185,7 @@ try {
       const seriesMarker = /series-fixture:([a-z\d-]+)/i.exec(seriesPrompt)?.[1];
       if (seriesMarker) {
         const images = seriesFixtures.map((fixture, index) => ({ index, offset: body.indexOf(fixture) }));
-        seriesCalls.push({ marker: seriesMarker, images: images.filter(({ offset }) => offset >= 0).sort((a, b) => a.offset - b.offset).map(({ index }) => index) });
+        seriesCalls.push({ marker: seriesMarker, prompt: seriesPrompt, images: images.filter(({ offset }) => offset >= 0).sort((a, b) => a.offset - b.offset).map(({ index }) => index) });
         if (seriesPrompt.includes("series-fixture:interrupted")) {
           seriesInterruptedRequests += 1;
           return;
@@ -310,9 +310,9 @@ try {
     reasoningProtocol: "openai",
     apiKey: "mock-key",
     models: [
-      { id: "mock-reasoner", supportsVision: true, supportsThinking: true, supportsTools: true, supportsStructuredOutput: true, imageApiKind: null },
+      { id: "mock-reasoner", supportsVision: true, supportsThinking: true, supportsTools: true, supportsStructuredOutput: true, imageApiKind: null, maxInputImages: 4 },
       { id: "mock-text", supportsVision: false, supportsThinking: true, supportsTools: true, supportsStructuredOutput: true, imageApiKind: null },
-      { id: "mock-image", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: "openai_images" },
+      { id: "mock-image", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: "openai_images", maxInputImages: 1 },
       { id: "mock-series-image", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: "openai_images", maxInputImages: 6 },
       { id: "sam-3", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: null, segmentationProtocol: "fal" },
       { id: "grounded-sam-2", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: null, segmentationProtocol: "grounded_sam" },
@@ -381,19 +381,22 @@ try {
   assert.match(copywritingResult.content, /产品名称：Green travel cup/);
   assert.match(observed.copywritingPrompt, /PRODUCT_TRUTH/);
   assert.match(observed.copywritingPrompt, /STYLE_REFERENCE/);
-  await requestJson(`${base}/projects/${project.id}/planning-jobs`, "POST", { planningMode: "AI", requestedTypes: ["hero-image"], candidatesPerType: 1, targetImageCount: 1 });
+  await requestJson(`${base}/projects/${project.id}/planning-jobs`, "POST", { planningMode: "AI", requestedTypes: ["hero-image"], ecommerceSkillRecipeIds: ["item-selling-point"], candidatesPerType: 1, targetImageCount: 1 });
   const planningJob = await waitForJob(base, project.id, "PLAN");
   assert.equal(planningJob.status, "SUCCEEDED");
   const snapshots = await requestJson(`${base}/projects/${project.id}/planning-config-snapshots`, "GET");
   assert.equal(snapshots.length, 1);
   assert.equal(snapshots[0].sourceJobId, planningJob.id);
+  assert.deepEqual(snapshots[0].payload.planning.ecommerceSkillRecipeIds, ["item-selling-point"]);
   assert.match(observed.planningPrompt, /allowedTemplateIds/);
+  assert.match(observed.planningPrompt, /read_ecommerce_skill_recipes/);
   assert.match(observed.planningPrompt, /304 stainless steel body/);
   const storyboard = await requestJson(`${base}/projects/${project.id}/storyboard`, "GET");
   assert.equal(storyboard.items.length, 1);
   assert.equal(storyboard.items[0].assetType, "hero-image");
   assert.equal(storyboard.items[0].templateVariant, "luxury");
   assert.equal(storyboard.items[0].displayName, "通勤杯质感首图");
+  assert.deepEqual(storyboard.items[0].ecommerceSkillRecipeIds, ["item-selling-point"]);
   // 确认携带当前版本；过期版本必须被 409 拒绝（乐观并发控制）
   await assert.rejects(requestJson(`${base}/projects/${project.id}/storyboard/confirm`, "POST", { version: storyboard.storyboard.version + 1 }), /failed \(409\)/);
   await requestJson(`${base}/projects/${project.id}/storyboard/confirm`, "POST", { version: storyboard.storyboard.version });
@@ -410,6 +413,7 @@ try {
   const outputs = await requestJson(`${base}/projects/${project.id}/outputs`, "GET");
   assert.equal(outputs.length, 1);
   assert.equal(typeof outputs[0].generationBatchId, "string");
+  assert.deepEqual(outputs[0].generationSnapshot.ecommerceSkillRecipeIds, ["item-selling-point"]);
   const queuedExport = await requestJson(`${base}/projects/${project.id}/export-jobs`, "POST", { outputIds: [outputs[0].id] });
   const exportJob = await waitJob(base, queuedExport.job.id);
   assert.equal(exportJob.status, "SUCCEEDED");

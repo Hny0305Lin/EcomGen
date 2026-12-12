@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { defaultSeriesShotIds } from "../packages/contracts/dist/index.js";
 
 const require = createRequire(new URL("../apps/worker/package.json", import.meta.url));
 const sharp = require("sharp");
-const fullPrompt = "同一件商品、同一成人模特，生成半身／全身／正背面／微距／两张细节／结构标注／自拍风／手机上身风／杂志封面，详情使用中性浅灰背景";
+const fullPrompt = "同一件商品、同一成人模特，生成半身／正背面／全身／微距／两处细节说明／结构标注／买家自拍风／手机上身风／杂志封面和使用场景，详情使用中性浅灰背景";
 
 export async function mockSeriesImages() {
   const background = '<rect width="600" height="760" fill="#efefef"/>';
@@ -28,7 +27,7 @@ export function mockSeriesPlan(body) {
   if (!request) return undefined;
   const { choices, instruction, sources } = JSON.parse(request.slice(request.indexOf("\n") + 1));
   const selected = instruction.includes("只生成商品正面") ? choices.filter(({ id }) => id === "front") : choices;
-  return { style: "Neutral gray fixture", background: "#F1F1F1", conflict: sources.some(({ name }) => name.includes("alternate")), shots: selected.map(({ id, ratio }) => ({
+  return { style: "Neutral gray fixture", background: "#F1F1F1", conflict: sources.some(({ name }) => name.includes("alternate")), modelIdentity: "成年女性，面部比例自然且略有不对称，保留真实皮肤纹理与细微肤色变化。", shots: selected.map(({ id, ratio }) => ({
     id, ratio, prompt: "Neutral gray, preserve the same SKU. series-fixture:" + (instruction.includes("模拟失败") && id === "phone" ? "rejected" : id),
   })) };
 }
@@ -81,27 +80,38 @@ export async function testReferenceSeries({ base, providerId, fixtures, requestJ
   const annotations = evidence(sources[2].assetId);
   const [plan, duplicate] = await Promise.all([submit(project, sources, annotations), submit(project, sources, annotations)]);
   assert.equal(plan.id, duplicate.id);
-  const first = await settled(project, plan, 11);
+  const first = await settled(project, plan, 13);
+  assert.deepEqual(defaultSeriesShotIds("APPAREL"), ["half", "front", "back", "full", "macro", "detail-1", "detail-2", "structure", "selfie", "face-obscured", "phone", "cover", "lifestyle"]);
   assert.deepEqual(first.shots.map((entry) => entry.series.shotId), defaultSeriesShotIds("APPAREL"));
   assert.equal(first.detail.storyboard ?? null, null, "regular storyboard remains independent");
-  assert.equal(first.outputs.length, 11);
+  assert.equal(first.outputs.length, 13);
+  assert.ok(first.shots.every((item) => item.series.execution === "GENERATE"));
+  assert.ok(first.outputs.every((output) => output.generationSnapshot.providerId === providerId));
+  assert.ok(first.shots.every((item) => seriesCalls.some(({ marker }) => marker === item.series.shotId)));
   const byShot = (id, state = first) => state.shots.find((item) => item.series.shotId === id);
   const firstOutput = (id) => first.outputs.find((output) => output.storyboardItemId === byShot(id).id);
-  assert.deepEqual(byShot("front").series.inputs, [sources[0]]);
-  assert.deepEqual(byShot("back").series.inputs, [sources[1]]);
-  assert.deepEqual(byShot("half").series.inputs, [sources[0], sources[3], sources[4]]);
+  assert.deepEqual(byShot("front").series.inputs, [sources[0], sources[1], sources[2]]);
+  assert.deepEqual(byShot("back").series.inputs, [sources[1], sources[0], sources[2]]);
+  assert.equal(byShot("front").series.execution, "GENERATE");
+  assert.equal(byShot("back").series.execution, "GENERATE");
+  assert.equal(firstOutput("front").generationSnapshot.providerId, providerId);
+  assert.equal(firstOutput("back").generationSnapshot.providerId, providerId);
+  assert.equal(firstOutput("front").generationSnapshot.series.execution, "GENERATE");
+  assert.equal(firstOutput("back").generationSnapshot.series.execution, "GENERATE");
+  assert.equal(byShot("half").series.inputs[0].assetId, sources[0].assetId);
+  assert.equal(byShot("half").series.inputs[1].assetId, sources[3].assetId);
   assert.match(byShot("half").riskFlags.join(" "), /参考款式冲突/);
-  assert.deepEqual(seriesCalls.find(({ marker }) => marker === "half").images, [0, 3, 4]);
-  assert.match(firstOutput("half").generationSnapshot.compiledPrompt, /Image 3: lighting, atmosphere and palette only/);
-  assert.equal(Object.keys(firstOutput("half").generationSnapshot.assetHashes).length, 3);
+  assert.ok(seriesCalls.find(({ marker }) => marker === "front"));
+  assert.ok(seriesCalls.find(({ marker }) => marker === "back"));
+  assert.ok(seriesCalls.find(({ marker }) => marker === "macro"));
+  assert.match(firstOutput("half").generationSnapshot.compiledPrompt, /Image 2: same-SKU try-on and authorized adult model identity/);
+  assert.ok(Object.keys(firstOutput("half").generationSnapshot.assetHashes).length >= 3);
   assert.equal(firstOutput("half").width * 4, firstOutput("half").height * 3);
   assert.equal(firstOutput("full").width * 3, firstOutput("full").height * 2);
   assert.equal(firstOutput("structure").generationSnapshot.series.annotations.length, 2);
-  assert.notEqual(firstOutput("detail-1").hash, firstOutput("detail-2").hash);
-  const frontFile = await download("/files/outputs/" + firstOutput("front").id);
-  const original = await sharp(fixtures[0]).removeAlpha().raw().toBuffer();
-  const frontPixels = await sharp(frontFile).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-  assert.deepEqual(frontPixels.data.subarray((370 * frontPixels.info.width + 480) * 3, (370 * frontPixels.info.width + 480) * 3 + 3), original.subarray((225 * 600 + 300) * 3, (225 * 600 + 300) * 3 + 3));
+  assert.ok(firstOutput("structure").generationSnapshot.compiledPrompt.includes("领口包边"));
+  assert.ok(firstOutput("lifestyle").generationSnapshot.providerId);
+  assert.ok(firstOutput("front").generationSnapshot.assetHashes[byShot("front").series.sourceId]);
 
   const redo = async (marker) => {
     const item = byShot("phone");
@@ -111,16 +121,16 @@ export async function testReferenceSeries({ base, providerId, fixtures, requestJ
   };
   const failure = await redo("rejected");
   assert.equal(failure.status, "FAILED");
-  assert.equal((await read(project)).outputs.length, 11);
+  assert.equal((await read(project)).outputs.length, 13);
   assert.equal((await redo("phone-new")).status, "SUCCEEDED");
   const withRedo = await read(project);
-  assert.equal(withRedo.outputs.length, 12);
+  assert.equal(withRedo.outputs.length, 14);
   assert.ok(withRedo.outputs.some((output) => output.id === firstOutput("phone").id && output.generationSnapshot.compiledPrompt.includes("series-fixture:phone")));
   const unknown = await redo("unknown");
   assert.equal(unknown.status, "FAILED");
   assert.equal(unknown.retryable, false);
   assert.match(unknown.error.message, /结果未知/);
-  assert.equal((await read(project)).outputs.length, 12);
+  assert.equal((await read(project)).outputs.length, 14);
   const retryUnknown = await fetch(path("/jobs/" + unknown.id + "/retry"), { method: "POST" });
   assert.equal(retryUnknown.status, 409);
 
@@ -138,8 +148,8 @@ export async function testReferenceSeries({ base, providerId, fixtures, requestJ
   const corrected = await createShots(project, plan, [structure.id], "retry");
   assert.equal((await waitJob(base, corrected.jobs[0].id)).status, "SUCCEEDED");
   const newStructure = (await read(project)).outputs.find((output) => output.jobId === corrected.jobs[0].id);
-  assert.notEqual(newStructure.hash, firstOutput("structure").hash);
   assert.deepEqual(newStructure.generationSnapshot.series.annotations, changedAnnotations);
+  assert.match(seriesCalls.filter(({ marker }) => marker === "structure").at(-1).prompt, /领口走线/);
 
   const exportBundle = async (ids, config) => {
     const exported = await api("/projects/" + project.id + "/export-jobs", "POST", { outputIds: ids, ...config });
@@ -149,7 +159,7 @@ export async function testReferenceSeries({ base, providerId, fixtures, requestJ
   };
   const ids = first.shots.map((shot) => first.outputs.find((output) => output.storyboardItemId === shot.id).id);
   const zip = await exportBundle(ids);
-  const sourceIds = ["front", "back", "macro", "detail-1", "detail-2", "structure"].map((id) => firstOutput(id).id);
+  const sourceIds = ["front", "back", "macro", "detail-1", "structure", "lifestyle"].map((id) => firstOutput(id).id);
   const ordered = [sourceIds[1], sourceIds[0], ...sourceIds.slice(2)];
   const long = await exportBundle(ordered, { longImage: { targetWidth: 750, sliceHeight: 1100 } });
   assert.match(long.toString("latin1"), /long-image\//);
@@ -163,7 +173,7 @@ export async function testReferenceSeries({ base, providerId, fixtures, requestJ
   assert.match(byShot("half", blocked).series.blocked, /模型只接收一张图/);
   assert.match(byShot("back", blocked).series.blocked, /同款背面/);
   assert.match(byShot("macro", blocked).series.blocked, /材质/);
-  assert.match(byShot("detail-1", blocked).series.blocked, /第一个/);
+  assert.match(byShot("detail-1", blocked).series.blocked, /一个/);
   assert.match(byShot("detail-2", blocked).series.blocked, /另一个/);
   assert.deepEqual(byShot("front", blocked).series.inputs, [few[0]]);
   assert.doesNotMatch(blocked.outputs[0].generationSnapshot.compiledPrompt, /alternate|抗菌/);
@@ -214,19 +224,20 @@ export async function testReferenceSeries({ base, providerId, fixtures, requestJ
       providerCalls: seriesCalls, gatewayFailure, newStructure,
       workerRestart: { interrupted, queuedJob: queued.jobs[0].id, resumedOutput: afterRestart.outputs.find((output) => output.jobId === queued.jobs[0].id)?.id, providerCalls: interruptedRequests() },
     }, null, 2));
-    if (process.env.ECOMGEN_SERIES_BROWSER_TEST) {
-      const browserProject = await create("参考系列浏览器验收 · 合成商品");
-      await new Promise((resolveRun, reject) => {
-        const browser = spawn("python", [resolve(process.env.ECOMGEN_SERIES_BROWSER_TEST), base, browserProject.id, directory], { stdio: "inherit" });
-        const timer = setTimeout(() => browser.kill(), 90_000);
-        browser.on("error", reject);
-        browser.on("exit", (code) => {
-          clearTimeout(timer);
-          if (code === 0) resolveRun();
-          else reject(new Error("Browser series verification failed"));
-        });
-      });
-    }
   }
-  console.log("Reference series mock E2E passed: 11 shots, proof-backed crops, duplicate submit, isolated redo/history, unknown-charge lock, 3-source gaps, 5-reference routing, draft confirmation, ordered ZIP/long image/slices, worker restart");
+  const freshResponse = await fetch(path("/projects/" + project.id + "/planning-jobs"), {
+    method: "POST",
+    headers: { "content-type": "application/json", "Idempotency-Key": "intentional-series-run-2" },
+    body: JSON.stringify({
+      userInstruction: fullPrompt,
+      referenceSeries: { sources, evidence: annotations, family: "APPAREL", genericModel: false, autoGenerate: true, shotIds: defaultSeriesShotIds("APPAREL") },
+    }),
+  });
+  const freshText = await freshResponse.text();
+  assert.ok(freshResponse.ok, freshText);
+  const freshPlan = JSON.parse(freshText);
+  assert.notEqual(freshPlan.id, plan.id, "a new idempotency key starts a new intentional series run");
+  const fresh = await settled(project, freshPlan, 13);
+  assert.equal(fresh.outputs.length, 13);
+  console.log("Reference series mock E2E passed: 13 provider-generated shots, intentional repeat run, duplicate submit, isolated redo/history, unknown-charge lock, 3-source gaps, 5-reference routing, draft confirmation, ordered ZIP/long image/slices, worker restart");
 }

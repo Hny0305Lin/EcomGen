@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import sharp from "sharp";
+import { getEcommerceSkillRecipes, minimumAssetsForRecipes } from "@ecomgen/ecom-skill";
+import { imageEditCapabilitiesFor } from "@ecomgen/providers";
 import type { AssetRecord, EditReferenceAssetRecord, EditSessionRecord, LocalAssetStore, ProjectRecord } from "@ecomgen/core";
 import type { EcomRepository } from "@ecomgen/core";
 import { requestFingerprint } from "@ecomgen/core";
@@ -15,10 +17,10 @@ import type { ApiContext } from "../context.js";
 import { ApiError } from "../errors.js";
 import {
   assertProjectAssetCapacity,
-  assertProjectAssetHashUnique,
   clampCandidates,
   contentHash,
   ensureProject,
+  findProjectAssetByHash,
   missing,
   parseAssetRole,
   verifyModel,
@@ -153,10 +155,10 @@ export function registerEditSessionRoutes(app: FastifyInstance, ctx: ApiContext)
     }
     if (!file) throw new ApiError(400, "VALIDATION_ERROR", "file is required");
     const hash = contentHash(file.content);
-    assertProjectAssetHashUnique(repository, session.projectId, hash);
-    if (repository.listEditReferenceAssets(session.id).some((asset) => asset.turnId === null && asset.expiresAt > new Date().toISOString() && asset.hash === hash)) {
-      throw new ApiError(400, "VALIDATION_ERROR", "相同图片已作为本次编辑的临时参考素材上传");
-    }
+    const projectAsset = findProjectAssetByHash(repository, session.projectId, hash);
+    if (projectAsset) return reply.code(200).send(publicReferenceAsset(projectAsset));
+    const duplicateTemporary = repository.listEditReferenceAssets(session.id).find((asset) => asset.turnId === null && asset.expiresAt > new Date().toISOString() && asset.hash === hash);
+    if (duplicateTemporary) return reply.code(200).send(publicReferenceAsset(duplicateTemporary));
     const stored = await storage.putEditReferenceAsset(session.projectId, session.id, file.name, file.content);
     const record = repository.createEditReferenceAsset({ id: randomUUID(), projectId: session.projectId, sessionId: session.id, turnId: null, storagePath: stored.path, hash: stored.hash, originalName: file.name, mimeType: file.mimeType, purpose, expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString() });
     return reply.code(201).send(publicReferenceAsset(record));
@@ -172,8 +174,13 @@ export function registerEditSessionRoutes(app: FastifyInstance, ctx: ApiContext)
     const session = repository.getEditSession(parameter(request, "sessionId")); if (!session) missing("edit session", parameter(request, "sessionId"));
     const temporary = repository.getEditReferenceAsset(parameter(request, "referenceAssetId"));
     if (!temporary || temporary.sessionId !== session.id) missing("reference asset", parameter(request, "referenceAssetId"));
+    const existing = findProjectAssetByHash(repository, session.projectId, temporary.hash);
+    if (existing) {
+      repository.deleteEditReferenceAsset(temporary.id);
+      await storage.delete(temporary.storagePath);
+      return reply.code(200).send(publicReferenceAsset(existing));
+    }
     const role = roleForReferencePurpose(temporary.purpose); assertProjectAssetCapacity(repository, session.projectId, role);
-    assertProjectAssetHashUnique(repository, session.projectId, temporary.hash);
     const content = await storage.read(temporary.storagePath); const stored = await storage.putAsset(session.projectId, temporary.originalName, content);
     const asset = repository.createAsset({ projectId: session.projectId, role, storagePath: stored.path, hash: stored.hash, originalName: temporary.originalName, mimeType: temporary.mimeType, width: null, height: null });
     repository.deleteEditReferenceAsset(temporary.id); await storage.delete(temporary.storagePath); return reply.code(201).send(publicReferenceAsset(asset));
@@ -208,6 +215,12 @@ export function registerEditSessionRoutes(app: FastifyInstance, ctx: ApiContext)
     const baseOutput = repository.getOutput(baseOutputId); if (!baseOutput || baseOutput.projectId !== session.projectId) throw new ApiError(400, "VALIDATION_ERROR", "baseOutputId must belong to this project");
     const message = fields.get("message")?.trim(); if (!message) throw new ApiError(400, "VALIDATION_ERROR", "message is required");
     const annotations = readJsonObject(fields.get("annotations"), "annotations");
+    const ecommerceSkillRecipeIds = readJsonTextArray(fields.get("ecommerceSkillRecipeIds"), "ecommerceSkillRecipeIds");
+    if (ecommerceSkillRecipeIds.length > 1) throw new ApiError(400, "VALIDATION_ERROR", "每次编辑最多选择一种电商视觉配方");
+    let ecommerceRecipes;
+    try { ecommerceRecipes = getEcommerceSkillRecipes(ecommerceSkillRecipeIds, "EDIT"); }
+    catch (error) { throw new ApiError(400, "VALIDATION_ERROR", error instanceof Error ? error.message : "Invalid ecommerce recipe selection"); }
+    if (ecommerceRecipes.length > 0) annotations.ecommerceSkillRecipeIds = ecommerceSkillRecipeIds;
     const legacyReferenceAssetIds = readJsonTextArray(fields.get("referenceAssetIds"), "referenceAssetIds");
     const submittedReferenceSelections = parseReferenceSelections(fields.get("referenceSelections"));
     const referenceSelections = submittedReferenceSelections.length > 0
@@ -228,6 +241,32 @@ export function registerEditSessionRoutes(app: FastifyInstance, ctx: ApiContext)
     const existing = repository.findJobByFingerprint(session.projectId, fingerprint); if (existing) return reply.code(existing.status === "SUCCEEDED" ? 200 : 202).send({ turnId: existing.input.editTurnId, planJobId: existing.id, status: existing.status });
     const project = repository.getProject(session.projectId); if (!project) missing("project", session.projectId);
     const generationConfig = editGenerationConfigFor(repository, project, annotations);
+    if (ecommerceRecipes.length > 0) {
+      const reasoningProvider = repository.getProvider(generationConfig.reasoningProviderId);
+      const reasoningModel = reasoningProvider?.models.find((model) => model.id === generationConfig.reasoningModelId);
+      const imageProvider = repository.getProvider(generationConfig.imageProviderId);
+      const imageModel = imageProvider?.models.find((model) => model.id === generationConfig.imageModelId);
+      if (!reasoningModel?.supportsVision || !reasoningModel.supportsStructuredOutput || (reasoningModel.maxInputImages ?? 0) < 1) throw new ApiError(422, "CAPABILITY_UNSUPPORTED", "所选推理模型需要声明支持图像输入和结构化输出才能使用电商编辑配方");
+      const imageCapabilities = imageModel ? imageEditCapabilitiesFor(imageModel) : null;
+      if (!imageModel || !imageCapabilities) throw new ApiError(422, "CAPABILITY_UNSUPPORTED", "所选图片模型未声明支持图像编辑");
+      const baseItem = repository.getStoryboardItem(baseOutput.storyboardItemId);
+      const sourceProductAssets = new Set(baseItem?.referencedAssets ?? []);
+      const selectedProductAssets = new Set(referenceSelections.filter((selection) => selection.source === "PROJECT" && selection.purpose === "PRODUCT_APPEARANCE" && !sourceProductAssets.has(selection.id) && projectAssets.some((asset) => asset.id === selection.id && asset.role === "PRODUCT_TRUTH")).map((selection) => selection.id));
+      const selectedStyleReferences = referenceSelections.filter((selection) => selection.purpose === "STYLE" || selection.purpose === "LAYOUT").length;
+      const inputImageCount = 1 + referenceSelections.length;
+      const requiredAssets = minimumAssetsForRecipes(ecommerceRecipes);
+      const missingRequirements = requiredAssets.filter((requirement) => {
+        const count = requirement.role === "PRODUCT_TRUTH" ? 1 + selectedProductAssets.size : selectedStyleReferences;
+        return count < requirement.minimum;
+      });
+      if (missingRequirements.length > 0) {
+        const requirements = missingRequirements.map((asset) => `${asset.role} × ${asset.minimum}`).join("、");
+        throw new ApiError(400, "MISSING_REQUIRED_ASSET", `所选编辑配方需要额外选择商品素材或风格/构图参考图（${requirements}）`);
+      }
+      if ((imageModel.maxInputImages ?? 0) < inputImageCount || (referenceSelections.length > 1 && !imageCapabilities.supportsMultiReference)) {
+        throw new ApiError(422, "CAPABILITY_UNSUPPORTED", `所选图片模型未声明支持本次编辑需要的 ${inputImageCount} 张输入图`);
+      }
+    }
     const turn = repository.createEditTurn({ id: turnId, sessionId: session.id, projectId: session.projectId, baseOutputId, status: "PLANNING", message, annotations, editMaskPath: editStored?.path ?? null, editMaskHash: editStored?.hash ?? null, protectMaskPath: protectStored?.path ?? null, protectMaskHash: protectStored?.hash ?? null, referenceAssetIds, referenceSelections, plan: null, error: null });
     repository.attachEditReferenceAssets(session.id, turn.id, referenceSelections.filter((selection) => selection.source === "TEMPORARY").map((selection) => selection.id));
     const job = repository.createJob({ id: randomUUID(), projectId: session.projectId, storyboardItemId: null, type: "EDIT_PLAN", input: { editTurnId: turn.id }, requestFingerprint: fingerprint, providerId: generationConfig.reasoningProviderId, modelId: generationConfig.reasoningModelId, estimatedCost: { status: "UNKNOWN", unit: "provider-defined" } });

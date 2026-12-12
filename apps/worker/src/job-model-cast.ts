@@ -15,7 +15,7 @@ import type { WorkerContext } from "./context.js";
 export async function executeModelCast(ctx: WorkerContext, job: JobRecord, signal: AbortSignal): Promise<void> {
   const { repository, storage, updateJob, throwIfCancelled, imageModelForJob, imageGeneratorFor } = ctx;
   throwIfCancelled(job);
-  const input = job.input as { modelId?: unknown; aspectRatio?: unknown; imageResolution?: unknown; quality?: unknown; outputFormat?: unknown; candidateCount?: unknown; spec?: unknown; notes?: unknown; referenceFacePath?: unknown };
+  const input = job.input as { modelId?: unknown; viewLayout?: unknown; aspectRatio?: unknown; imageResolution?: unknown; quality?: unknown; outputFormat?: unknown; candidateCount?: unknown; spec?: unknown; notes?: unknown; referenceFacePath?: unknown; portraitReferencePath?: unknown };
   const castModel = repository.getModel(typeof input.modelId === "string" ? input.modelId : "");
   if (!castModel) throw new Error(`Model not found for job ${job.id}`);
   // spec 使用入队快照而非当前库值：用户改 spec 不影响已在排队的任务，重试可复现同一 prompt
@@ -32,10 +32,13 @@ export async function executeModelCast(ctx: WorkerContext, job: JobRecord, signa
   // 参考脸也取快照：任务指纹按入队时的参考脸 hash 计算，读实时库值会让实发 prompt 与指纹脱钩
   // （入队后换脸会用新脸生成，重试还会因换脸产出与前次不同的身份基准）。
   const referenceFacePath = typeof input.referenceFacePath === "string" ? input.referenceFacePath : null;
-  const referenceFace = referenceFacePath
-    ? { data: await storage.read(referenceFacePath), filename: "reference-face.png", mimeType: mimeForStoragePath(referenceFacePath) }
+  const portraitReferencePath = typeof input.portraitReferencePath === "string" ? input.portraitReferencePath : null;
+  const referencePath = referenceFacePath ?? portraitReferencePath;
+  const referenceFace = referencePath
+    ? { data: await storage.read(referencePath), filename: "identity-reference.png", mimeType: mimeForStoragePath(referencePath) }
     : undefined;
-  const prompt = compileModelCastPrompt(spec, notes, Boolean(referenceFace));
+  const viewLayout = input.viewLayout === "SIX_VIEW" ? "SIX_VIEW" : "PORTRAIT";
+  const prompt = compileModelCastPrompt(spec, notes, Boolean(referenceFace), viewLayout);
   const completed = repository.listModelPortraits(castModel.id).filter((portrait) => portrait.jobId === job.id).length;
   for (let candidateIndex = completed + 1; candidateIndex <= candidateCount; candidateIndex += 1) {
     throwIfCancelled(job);
@@ -50,7 +53,8 @@ export async function executeModelCast(ctx: WorkerContext, job: JobRecord, signa
     const normalized = await normalizeOutputFormat(result.image, outputFormat, result.mimeType);
     const stored = await storage.putModelPortrait(castModel.id, job.id, normalized.image, extensionForMime(normalized.mimeType));
     const { width, height } = await outputDerivatives(storage, stored.hash, normalized.image);
-    repository.createModelPortrait({ modelId: castModel.id, jobId: job.id, storagePath: stored.path, hash: stored.hash, width, height, providerId: provider.id, imageModelId: model.id, aspectRatio });
+    const portrait = repository.createModelPortrait({ modelId: castModel.id, jobId: job.id, storagePath: stored.path, hash: stored.hash, width, height, providerId: provider.id, imageModelId: model.id, aspectRatio });
+    if (viewLayout === "SIX_VIEW") repository.selectModelPortrait(castModel.id, portrait.id);
     await updateJob(job, { progress: 20 + Math.round((candidateIndex / candidateCount) * 60), providerTaskId: result.providerTaskId ?? EXTERNAL_REQUEST_STARTED });
   }
   await updateJob(job, { providerTaskId: null });

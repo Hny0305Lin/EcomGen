@@ -1,6 +1,6 @@
 import type { JobRecord } from "@ecomgen/core";
 import { EXTERNAL_REQUEST_STARTED } from "@ecomgen/core";
-import { resolveOpenAiImageSize, supportsOpenAiImageOutputFormat, supportsOpenAiImageQuality } from "@ecomgen/contracts";
+import { fixedShotFromAssetType, resolveOpenAiImageSize, supportsOpenAiImageOutputFormat, supportsOpenAiImageQuality } from "@ecomgen/contracts";
 import type { ImageAspectRatio, ImageResolution } from "@ecomgen/contracts";
 import { getTemplate } from "@ecomgen/ecom-skill";
 import { highInputFidelityForOpenAiImageModel } from "@ecomgen/providers";
@@ -20,7 +20,8 @@ export async function executeGeneration(ctx: WorkerContext, job: JobRecord, sign
   const provider = providerFor(providerId); const model = provider.models.find((candidate) => candidate.id === modelId); if (!model) throw new Error("Configured image model no longer exists in its provider"); if (model.imageApiKind !== "openai_images" && model.imageApiKind !== "gemini") throw new Error("Selected image model has no executable image API");
   const storyboard = repository.getStoryboard(project.id); if (!storyboard) throw new Error("Storyboard is missing");
   // 分镜可能引用单图模板或套图分镜（assetType 为 <suiteId>::<shotId>）；两者都查不到时显式报错，不做静默降级。
-  const template = getTemplate(item.assetType) ?? compiledUserTemplates().find((userTemplate) => userTemplate.id === item.assetType);
+  const fixedShot = fixedShotFromAssetType(item.assetType);
+  const template = getTemplate(fixedShot?.template ?? item.assetType) ?? compiledUserTemplates().find((userTemplate) => userTemplate.id === item.assetType);
   const suiteShot = template ? undefined : suiteCatalog.resolveShot(item.assetType);
   if (!template && !suiteShot) throw new Error(`分镜引用的模板或套图分镜不存在或已被删除（${item.assetType}），无法生成；请删除该分镜或重新规划`);
   const supportsImageReference = template ? template.supports_image_reference : suiteShot?.shot.supportsImageReference !== false;
@@ -82,7 +83,7 @@ export async function executeGeneration(ctx: WorkerContext, job: JobRecord, sign
     storyboardItemId: item.id,
     jobId: job.id,
     candidateIndex,
-    generationSnapshot: { providerId, modelId, resolution, aspectRatio: effectiveAspectRatio, size, candidateIndex, ...(openAiQuality ? { quality: openAiQuality } : {}), ...(openAiOutputFormat ? { outputFormat: openAiOutputFormat } : {}), ...(revision ? { revision } : {}) },
+    generationSnapshot: { providerId, modelId, resolution, aspectRatio: effectiveAspectRatio, size, candidateIndex, ecommerceSkillRecipeIds: item.ecommerceSkillRecipeIds ?? [], ...(openAiQuality ? { quality: openAiQuality } : {}), ...(openAiOutputFormat ? { outputFormat: openAiOutputFormat } : {}), ...(revision ? { revision } : {}) },
     storagePath: stored.path,
     hash: stored.hash,
     width,

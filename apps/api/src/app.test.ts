@@ -31,7 +31,7 @@ vi.mock("@ecomgen/jobs", async (importOriginal) => {
 
 import type { FastifyInstance } from "fastify";
 import { EcomRepository, LocalAssetStore, openDatabase } from "@ecomgen/core";
-import { MODEL_SPEC_DEFAULTS, POD_MOCKUP_SCENE_VERSION, TILEABILITY_ALGORITHM_VERSION } from "@ecomgen/contracts";
+import { defaultSeriesShotIds, MODEL_SPEC_DEFAULTS, POD_MOCKUP_SCENE_VERSION, TILEABILITY_ALGORITHM_VERSION } from "@ecomgen/contracts";
 import { buildApi, resolveCorsOrigins } from "./app.js";
 import { enqueue } from "@ecomgen/jobs";
 
@@ -295,7 +295,7 @@ describe("asset library", () => {
     expect(repository.listAssets(targetProject.id)).toHaveLength(0);
   });
 
-  it("from-library 复制同样执行容量上限与同内容校验", async () => {
+  it("from-library 保持容量上限，并对重复图片返回项目中已有素材", async () => {
     const source = await seedSourceAsset(repository, seedProject("source").id, await samplePng());
 
     const capacityTarget = seedProject("target-capacity");
@@ -308,8 +308,64 @@ describe("asset library", () => {
     const duplicateTarget = seedProject("target-duplicate");
     const first = await app.inject({ method: "POST", url: `/api/v1/projects/${duplicateTarget.id}/assets/from-library`, payload: { itemId: `asset:${source.id}` } });
     expect(first.statusCode).toBe(201);
+    const firstAssetId = first.json<{ id: string }>().id;
     const second = await app.inject({ method: "POST", url: `/api/v1/projects/${duplicateTarget.id}/assets/from-library`, payload: { itemId: `asset:${source.id}` } });
-    expect(second.statusCode).toBe(400);
+    expect(second.statusCode).toBe(200);
+    expect(second.json<{ id: string }>().id).toBe(firstAssetId);
+    expect(repository.listAssets(duplicateTarget.id)).toHaveLength(1);
+  });
+
+  it("重复上传项目图片时复用已有素材，避免容量错误提示", async () => {
+    const project = seedProject("duplicate-upload");
+    const content = await samplePng();
+    const boundary = "----ecomgen-duplicate-upload";
+    const upload = () => app.inject({
+      method: "POST",
+      url: `/api/v1/projects/${project.id}/assets`,
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      payload: multipartBody(boundary, { field: "file", filename: "reference.png", mimeType: "image/png", content }, { kind: "REFERENCE" }),
+    });
+
+    const first = await upload();
+    expect(first.statusCode).toBe(200);
+    const firstAssetId = first.json<{ id: string }>().id;
+    const duplicate = await upload();
+
+    expect(duplicate.statusCode).toBe(200);
+    expect(duplicate.json<{ id: string }>().id).toBe(firstAssetId);
+    expect(repository.listAssets(project.id)).toHaveLength(1);
+  });
+
+  it("编辑参考图遇到项目内重复素材时复用记录", async () => {
+    const project = seedProject("duplicate-edit-reference");
+    const existingContent = await samplePng();
+    const projectAsset = await seedSourceAsset(repository, project.id, existingContent);
+    repository.saveStoryboard(project.id, "lock", "DRAFT", [{ assetType: "hero-image", displayName: "主图", shotRole: null, templateVariant: null, candidateCount: 1, referencedAssets: [], mode: "CREATIVE", status: "DRAFT", promptInstruction: "hero", compiledPrompt: null, factClaims: [], riskFlags: [], sortOrder: 0 }]);
+    const storyboardItem = repository.listStoryboardItems(project.id)[0]!;
+    const job = repository.createJob({ id: randomUUID(), projectId: project.id, storyboardItemId: storyboardItem.id, type: "GENERATE", input: {} });
+    const output = repository.createOutput({ projectId: project.id, storyboardItemId: storyboardItem.id, jobId: job.id, candidateIndex: 1, generationSnapshot: null, storagePath: "outputs/duplicate-reference.png", hash: "duplicate-reference-output" });
+    const session = repository.createEditSession({ id: randomUUID(), projectId: project.id, currentOutputId: output.id, status: "ACTIVE", memorySummary: {} });
+    const boundary = "----ecomgen-edit-reference-duplicate";
+    const upload = (content: Buffer) => app.inject({
+      method: "POST",
+      url: `/api/v1/edit-sessions/${session.id}/reference-assets`,
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      payload: multipartBody(boundary, { field: "file", filename: "reference.png", mimeType: "image/png", content }, { purpose: "PRODUCT_APPEARANCE" }),
+    });
+
+    const reusedProjectAsset = await upload(existingContent);
+    expect(reusedProjectAsset.statusCode).toBe(200);
+    expect(reusedProjectAsset.json<{ id: string; source: string }>().id).toBe(projectAsset.id);
+    expect(reusedProjectAsset.json<{ source: string }>().source).toBe("PROJECT");
+
+    const temporaryContent = await samplePng({ r: 20, g: 180, b: 90 });
+    const firstTemporary = await upload(temporaryContent);
+    expect(firstTemporary.statusCode).toBe(201);
+    const temporaryAssetId = firstTemporary.json<{ id: string }>().id;
+    const reusedTemporary = await upload(temporaryContent);
+    expect(reusedTemporary.statusCode).toBe(200);
+    expect(reusedTemporary.json<{ id: string }>().id).toBe(temporaryAssetId);
+    expect(repository.listEditReferenceAssets(session.id)).toHaveLength(1);
   });
 
   it("省略 kind 时沿用源资产 role", async () => {
@@ -972,6 +1028,37 @@ function seedConfirmedStoryboard(projectId: string) {
 }
 
 describe("POST /api/v1/projects/:projectId/generation-jobs 批次与指纹", () => {
+  it("固定分镜别名可进入已确认分镜的生图队列", async () => {
+    const provider = saveProvider();
+    const project = makeProject(provider.id, { name: "fixed-shot-generation" });
+    repository.saveStoryboard(project.id, "lock", "CONFIRMED", [{
+      assetType: "fixed-shot/face-obscured",
+      displayName: "眼罩或手机遮脸风",
+      shotRole: "SCENE",
+      templateVariant: null,
+      candidateCount: 1,
+      referencedAssets: [],
+      mode: "CREATIVE",
+      status: "CONFIRMED",
+      promptInstruction: "以手机遮住面部，清楚展示商品。",
+      compiledPrompt: null,
+      factClaims: [],
+      riskFlags: [],
+      sortOrder: 0,
+    }]);
+    const item = repository.listStoryboardItems(project.id)[0]!;
+
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/v1/projects/${project.id}/generation-jobs`,
+      payload: { storyboardItemIds: [item.id] },
+    });
+
+    expect(response.statusCode).toBe(202);
+    expect(response.json<{ jobs: Array<{ storyboardItemId: string }> }>().jobs[0]?.storyboardItemId).toBe(item.id);
+    expect(repository.listJobs(project.id)).toHaveLength(1);
+  });
+
   it("部分 item 无效时整体返回 400 且不留下孤儿任务", async () => {
     const project = seedProject("batch");
     const items = seedConfirmedStoryboard(project.id);
@@ -1042,6 +1129,89 @@ describe("POST /api/v1/projects/:projectId/export-jobs 长图指纹", () => {
 });
 
 describe("POST /api/v1/projects/:projectId/planning-jobs 规划指纹", () => {
+  it("接受合法固定分镜 ID 并将完整选择写入规划任务", async () => {
+    const provider = saveProvider();
+    const project = makeProject(provider.id, { name: "fixed-shot-planning" });
+    const submitted = await app.inject({
+      method: "POST",
+      url: `/api/v1/projects/${project.id}/planning-jobs`,
+      payload: { planningMode: "MANUAL", requestedFixedShotIds: ["selfie", "face-obscured"] },
+    });
+
+    expect(submitted.statusCode).toBe(202);
+    expect(repository.getJob(submitted.json<{ id: string }>().id)?.input).toMatchObject({
+      planningMode: "MANUAL",
+      requestedFixedShotIds: ["selfie", "face-obscured"],
+    });
+
+    const unknown = await app.inject({
+      method: "POST",
+      url: `/api/v1/projects/${project.id}/planning-jobs`,
+      payload: { planningMode: "MANUAL", requestedFixedShotIds: ["unknown-fixed-shot"] },
+    });
+    expect(unknown.statusCode).toBe(400);
+  });
+
+  it("系列规划快照包含所选模特库档案，并校验它对应的定妆照", async () => {
+    const provider = saveProvider();
+    const project = makeProject(provider.id, { name: "model-series" });
+    const product = await seedSourceAsset(repository, project.id, await samplePng());
+    const styleA = await seedSourceAsset(repository, project.id, await samplePng({ r: 40, g: 120, b: 180 }), "STYLE_REFERENCE");
+    const styleB = await seedSourceAsset(repository, project.id, await samplePng({ r: 180, g: 80, b: 120 }), "STYLE_REFERENCE");
+    const model = repository.createModel({ name: "系列虚拟模特", spec: { ...MODEL_SPEC_DEFAULTS, eyeColor: "AMBER" }, notes: "自然亲和" });
+    const castJob = repository.createJob({ id: randomUUID(), projectId: null, storyboardItemId: null, type: "MODEL_CAST", input: { modelId: model.id }, providerId: provider.id, modelId: "image" });
+    const portraitImage = await new LocalAssetStore(dataDir).putModelPortrait(model.id, castJob.id, await samplePng({ r: 90, g: 150, b: 110 }));
+    const portrait = repository.createModelPortrait({ modelId: model.id, jobId: castJob.id, storagePath: portraitImage.path, hash: portraitImage.hash, width: null, height: null, providerId: provider.id, imageModelId: "image", aspectRatio: "3:4" });
+    repository.selectModelPortrait(model.id, portrait.id);
+    const copied = await app.inject({ method: "POST", url: `/api/v1/projects/${project.id}/assets/from-library`, payload: { itemId: `model:${portrait.id}`, kind: "REFERENCE" } });
+    expect(copied.statusCode).toBe(201);
+    const modelAsset = copied.json<{ id: string }>();
+
+    const submitted = await app.inject({ method: "POST", url: `/api/v1/projects/${project.id}/planning-jobs`, payload: {
+      userInstruction: "保持身份一致",
+      referenceSeries: {
+        sources: [{ assetId: product.id, role: "PRODUCT" }, { assetId: styleA.id, role: "STYLE" }, { assetId: styleB.id, role: "LAYOUT" }, { assetId: modelAsset.id, role: "MODEL" }],
+        modelId: model.id,
+        evidence: [], autoGenerate: false, genericModel: false, family: "APPAREL", shotIds: ["half"],
+      },
+    } });
+
+    expect(submitted.statusCode).toBe(202);
+    expect(repository.getJob(submitted.json<{ id: string }>().id)?.input.referenceSeries).toMatchObject({
+      modelIdentity: { name: "系列虚拟模特", spec: { eyeColor: "AMBER" }, notes: "自然亲和" },
+    });
+  });
+
+  it("相同系列配置使用新幂等键开启新一轮，同键重试仍复用原任务", async () => {
+    const provider = saveProvider();
+    const project = makeProject(provider.id, { name: "repeat-series" });
+    const product = await seedSourceAsset(repository, project.id, await samplePng());
+    const styleA = await seedSourceAsset(repository, project.id, await samplePng({ r: 40, g: 120, b: 180 }), "STYLE_REFERENCE");
+    const styleB = await seedSourceAsset(repository, project.id, await samplePng({ r: 180, g: 80, b: 120 }), "STYLE_REFERENCE");
+    const payload = {
+      userInstruction: "保持商品一致，生成完整服装套图",
+      referenceSeries: {
+        sources: [{ assetId: product.id, role: "PRODUCT" }, { assetId: styleA.id, role: "STYLE" }, { assetId: styleB.id, role: "LAYOUT" }],
+        evidence: [], autoGenerate: false, genericModel: false, family: "APPAREL", shotIds: defaultSeriesShotIds("APPAREL"),
+      },
+    };
+    const submit = (key: string) => app.inject({
+      method: "POST",
+      url: `/api/v1/projects/${project.id}/planning-jobs`,
+      headers: { "Idempotency-Key": key },
+      payload,
+    });
+
+    const first = await submit("series-run-1");
+    const second = await submit("series-run-2");
+    const duplicateSecond = await submit("series-run-2");
+
+    expect(first.statusCode).toBe(202);
+    expect(second.statusCode).toBe(202);
+    expect(second.json<{ id: string }>().id).not.toBe(first.json<{ id: string }>().id);
+    expect(duplicateSecond.json<{ id: string }>().id).toBe(second.json<{ id: string }>().id);
+  });
+
   it("项目规划事实变化后相同请求创建新任务，不复用旧规划", async () => {
     const project = seedProject("revision");
     const first = await app.inject({ method: "POST", url: `/api/v1/projects/${project.id}/planning-jobs`, payload: { planningMode: "AI", requestedTypes: ["hero-image"] } });
@@ -1056,6 +1226,65 @@ describe("POST /api/v1/projects/:projectId/planning-jobs 规划指纹", () => {
     const secondJob = second.json<{ id: string; input: { planningRevision: number } }>();
     expect(secondJob.id).not.toBe(firstJob.id);
     expect(secondJob.input.planningRevision).toBe(1);
+  });
+
+  it("技能规划检查商品素材与已声明的模型能力，并将配方写入任务指纹", async () => {
+    const provider = saveProvider([
+      { id: "reasoner", maxInputImages: 1, supportsVision: true, supportsThinking: true, supportsTools: true, supportsStructuredOutput: true, imageApiKind: null },
+      { id: "image", maxInputImages: 1, supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: "openai_images" },
+    ]);
+    const project = makeProject(provider.id);
+    const missingAsset = await app.inject({ method: "POST", url: `/api/v1/projects/${project.id}/planning-jobs`, payload: { ecommerceSkillRecipeIds: ["fission-pattern"] } });
+    expect(missingAsset.statusCode).toBe(400);
+    expect(missingAsset.json<{ error: { code: string } }>().error.code).toBe("MISSING_REQUIRED_ASSET");
+
+    await seedSourceAsset(repository, project.id, await samplePng());
+    const first = await app.inject({ method: "POST", url: `/api/v1/projects/${project.id}/planning-jobs`, payload: { ecommerceSkillRecipeIds: ["fission-pattern"] } });
+    expect(first.statusCode).toBe(202);
+    const firstJob = first.json<{ id: string; input: { ecommerceSkillRecipeIds: string[] }; estimatedCost: { status: string; unit: string } }>();
+    expect(firstJob.input.ecommerceSkillRecipeIds).toEqual(["fission-pattern"]);
+    expect(firstJob.estimatedCost).toEqual({ status: "UNKNOWN", unit: "provider-defined" });
+    const second = await app.inject({ method: "POST", url: `/api/v1/projects/${project.id}/planning-jobs`, payload: { ecommerceSkillRecipeIds: ["item-detail"] } });
+    expect(second.statusCode).toBe(202);
+    expect(second.json<{ id: string }>().id).not.toBe(firstJob.id);
+  });
+
+  it("技能规划在模型输入图像数未声明时明确返回能力错误", async () => {
+    const provider = saveProvider([
+      { id: "reasoner", supportsVision: true, supportsThinking: true, supportsTools: true, supportsStructuredOutput: true, imageApiKind: null },
+      { id: "image", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: "openai_images" },
+    ]);
+    const project = makeProject(provider.id);
+    await seedSourceAsset(repository, project.id, await samplePng());
+    const response = await app.inject({ method: "POST", url: `/api/v1/projects/${project.id}/planning-jobs`, payload: { ecommerceSkillRecipeIds: ["fission-pattern"] } });
+    expect(response.statusCode).toBe(422);
+    expect(response.json<{ error: { code: string; message: string } }>().error).toMatchObject({ code: "CAPABILITY_UNSUPPORTED" });
+  });
+
+  it("编辑配方要求风格参考并将选择保存在编辑回合", async () => {
+    const provider = saveProvider([
+      { id: "reasoner", maxInputImages: 1, supportsVision: true, supportsThinking: true, supportsTools: true, supportsStructuredOutput: true, imageApiKind: null },
+      { id: "image", maxInputImages: 2, supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: "openai_images" },
+    ]);
+    const project = makeProject(provider.id);
+    const product = await seedSourceAsset(repository, project.id, await samplePng());
+    const style = await seedSourceAsset(repository, project.id, await samplePng({ r: 40, g: 100, b: 190 }), "STYLE_REFERENCE");
+    repository.saveStoryboard(project.id, "lock", "DRAFT", [{ assetType: "hero-image", displayName: "主图", shotRole: null, templateVariant: null, candidateCount: 1, referencedAssets: [product.id], mode: "CREATIVE", status: "GENERATED", promptInstruction: "hero", compiledPrompt: null, factClaims: [], riskFlags: [], sortOrder: 0 }]);
+    const storyboardItem = repository.listStoryboardItems(project.id)[0]!;
+    const job = repository.createJob({ id: randomUUID(), projectId: project.id, storyboardItemId: storyboardItem.id, type: "GENERATE", input: {} });
+    const output = repository.createOutput({ projectId: project.id, storyboardItemId: storyboardItem.id, jobId: job.id, candidateIndex: 1, generationSnapshot: null, storagePath: "outputs/recipe-edit.png", hash: "recipe-edit-output" });
+    const session = repository.createEditSession({ id: randomUUID(), projectId: project.id, currentOutputId: output.id, status: "ACTIVE", memorySummary: {} });
+    const boundary = "----ecomgen-recipe-edit";
+    const fieldsBody = [
+      `--${boundary}\r\nContent-Disposition: form-data; name="message"\r\n\r\n保持服装商品外观并参考姿势\r\n`,
+      `--${boundary}\r\nContent-Disposition: form-data; name="ecommerceSkillRecipeIds"\r\n\r\n["flat-lay"]\r\n`,
+      `--${boundary}\r\nContent-Disposition: form-data; name="referenceSelections"\r\n\r\n${JSON.stringify([{ id: style.id, source: "PROJECT", purpose: "STYLE", order: 0 }])}\r\n`,
+      `--${boundary}--\r\n`,
+    ].join("");
+    const response = await app.inject({ method: "POST", url: `/api/v1/edit-sessions/${session.id}/turns`, headers: { "content-type": `multipart/form-data; boundary=${boundary}` }, payload: fieldsBody });
+    expect(response.statusCode).toBe(202);
+    const queued = response.json<{ turnId: string }>();
+    expect(repository.getEditTurn(queued.turnId)?.annotations.ecommerceSkillRecipeIds).toEqual(["flat-lay"]);
   });
 });
 

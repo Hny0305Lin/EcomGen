@@ -79,6 +79,13 @@ function addStoryboardItemShotRole(database: SqliteDatabase): void {
   database.exec("ALTER TABLE storyboard_items ADD COLUMN shot_role TEXT");
 }
 
+/** 旧分镜补齐所用电商视觉配方列；旧行为空数组，表示未使用该配方集。 */
+function addStoryboardItemEcommerceSkillRecipeIds(database: SqliteDatabase): void {
+  const tables = tableNames(database);
+  if (!tables.has("storyboard_items") || columnNames(database, "storyboard_items").has("ecommerce_skill_recipe_ids_json")) return;
+  database.exec("ALTER TABLE storyboard_items ADD COLUMN ecommerce_skill_recipe_ids_json TEXT NOT NULL DEFAULT '[]'");
+}
+
 /** 旧库补齐 jobs.progress_detail_json 列；历史行保持 NULL，由上层按"没有进度明细"处理。 */
 function addJobProgressDetail(database: SqliteDatabase): void {
   const tables = tableNames(database);
@@ -240,6 +247,7 @@ function migrate(database: SqliteDatabase): void {
   makeLayerExportPlanReferenceNullable(database);
   makeJobsProjectNullable(database);
   addStoryboardItemShotRole(database);
+  addStoryboardItemEcommerceSkillRecipeIds(database);
   addJobProgressDetail(database);
   addProjectPromptLanguage(database);
   database.exec(`
@@ -339,6 +347,7 @@ function migrate(database: SqliteDatabase): void {
       compiled_prompt TEXT,
       fact_claims_json TEXT NOT NULL,
       risk_flags_json TEXT NOT NULL,
+      ecommerce_skill_recipe_ids_json TEXT NOT NULL DEFAULT '[]',
       sort_order INTEGER NOT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,

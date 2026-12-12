@@ -1,8 +1,8 @@
 import type { Agent } from "@earendil-works/pi-agent-core";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { CompositePolicy, EditExecutionMode, EditOperation, PlanningMode, PlatformTarget, PromptLanguage, StoryboardMode, StoryboardShotRole, TargetMarket } from "@ecomgen/contracts";
-import { DEFAULT_TARGET_IMAGE_COUNT, EDIT_EXECUTION_MODES, EDIT_OPERATIONS, EDIT_OPERATION_CAPABILITIES, MAX_CANDIDATES_PER_TYPE, MAX_GENERATION_REFERENCE_IMAGES, MAX_TARGET_IMAGE_COUNT, MIN_TARGET_IMAGE_COUNT, compositePolicyFor, requiresConfirmationFor } from "@ecomgen/contracts";
-import { ECOM_DETAILS_IMAGE_SOURCE, ECOM_TEMPLATES, getTemplate, resolveTemplatesWithUser, type EcomTemplate } from "@ecomgen/ecom-skill";
+import { DEFAULT_TARGET_IMAGE_COUNT, EDIT_EXECUTION_MODES, EDIT_OPERATIONS, EDIT_OPERATION_CAPABILITIES, MAX_CANDIDATES_PER_TYPE, MAX_GENERATION_REFERENCE_IMAGES, MAX_TARGET_IMAGE_COUNT, MIN_TARGET_IMAGE_COUNT, SERIES_SHOTS, compositePolicyFor, fixedShotAssetType, requiresConfirmationFor } from "@ecomgen/contracts";
+import { ECOM_DETAILS_IMAGE_SOURCE, ECOM_TEMPLATES, ECOMMERCE_SKILL_RECIPES_HASH, getTemplate, resolveTemplatesWithUser, type EcomTemplate } from "@ecomgen/ecom-skill";
 import type { SuiteDefinition } from "@ecomgen/ecom-suite";
 import { createPlanningTools, type WebResearchConfig } from "./tools.js";
 import { createAgent, type ReasoningModel } from "./runtime.js";
@@ -32,10 +32,13 @@ export interface PlannerInput {
   visionAttachments?: Array<{ attachmentIndex: number; handle: string; role: string; name: string; mimeType: string }>;
   planningMode?: PlanningMode;
   requestedTypes?: string[];
+  ecommerceSkillRecipeIds?: string[];
   /** 用户自定义模板（Worker 编译后注入）；仅在 MANUAL 规划或 requestedTypes 显式约束时生效，AI 自动选片仍只用内置目录。 */
   userTemplates?: EcomTemplate[];
   /** MANUAL 规划选中的套图分镜 assetType（<suiteId>::<shotId>）；与 requestedTypes 互斥（API 层拒绝混选），每次规划只允许一类非空。 */
   requestedSuiteShots?: string[];
+  /** MANUAL 规划选中的固定分镜 ID，可与 requestedTypes 混选。 */
+  requestedFixedShotIds?: string[];
   /** 当前可用的套图目录（内置 + 目录投放 + 用户导入），Worker 注入。 */
   suites?: SuiteDefinition[];
   userInstruction?: string;
@@ -78,8 +81,8 @@ Output only valid JSON matching the requested schema. No Markdown.
 - riskFlags are only for material product-specific uncertainties that require human review; do not repeat generic template guidance or anti-AI style tips, and return an empty array when no material uncertainty exists.
 
 # Storyboard structure
-- assetType must be one of the supplied template IDs (built-in catalog, or user-defined templates when supplied); templateVariant must be null or a declared variant key for that template. Use requested template IDs exactly when present; otherwise select a conversion-oriented mix from the supplied catalog using the product category first and the platform only to shape hero/feed frames.
-- displayName is a human-facing Chinese scene title generated from the actual product, viewpoint, setting, and conversion purpose. Keep it concise (usually 4-12 Chinese characters), specific, and distinct for each item; it may describe the visual treatment while assetType remains the exact template ID. Do not copy the catalog template name, internal template ID, generic scene labels, numbered labels, platform names, or unsupported product facts.
+- assetType must be one of the supplied template IDs, requested fixed-shot IDs, or selected suite-shot IDs. For a fixed shot, use its exact supplied assetType ID. For a template item, templateVariant must be null or a declared variant key for that template. Use requested IDs exactly when present; otherwise select a conversion-oriented mix from the supplied catalog using the product category first and the platform only to shape hero/feed frames.
+- displayName is a human-facing Chinese scene title. For a fixed shot, copy its supplied fixed label exactly. For other items, derive a concise, specific title from the actual product, viewpoint, setting, and conversion purpose. Do not rename fixed shots or copy catalog template names, internal IDs, generic scene labels, numbered labels, platform names, or unsupported product facts.
 - candidateCount is how many image candidates to generate for that type; keep it between 1 and the supplied candidatesPerType.
 - referencedAssets lists image handles this item should consider. Inspect the supplied visionAttachments and use only those real handles; prefer PRODUCT handles as product truth and REFERENCE handles only as style or layout hints.
 - Apply platform hero/text rules by template role (for example hero-image vs infographic), not by list index.
@@ -89,7 +92,8 @@ Output only valid JSON matching the requested schema. No Markdown.
 - Assign roles along the conversion narrative: HERO first, then a mix of PAIN_POINT, COMPARISON, SCENE, DETAIL, TRUST, VARIANT, and CTA that fits this product.
 - Do not stack repeated tasks: the same shotRole may appear on at most one item per assetType template, and adjacent items must not read as the same visual task.
 
-# Suite shots (manual selection)
+# Fixed shots and suite shots (manual selection)
+- Each requested fixed shot becomes exactly one item. Use its supplied assetType, displayName, and shotRole exactly, set templateVariant to null, and follow its intent in the final prompt while keeping the actual backing template appropriate to that fixed shot.
 - Each requested suite shot becomes exactly one item, in the request order. Use the shot's assetType exactly (suiteId::shotId) and set templateVariant to null.
 - A shot's shotRole is immutable: copy it exactly. Do not add, remove, merge, reorder, or re-purpose shots. Select only the requested shots; do not add other shots from the same suite.
 - The shot promptTemplate is the DIRECT base of that item's final prompt: keep its composition, camera, lighting, background, occupancy, whitespace, and text zone, and expand it into a complete, self-contained prompt for the user's product by replacing every placeholder (such as {product}, {product_identity_lock}, {style_lock}, {accent_color}, {callout_1}, {callout_2}). Never leave a placeholder or a field name in the final prompt.
@@ -126,9 +130,10 @@ export async function planStoryboard(input: PlannerInput): Promise<PlannedStoryb
   // AI 自动选片不暴露自定义模板与套图：工具目录只在 MANUAL 模式合并，避免诱导未授权的 assetType
   const manualMode = input.planningMode === "MANUAL";
   const selectedSuiteShots = manualMode ? resolveRequestedSuiteShots(input.requestedSuiteShots, input.suites ?? []) : [];
+  const selectedFixedShots = manualMode ? resolveRequestedFixedShots(input.requestedFixedShotIds) : [];
   // 工具目录只保留被选分镜：模型即使用 read_ecom_suite 自查，也看不到同套图里未选中的分镜。
   const suiteToolCatalog = pruneSuitesToShots(input.suites ?? [], new Set(selectedSuiteShots.map(({ shot }) => shot.assetType)));
-  const tools = createPlanningTools(marketContext, input.webResearch, manualMode ? input.userTemplates ?? [] : [], manualMode ? suiteToolCatalog : []);
+  const tools = createPlanningTools(marketContext, input.webResearch, manualMode ? input.userTemplates ?? [] : [], manualMode ? suiteToolCatalog : [], input.ecommerceSkillRecipeIds ?? []);
   const agent = createAgent({ workflow: "PLAN", model: input.model, apiKey: input.apiKey, systemPrompt: SYSTEM_PROMPT, tools, outputSchema: STORYBOARD_OUTPUT_SCHEMA });
   const payload = {
     ...input,
@@ -146,14 +151,30 @@ export async function planStoryboard(input: PlannerInput): Promise<PlannedStoryb
     userTemplates: manualMode ? input.userTemplates : undefined,
     webResearch: input.webResearch ? { sources: input.webResearch.sources.map(({ id, name, kind, baseUrl }) => ({ id, name, kind, baseUrl })), maxResults: input.webResearch.maxResults, timeoutMs: input.webResearch.timeoutMs } : undefined,
     upstream: ECOM_DETAILS_IMAGE_SOURCE,
-    allowedTemplateIds: (selectedTemplates.length ? selectedTemplates : ECOM_TEMPLATES).map((template) => template.id),
-    requestedSuiteShots: selectedSuiteShots.length ? selectedSuiteShots.map(({ suite, shot }) => ({ assetType: shot.assetType, suiteId: suite.id, suiteName: suite.name, shotId: shot.shotId, order: shot.order, shotRole: shot.shotRole, displayName: shot.displayName, promptTemplate: shot.promptTemplate, styleLock: suite.styleLock.lockText })) : undefined
+    allowedTemplateIds: [...new Set([
+      ...(selectedTemplates.length ? selectedTemplates : ECOM_TEMPLATES).map((template) => template.id),
+      ...selectedFixedShots.map((shot) => shot.template),
+    ])],
+    requestedSuiteShots: selectedSuiteShots.length ? selectedSuiteShots.map(({ suite, shot }) => ({ assetType: shot.assetType, suiteId: suite.id, suiteName: suite.name, shotId: shot.shotId, order: shot.order, shotRole: shot.shotRole, displayName: shot.displayName, promptTemplate: shot.promptTemplate, styleLock: suite.styleLock.lockText })) : undefined,
+    requestedFixedShotIds: undefined,
+    requestedFixedShots: selectedFixedShots.map((shot) => ({
+      assetType: fixedShotAssetType(shot.id),
+      shotId: shot.id,
+      displayName: shot.label,
+      shotRole: shot.role,
+      intent: shot.intent,
+      templateId: shot.template,
+      aspectRatio: shot.ratio,
+    })),
   };
   const targetImageCount = input.planningMode === "AI" ? requiredTargetImageCount(input.targetImageCount) : undefined;
+  const recipeInstruction = input.ecommerceSkillRecipeIds?.length
+    ? "Call read_ecommerce_skill_recipes with every selected recipe ID. Use its visual workflow only as planning inspiration. Keep verifiedFacts, prohibitedClaims, PRODUCT_TRUTH identity, reference roles, and PIXEL_PROTECTED constraints authoritative."
+    : "";
   const modeInstruction = input.planningMode === "MANUAL"
-    ? "Manual selection is authoritative: generate one planned item for every requested template and for every requested suite shot, following the request order. Do not add a platform feed extra shot. Read the platform guidance once and call read_ecom_template once with all matching templateIds. For each requested suite shot, assetType must be that shot's exact assetType, templateVariant must be null, shotRole must equal the shot's shotRole, and promptInstruction must expand the shot's promptTemplate into a complete final prompt for the user's product with every placeholder replaced; use that shot's styleLock text as the campaign style lock for that suite. Then write each promptInstruction as the final image-model prompt using product-category tips and platform occupancy/text rules for that template or shot role."
+    ? "Manual selection is authoritative: generate one planned item for every requested template, every requested fixed shot, and every requested suite shot. Do not add other shots or a platform feed extra. Read the platform guidance once and call read_ecom_template once with all matching templateIds. For each fixed shot, copy its exact assetType, displayName, and shotRole, set templateVariant to null, and use its supplied intent to write a complete final prompt for the product. For each requested suite shot, use its exact assetType, set templateVariant to null, keep its shotRole, and expand its promptTemplate with every placeholder replaced. Then write each promptInstruction as the final image-model prompt using product-category tips and platform occupancy/text rules for that template or shot role."
     : `Use the catalog and project context to choose a conversion-oriented storyboard with exactly ${targetImageCount} planned items. Choose image types from the product category/family first (what this product must show), then adapt hero and feed frames to the selected platform. Do not pick types from the platform alone. Read the current market and platform guidance with the business tool before writing final prompts.`;
-  await agent.prompt(`Plan this project. ${modeInstruction} Return {"campaignStyleLock":string,"items":[{"assetType":string,"displayName":string,"shotRole":"HERO"|"PAIN_POINT"|"COMPARISON"|"SCENE"|"DETAIL"|"TRUST"|"VARIANT"|"CTA","templateVariant":string|null,"candidateCount":number,"referencedAssets":string[],"mode":"CREATIVE"|"PIXEL_PROTECTED","promptInstruction":string,"factClaims":string[],"riskFlags":string[],"sortOrder":number}]}. Every promptInstruction must explicitly instruct the image model to preserve exact product identity and not redesign the product.\n${JSON.stringify(payload)}`, input.model.input.includes("image") ? input.referenceImages : undefined);
+  await agent.prompt(`Plan this project. ${modeInstruction} ${recipeInstruction} Return {"campaignStyleLock":string,"items":[{"assetType":string,"displayName":string,"shotRole":"HERO"|"PAIN_POINT"|"COMPARISON"|"SCENE"|"DETAIL"|"TRUST"|"VARIANT"|"CTA","templateVariant":string|null,"candidateCount":number,"referencedAssets":string[],"mode":"CREATIVE"|"PIXEL_PROTECTED","promptInstruction":string,"factClaims":string[],"riskFlags":string[],"sortOrder":number}]}. Every promptInstruction must explicitly instruct the image model to preserve exact product identity and not redesign the product.\n${JSON.stringify(payload)}`, input.model.input.includes("image") ? input.referenceImages : undefined);
   if (agent.state.errorMessage) throw new Error(`Planning model request failed: ${agent.state.errorMessage}`);
   // 一次规划动辄数分钟，JSON 解析或校验失败时先带着错误回传给模型修复一轮，避免整体作废。
   const firstFailure = planFailureReason(assistantText(agent), input);
@@ -209,6 +230,7 @@ export interface EditPlannerInput {
   referenceAssets: Array<{ id: string; name: string; role: string; source?: string; purpose?: string; order?: number }>;
   memorySummary: { summary?: string; constraints?: string[] };
   projectFacts: string[];
+  recipeGuidance?: string[];
   imageCapabilities?: { supportsMaskEdit: boolean; supportsUnmaskedEdit: boolean; supportsMultiReference: boolean; supportsOutpaint: boolean; supportsInputFidelity: boolean; supportsNaturalBlend: boolean };
   sourceImage?: ImageContent;
 }
@@ -230,7 +252,7 @@ export interface PlannedEdit {
 export async function planImageEdit(input: EditPlannerInput): Promise<PlannedEdit> {
   const agent = createAgent({ workflow: "EDIT_PLAN", model: input.model, apiKey: input.apiKey, systemPrompt: "You are an image-editing planner for an e-commerce workspace. Return only a JSON object matching the requested schema. Preserve product truth, user-protected areas, mask semantics, reference purposes, and provider capability constraints. The prompt must be a complete final image-edit prompt.", tools: [], outputSchema: EDIT_PLAN_OUTPUT_SCHEMA });
   const annotationIds = annotationIdList(input.annotations);
-  await agent.prompt(`Plan this edit. Return {"operation":string,"executionMode":string,"userSummary":string,"prompt":string,"targetAnnotationIds":string[],"targetDescription":string,"targetConfidence":number,"clarification":string|null,"requiresConfirmation":boolean,"compositePolicy":string,"memoryPatch":{"summary":string,"constraints":string[]}}. For NEED_INPUT, prompt may be empty but clarification must explain the missing decision.\n${JSON.stringify({ ...input, model: undefined, apiKey: undefined, sourceImage: undefined, annotationIds })}`, input.model.input.includes("image") ? [input.sourceImage].filter((image): image is ImageContent => Boolean(image)) : undefined);
+  await agent.prompt(`Plan this edit. Any supplied ecommerce recipe guidance is visual workflow advice only. Keep project facts, source product identity, selected reference purposes, masks, and PIXEL_PROTECTED regions authoritative. Return {"operation":string,"executionMode":string,"userSummary":string,"prompt":string,"targetAnnotationIds":string[],"targetDescription":string,"targetConfidence":number,"clarification":string|null,"requiresConfirmation":boolean,"compositePolicy":string,"memoryPatch":{"summary":string,"constraints":string[]}}. For NEED_INPUT, prompt may be empty but clarification must explain the missing decision.\n${JSON.stringify({ ...input, model: undefined, apiKey: undefined, sourceImage: undefined, annotationIds })}`, input.model.input.includes("image") ? [input.sourceImage].filter((image): image is ImageContent => Boolean(image)) : undefined);
   if (agent.state.errorMessage) throw new Error(`Edit planning model request failed: ${agent.state.errorMessage}`);
   const response = [...agent.state.messages].reverse().find((message) => message.role === "assistant");
   const text = response && response.role === "assistant" ? response.content.filter((part) => part.type === "text").map((part) => part.text).join("\n") : "";
@@ -271,15 +293,17 @@ function validatePlan(plan: PlannedStoryboard, input: PlannerInput): PlannedStor
   if (!plan || typeof plan.campaignStyleLock !== "string" || !Array.isArray(plan.items) || plan.items.length === 0) throw new Error("Planning model returned an invalid storyboard");
   const requestedTemplates = resolveTemplatesWithUser(input.requestedTypes, input.userTemplates ?? []);
   const requestedSuiteShots = resolveRequestedSuiteShots(input.requestedSuiteShots, input.suites ?? []);
+  const requestedFixedShots = resolveRequestedFixedShots(input.requestedFixedShotIds);
   const allowedTemplateIds = new Set((requestedTemplates.length ? requestedTemplates : ECOM_TEMPLATES).map((template) => template.id));
   const templateById = (id: string): EcomTemplate | undefined => getTemplate(id) ?? input.userTemplates?.find((template) => template.id === id);
   const suiteShotByAssetType = new Map<string, { suite: SuiteDefinition; shot: SuiteDefinition["shots"][number] }>();
   for (const { suite, shot } of requestedSuiteShots) suiteShotByAssetType.set(shot.assetType, { suite, shot });
+  const fixedShotByAssetType = new Map(requestedFixedShots.map((shot) => [fixedShotAssetType(shot.id), shot]));
   if (input.planningMode === "MANUAL") {
-    const expected = [...requestedTemplates.map((template) => template.id), ...suiteShotByAssetType.keys()];
+    const expected = [...requestedTemplates.map((template) => template.id), ...suiteShotByAssetType.keys(), ...fixedShotByAssetType.keys()];
     const actual = plan.items.map((item) => item.assetType);
     if (expected.length === 0 || actual.length !== expected.length || new Set(actual).size !== actual.length || actual.some((id) => !expected.includes(id))) {
-      throw new Error("Manual planning must return exactly one item for each requested template and each requested suite shot");
+      throw new Error("Manual planning must return exactly one item for each requested template, fixed shot, and suite shot");
     }
   } else if (plan.items.length !== requiredTargetImageCount(input.targetImageCount)) {
     throw new Error(`AI planning must return exactly ${requiredTargetImageCount(input.targetImageCount)} storyboard items`);
@@ -289,8 +313,14 @@ function validatePlan(plan: PlannedStoryboard, input: PlannerInput): PlannedStor
   const defaultCandidates = clampCandidates(input.candidatesPerType ?? 1);
   const items = plan.items.map((item, index) => {
     const suiteShot = suiteShotByAssetType.get(item.assetType);
+    const fixedShot = fixedShotByAssetType.get(item.assetType);
     let template: EcomTemplate | undefined;
-    if (suiteShot) {
+    if (fixedShot) {
+      if (item.templateVariant !== null && item.templateVariant !== undefined) throw new Error(`Fixed shot ${item.assetType} must not declare a template variant`);
+      if (item.shotRole !== fixedShot.role) throw new Error(`Fixed shot ${item.assetType} must keep the shotRole ${fixedShot.role}`);
+      template = templateById(fixedShot.template);
+      if (!template) throw new Error(`Fixed shot ${item.assetType} references an unavailable ecom-details-image template: ${fixedShot.template}`);
+    } else if (suiteShot) {
       if (item.templateVariant !== null && item.templateVariant !== undefined) throw new Error(`Suite shot ${item.assetType} must not declare a template variant`);
       if (item.shotRole !== suiteShot.shot.shotRole) throw new Error(`Suite shot ${item.assetType} must keep the shotRole ${suiteShot.shot.shotRole}`);
     } else {
@@ -300,12 +330,12 @@ function validatePlan(plan: PlannedStoryboard, input: PlannerInput): PlannedStor
     }
     if (item.mode !== "CREATIVE" && item.mode !== "PIXEL_PROTECTED") throw new Error("Planning model returned an invalid storyboard mode");
     if (!SHOT_ROLES.includes(item.shotRole)) throw new Error(`Planning model returned an invalid shotRole for ${item.assetType}: ${String(item.shotRole)}. Use one of ${SHOT_ROLES.join(", ")}`);
-    if (!item.assetType || !item.promptInstruction || typeof item.displayName !== "string" || !item.displayName.trim()) throw new Error("Planning model returned an incomplete storyboard item");
+    if (!item.assetType || !item.promptInstruction || typeof item.displayName !== "string" || (!fixedShot && !item.displayName.trim())) throw new Error("Planning model returned an incomplete storyboard item");
     assertFinalPrompt(item.promptInstruction);
     if (suiteShot) assertNoPlaceholders(item.promptInstruction, item.assetType);
-    const displayName = item.displayName.trim();
+    const displayName = fixedShot?.label ?? item.displayName.trim();
     const reservedName = suiteShot ? suiteShot.suite.name : template?.name;
-    if (displayName === item.assetType || (reservedName && displayName === reservedName)) throw new Error(`Planning model returned a generic storyboard display name for ${item.assetType}`);
+    if (!fixedShot && (displayName === item.assetType || (reservedName && displayName === reservedName))) throw new Error(`Planning model returned a generic storyboard display name for ${item.assetType}`);
     const referenced = Array.isArray(item.referencedAssets) ? [...new Set(item.referencedAssets)].map((handle) => assetsByHandle.get(handle)).filter((asset): asset is NonNullable<ReturnType<typeof assetsByHandle.get>> => Boolean(asset)) : [];
     const referencedAssets = referenced.map((asset) => asset.id);
     const nonProductReferences = referenced.filter((asset) => asset.kind === "REFERENCE");
@@ -385,6 +415,21 @@ function resolveRequestedSuiteShots(requestedSuiteShots: string[] | undefined, s
         break;
       }
     }
+  }
+  return resolved;
+}
+
+function resolveRequestedFixedShots(requestedFixedShotIds: string[] | undefined) {
+  if (!requestedFixedShotIds?.length) return [];
+  const resolved: typeof SERIES_SHOTS[number][] = [];
+  const seen = new Set<string>();
+  for (const raw of requestedFixedShotIds) {
+    const id = raw.trim();
+    if (seen.has(id)) continue;
+    const shot = SERIES_SHOTS.find((candidate) => candidate.id === id);
+    if (!shot) throw new Error(`Unknown fixed storyboard shot: ${id}`);
+    seen.add(id);
+    resolved.push(shot);
   }
   return resolved;
 }

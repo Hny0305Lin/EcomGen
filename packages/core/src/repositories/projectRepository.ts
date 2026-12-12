@@ -78,6 +78,10 @@ export interface PlanningConfigSnapshotPayload {
     requestedTypes: string[];
     // 手动规划可同时选择套图分镜；旧快照无此字段，保持可选以兼容历史数据
     requestedSuiteShots?: string[];
+    // 工作台固定分镜选择；旧快照无此字段，按未选择固定分镜处理
+    requestedFixedShotIds?: string[];
+    // 所选电商视觉配方；旧快照无此字段，读取时按未选择配方处理
+    ecommerceSkillRecipeIds?: string[];
     targetImageCount: number | null;
     userInstruction: string | null;
   };

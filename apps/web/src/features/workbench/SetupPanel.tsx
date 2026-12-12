@@ -1,6 +1,6 @@
 import { App, AutoComplete, Button, Input, Popover, Select, Switch, Tooltip } from "antd";
 import { ChevronDown, Globe2, History, Images, Languages, Layers3, MapPin, Package, SlidersHorizontal, Sparkles, Store, Type, WandSparkles } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { useSuiteSummaries } from "../../api/hooks/useSuites";
 import { loadSuiteShots, saveSuiteShots } from "../../lib/suiteSelection";
 
@@ -15,6 +15,7 @@ import { useUpdateProject } from "../../api/hooks/useProjects";
 import { useTemplates } from "../../api/hooks/useTemplates";
 import { useUserTemplates } from "../../api/hooks/useUserTemplates";
 import { errorText } from "../../lib/errorText";
+import { saveFixedShotIds } from "../../lib/fixedShotSelection";
 import { formatDateTime } from "../../lib/format";
 import { COPY_LANGUAGE_AUTOCOMPLETE_OPTIONS, copyLanguageLabel, copyLanguageOptionMatches, resolveCopyLanguage } from "../../lib/copyLanguage";
 import { loadImageTypes, saveImageTypes } from "../../lib/imageTypes";
@@ -27,6 +28,7 @@ import { ASPECT_SELECT_OPTIONS, renderAspectOption } from "./aspectOptions";
 import { SuitePickerDialog } from "./SuitePickerDialog";
 import { UserTemplateManager } from "./UserTemplateManager";
 import { DEFAULT_TARGET_IMAGE_COUNT, MAX_TARGET_IMAGE_COUNT, MIN_TARGET_IMAGE_COUNT } from "@ecomgen/contracts";
+import { ECOMMERCE_SKILL_RECIPES } from "@ecomgen/ecom-skill";
 import styles from "./workbench.module.css";
 
 function toLines(value: string[] | null | undefined): string {
@@ -60,7 +62,17 @@ const snapshotPopoverStyle: CSSProperties = {
   border: "1px solid var(--line-2)",
 };
 
-export function SetupPanel({ detail }: { detail: ProjectDetail }) {
+export function SetupPanel({
+  detail,
+  selectedFixedShotIds,
+  onFixedShotIdsChange,
+}: {
+  detail: ProjectDetail;
+  selectedFixedShotIds?: string[];
+  onFixedShotIdsChange?: Dispatch<SetStateAction<string[]>>;
+}) {
+  const fixedShotIds = selectedFixedShotIds ?? [];
+  const setFixedShotIds = onFixedShotIdsChange ?? (() => undefined);
   const { notification } = App.useApp();
   const updateProject = useUpdateProject(detail.id);
   const providers = useProviders();
@@ -84,6 +96,7 @@ export function SetupPanel({ detail }: { detail: ProjectDetail }) {
   const [targetImageCount, setTargetImageCount] = useState(DEFAULT_TARGET_IMAGE_COUNT);
   const [selected, setSelected] = useState<string[]>(stored);
   const [selectedSuiteShots, setSelectedSuiteShots] = useState<string[]>(storedSuiteShots);
+  const [selectedSkillRecipes, setSelectedSkillRecipes] = useState<string[]>([]);
   const [suitePickerOpen, setSuitePickerOpen] = useState(false);
   const [instruction, setInstruction] = useState("");
   const [managerOpen, setManagerOpen] = useState(false);
@@ -131,9 +144,13 @@ export function SetupPanel({ detail }: { detail: ProjectDetail }) {
     setCandidatesPerType(detail.candidatesPerType);
   }, [detail.candidatesPerType]);
   useEffect(() => {
-    if (selected.length > 0 || catalog.length === 0 || stored.length > 0) return;
+    if (fixedShotIds.length > 0 || selected.length > 0 || catalog.length === 0 || stored.length > 0) return;
     setSelected([catalog[0]!.id]);
-  }, [catalog, selected.length, stored.length]);
+  }, [catalog, fixedShotIds.length, selected.length, stored.length]);
+
+  useEffect(() => {
+    if (fixedShotIds.length > 0 && selectionMode !== "MANUAL") setSelectionMode("MANUAL");
+  }, [fixedShotIds.length, selectionMode]);
 
   // 自定义模板删除后同步清掉勾选，避免提交规划时被服务端按未知模板拒绝
   useEffect(() => {
@@ -248,7 +265,7 @@ export function SetupPanel({ detail }: { detail: ProjectDetail }) {
   const toggleType = (id: string) => {
     setSelected((current) => {
       if (current.includes(id)) {
-        return current.length === 1 ? current : current.filter((item) => item !== id);
+        return current.length === 1 && fixedShotIds.length === 0 ? current : current.filter((item) => item !== id);
       }
       return [...current, id];
     });
@@ -310,32 +327,39 @@ export function SetupPanel({ detail }: { detail: ProjectDetail }) {
   }, [copywritingJob, notification]);
 
   const submitPlan = async () => {
+    const fixedShotsSelected = fixedShotIds.length > 0;
+    const aiMode = selectionMode === "AI" && !fixedShotsSelected;
+    const suiteMode = selectionMode === "SUITE" && !fixedShotsSelected;
+    const manualMode = !aiMode && !suiteMode;
     if (pixelProtectionUnavailable) {
       notification.error({ title: "请先上传至少一张产品图" });
       return;
     }
-    if (selectionMode === "MANUAL" && selected.length === 0) {
+    if (manualMode && selected.length === 0 && !fixedShotsSelected) {
       notification.error({ title: "至少选择一种图片类型" });
       return;
     }
-    if (selectionMode === "SUITE" && selectedSuiteShots.length === 0) {
+    if (suiteMode && selectedSuiteShots.length === 0) {
       notification.error({ title: "至少选择一个套图分镜" });
       return;
     }
     try {
       const created = await createPlan.mutateAsync({
-        planningMode: selectionMode === "AI" ? "AI" : "MANUAL",
-        requestedTypes: selectionMode === "MANUAL" ? selected : undefined,
-        requestedSuiteShots: selectionMode === "SUITE" ? selectedSuiteShots : undefined,
+        planningMode: aiMode ? "AI" : "MANUAL",
+        requestedTypes: manualMode && selected.length > 0 ? selected : undefined,
+        requestedFixedShotIds: fixedShotsSelected ? fixedShotIds : undefined,
+        requestedSuiteShots: suiteMode ? selectedSuiteShots : undefined,
+        ecommerceSkillRecipeIds: suiteMode || selectedSkillRecipes.length === 0 ? undefined : selectedSkillRecipes,
         userInstruction: instruction.trim() || undefined,
         candidatesPerType,
-        ...(selectionMode === "AI" ? { targetImageCount } : {}),
+        ...(aiMode ? { targetImageCount } : {}),
         imageResolution,
         imageAspectRatio,
         regenerationKey: seedJob?.status === "SUCCEEDED" ? randomUuid() : undefined,
       });
       if (selected.length > 0) saveImageTypes(detail.id, selected);
       if (selectedSuiteShots.length > 0) saveSuiteShots(detail.id, selectedSuiteShots);
+      saveFixedShotIds(detail.id, fixedShotIds);
       setActiveJobId(created.id);
       if (created.reused) {
         notification.info({
@@ -361,12 +385,16 @@ export function SetupPanel({ detail }: { detail: ProjectDetail }) {
       setImageKeyDraft(modelKey(project.imageProviderId, project.imageModelId)); setImageResolution(project.imageResolution);
       setImageAspectRatio(project.imageAspectRatio); candidateRef.current = project.candidatesPerType; setCandidatesPerType(project.candidatesPerType);
       const snapshotShots = planning.requestedSuiteShots ?? [];
-      setSelectionMode(planning.planningMode === "AI" ? "AI" : snapshotShots.length > 0 ? "SUITE" : "MANUAL");
+      const fixedShotIds = planning.requestedFixedShotIds ?? [];
+      setFixedShotIds(fixedShotIds);
+      setSelectionMode(planning.planningMode === "AI" && fixedShotIds.length === 0 ? "AI" : snapshotShots.length > 0 ? "SUITE" : "MANUAL");
       setSelected(planning.requestedTypes);
       setSelectedSuiteShots(snapshotShots);
+      setSelectedSkillRecipes(planning.ecommerceSkillRecipeIds ?? []);
       setTargetImageCount(planning.targetImageCount ?? DEFAULT_TARGET_IMAGE_COUNT); setInstruction(planning.userInstruction ?? "");
       if (planning.requestedTypes.length > 0) saveImageTypes(detail.id, planning.requestedTypes);
       if (snapshotShots.length > 0) saveSuiteShots(detail.id, snapshotShots);
+      if (fixedShotIds.length > 0) saveFixedShotIds(detail.id, fixedShotIds);
       notification.success({ title: "已套用最近配置" });
     } catch (error) {
       notification.error({ title: "套用配置失败", description: errorText(error) });
@@ -394,7 +422,8 @@ export function SetupPanel({ detail }: { detail: ProjectDetail }) {
         styles={{ container: snapshotPopoverStyle }}
         content={<div className={styles.snapshotList}>{planningSnapshots.data?.length ? planningSnapshots.data.map((snapshot) => {
           const aiMode = snapshot.payload.planning.planningMode === "AI";
-          const imageCount = snapshot.payload.planning.targetImageCount ?? snapshot.payload.planning.requestedTypes.length;
+          const imageCount = snapshot.payload.planning.targetImageCount
+            ?? snapshot.payload.planning.requestedTypes.length + (snapshot.payload.planning.requestedFixedShotIds?.length ?? 0);
           const platform = snapshot.payload.project.platformTargets[0] ? PLATFORM_LABEL[snapshot.payload.project.platformTargets[0]] ?? "—" : "—";
           const market = MARKET_OPTIONS.find((option) => option.value === snapshot.payload.project.targetMarket)?.label ?? "—";
           const mode = snapshot.payload.project.defaultMode === "PIXEL_PROTECTED" ? "像素保护" : "创意模式";
@@ -607,16 +636,31 @@ export function SetupPanel({ detail }: { detail: ProjectDetail }) {
 
       <Section title="出图类型" icon={<Layers3 size={14} strokeWidth={1.75} aria-hidden />}>
         <div className={styles.kindToggle} role="group" aria-label="规划方式">
-          <button type="button" data-active={selectionMode === "AI"} onClick={() => setSelectionMode("AI")}>
+          <button type="button" data-active={selectionMode === "AI"} disabled={fixedShotIds.length > 0} onClick={() => setSelectionMode("AI")}>
             AI 智能规划
           </button>
           <button type="button" data-active={selectionMode === "MANUAL"} onClick={() => setSelectionMode("MANUAL")}>
             手动选择
           </button>
-          <button type="button" data-active={selectionMode === "SUITE"} onClick={() => setSelectionMode("SUITE")}>
+          <button type="button" data-active={selectionMode === "SUITE"} disabled={fixedShotIds.length > 0} onClick={() => setSelectionMode("SUITE")}>
             套图
           </button>
         </div>
+        {fixedShotIds.length > 0 ? (
+          <p className={styles.fixedShotSummary}>已选择 {fixedShotIds.length} 个固定分镜，本次将按固定范围手动规划。</p>
+        ) : null}
+        {selectionMode !== "SUITE" ? (
+          <div className={styles.recipePicker}>
+            <span className={styles.fieldLabelTitle}>电商视觉配方</span>
+            <p className={styles.hint}>配方影响构图与流程建议，商品事实仍以项目核验信息和产品素材为准。</p>
+            <div className={styles.chipRow}>
+              {ECOMMERCE_SKILL_RECIPES.filter((recipe) => recipe.workflows.includes("PLAN")).map((recipe) => {
+                const on = selectedSkillRecipes.includes(recipe.id);
+                return <button key={recipe.id} type="button" className={styles.chip} data-on={on} aria-pressed={on} title={recipe.description} onClick={() => setSelectedSkillRecipes((current) => on ? current.filter((id) => id !== recipe.id) : [...current, recipe.id])}>{recipe.name}</button>;
+              })}
+            </div>
+          </div>
+        ) : null}
         {selectionMode === "SUITE" ? (
           <>
             <div className={styles.suitePanelHead}>

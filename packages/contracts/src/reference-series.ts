@@ -26,11 +26,12 @@ const Annotations = Type.Array(Evidence, { maxItems: 2 });
 
 export const ReferenceSeriesInput = Type.Object({
   sources: Type.Array(Source, { minItems: 3, maxItems: 6 }),
+  modelId: Type.Optional(Type.String({ format: "uuid", description: "选用模特库身份档案；需同时提供该模特当前选定的定妆照作为 MODEL 素材。" })),
   evidence: Annotations,
   autoGenerate: Type.Boolean(),
   genericModel: Type.Boolean(),
   family: Type.Union([Type.Literal("APPAREL"), Type.Literal("GENERAL")]),
-  shotIds: Type.Array(Type.String(), { minItems: 1, maxItems: 12, uniqueItems: true }),
+  shotIds: Type.Array(Type.String(), { minItems: 1, maxItems: 13, uniqueItems: true }),
 }, { $id: "#/components/schemas/ReferenceSeriesInput" });
 export type ReferenceSeriesInput = Static<typeof ReferenceSeriesInput>;
 
@@ -68,18 +69,34 @@ export const SERIES_SHOTS: readonly SeriesShotDefinition[] = [
   { id: "back", label: "商品背面", intent: "背视，辨认背面覆盖和结构", template: "flat-lay", role: "DETAIL", ratio: "3:4", source: "BACK" },
   { id: "full", label: "全身上身", intent: "完整站姿，保留头脚空间，展示整体比例", template: "try-on-virtual", role: "SCENE", ratio: "2:3", model: true },
   { id: "macro", label: "材质微距", intent: "近看原图可辨认的材质与表面纹理", template: "detail-macro", role: "DETAIL", ratio: "4:3", source: "MACRO" },
-  { id: "detail-1", label: "细节说明一", intent: "呈现已标注的第一个可见部位", template: "detail-macro", role: "TRUST", ratio: "4:3", source: "DETAIL_1" },
+  { id: "detail-1", label: "细节说明", intent: "呈现已标注的可见部位", template: "detail-macro", role: "TRUST", ratio: "4:3", source: "DETAIL_1" },
   { id: "detail-2", label: "细节说明二", intent: "呈现另一个独立、有图证的商品细节", template: "detail-macro", role: "VARIANT", ratio: "4:3", source: "DETAIL_2" },
   { id: "structure", label: "结构标注与购买判断", intent: "显示已标注的结构，与购买相关的短标签指向其可见部位", template: "infographic", role: "CTA", ratio: "3:4", source: "STRUCTURE" },
   { id: "selfie", label: "买家自拍风", intent: "手持自拍视角、近景和自然生活光，保留商品可读性", template: "ugc-style", role: "SCENE", ratio: "3:4", model: true, content: true },
+  { id: "face-obscured", label: "眼罩或手机遮脸风", intent: "用眼罩或手机自然遮住面部，保持商品和上身效果清晰可见的自拍构图", template: "ugc-style", role: "SCENE", ratio: "3:4", model: true, content: true },
   { id: "phone", label: "手机摄影风上身", intent: "由他人手机拍摄的中远景和自然光，展示真实生活比例", template: "social-media", role: "SCENE", ratio: "3:4", model: true, content: true },
   { id: "cover", label: "杂志封面风", intent: "编辑构图和有方向的光线，保留编辑留白", template: "magazine-editorial", role: "HERO", ratio: "3:4", model: true, content: true },
   { id: "lifestyle", label: "使用场景", intent: "用类目适配的环境说明商品的可见使用方式", template: "lifestyle-scene", role: "SCENE", ratio: "4:3" },
 ];
 
+const FIXED_SHOT_ASSET_TYPE_PREFIX = "fixed-shot/";
+
+/** 普通工作台的固定分镜使用独立 assetType，避免同模板下不同固定镜头互相合并。 */
+export function fixedShotAssetType(shotId: string): string {
+  return `${FIXED_SHOT_ASSET_TYPE_PREFIX}${shotId}`;
+}
+
+export function fixedShotFromAssetType(assetType: string): SeriesShotDefinition | undefined {
+  if (!assetType.startsWith(FIXED_SHOT_ASSET_TYPE_PREFIX)) return undefined;
+  const shotId = assetType.slice(FIXED_SHOT_ASSET_TYPE_PREFIX.length);
+  return SERIES_SHOTS.find((shot) => shot.id === shotId);
+}
+
 export function defaultSeriesShotIds(family: ReferenceSeriesInput["family"]): string[] {
   const general = ["front", "back", "lifestyle", "macro", "detail-1", "detail-2", "structure", "cover"];
-  return family === "APPAREL" ? SERIES_SHOTS.filter((shot) => shot.id !== "lifestyle").map((shot) => shot.id) : general;
+  return family === "APPAREL"
+    ? ["half", "front", "back", "full", "macro", "detail-1", "detail-2", "structure", "selfie", "face-obscured", "phone", "cover", "lifestyle"]
+    : general;
 }
 
 /** 声明的能力优先；未知的兼容渠道保守使用单图。 */

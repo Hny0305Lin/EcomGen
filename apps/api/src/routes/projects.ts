@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { EcomRepository, LibraryItemRecord } from "@ecomgen/core";
 import { requestFingerprint } from "@ecomgen/core";
-import { compileUserTemplate, resolveTemplatesWithUser } from "@ecomgen/ecom-skill";
+import { compileUserTemplate, getEcommerceSkillRecipes, minimumAssetsForRecipes, resolveTemplatesWithUser } from "@ecomgen/ecom-skill";
 import {
   CopyLibraryAssetToProjectInput,
   CreateCopywritingJobInput,
@@ -21,6 +21,7 @@ import {
   MODEL_HERITAGES,
   MODEL_STATURES,
   PLATFORM_TARGETS,
+  SERIES_SHOTS,
 } from "@ecomgen/contracts";
 import type {
   CopywritingTarget,
@@ -38,7 +39,7 @@ import { ApiError } from "../errors.js";
 import {
   UUID_PATTERN,
   assertProjectAssetCapacity,
-  assertProjectAssetHashUnique,
+  findProjectAssetByHash,
   candidatesPerType,
   contentHash,
   ensureProject,
@@ -234,8 +235,9 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const fields = data.fields as Record<string, { value?: unknown }>;
     const role = parseAssetRole(fields.kind?.value ?? fields.role?.value);
     const content = await data.toBuffer(); const hash = contentHash(content);
+    const existing = findProjectAssetByHash(repository, projectId, hash);
+    if (existing) return existing;
     assertProjectAssetCapacity(repository, projectId, role);
-    assertProjectAssetHashUnique(repository, projectId, hash);
     const stored = await storage.putAsset(projectId, data.filename, content);
     const dimensions = await imageDimensions(content);
     await writeThumbnail(storage, hash, content);
@@ -272,8 +274,9 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const body = parseBody(CopyLibraryAssetToProjectInput, request.body ?? {});
     const source = repository.resolveLibrarySource(body.itemId); if (!source) missing("library asset", body.itemId);
     const role = parseAssetRole(body.kind ?? body.role ?? source.role ?? "REFERENCE");
+    const existing = findProjectAssetByHash(repository, projectId, source.hash);
+    if (existing) return reply.code(200).send(existing);
     assertProjectAssetCapacity(repository, projectId, role);
-    assertProjectAssetHashUnique(repository, projectId, source.hash);
     if (!(await storage.exists(source.storagePath))) throw new ApiError(404, "NOT_FOUND", "Source file is missing");
     const content = await storage.read(source.storagePath);
     const originalName = source.originalName || "library-asset";
@@ -282,6 +285,8 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
   });
   app.post("/api/v1/projects/:projectId/planning-jobs", async (request, reply) => {
     const projectId = parameter(request, "projectId"); const project = repository.getProject(projectId); if (!project) missing("project", projectId); const body = parseBody(CreatePlanningJobInput, request.body ?? {});
+    const ecommerceSkillRecipeIds = readOptionalTextArray(body.ecommerceSkillRecipeIds) ?? [];
+    if (body.referenceSeries && ecommerceSkillRecipeIds.length > 0) throw new ApiError(400, "VALIDATION_ERROR", "电商视觉配方暂不支持与参考套图规划同时使用");
     if (body.referenceSeries) {
       const instruction = readText(body.userInstruction, "userInstruction");
       const { job, reused } = prepareReferenceSeries(ctx, project, body.referenceSeries, instruction, request.headers["idempotency-key"] ?? null);
@@ -292,12 +297,45 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
       throw new ApiError(400, "VALIDATION_ERROR", "PIXEL_PROTECTED planning requires at least one PRODUCT_TRUTH image");
     }
     const requestedTypes = readOptionalTextArray(body.requestedTypes ?? body.imageTypes); if (requestedTypes?.length && resolveTemplatesWithUser(requestedTypes, compiledUserTemplates(repository)).length !== requestedTypes.length) throw new ApiError(400, "VALIDATION_ERROR", "requestedTypes contains an unknown ecom-details-image template ID or alias");
+    let ecommerceRecipes;
+    try { ecommerceRecipes = getEcommerceSkillRecipes(ecommerceSkillRecipeIds, "PLAN"); }
+    catch (error) { throw new ApiError(400, "VALIDATION_ERROR", error instanceof Error ? error.message : "Invalid ecommerce recipe selection"); }
+    if (ecommerceRecipes.length > 0) {
+      const imageAssets = repository.listAssets(projectId).filter((asset) => asset.mimeType.startsWith("image/"));
+      const productCount = imageAssets.filter((asset) => asset.role === "PRODUCT_TRUTH").length;
+      const referenceCount = imageAssets.filter((asset) => asset.role === "STYLE_REFERENCE" || asset.role === "LAYOUT_REFERENCE").length;
+      const requiredAssets = minimumAssetsForRecipes(ecommerceRecipes);
+      const missingRequirements = requiredAssets.filter((requirement) => {
+        const count = requirement.role === "PRODUCT_TRUTH" ? productCount : referenceCount;
+        return count < requirement.minimum;
+      });
+      const requiredImageCount = requiredAssets.reduce((total, requirement) => total + requirement.minimum, 0);
+      if (missingRequirements.length > 0) {
+        const required = requiredAssets.map((asset) => `${asset.role} × ${asset.minimum}`).join("、");
+        throw new ApiError(400, "MISSING_REQUIRED_ASSET", `所选电商配方需要 ${required}，当前素材不足`);
+      }
+      const reasoningProvider = project.reasoningProviderId ? repository.getProvider(project.reasoningProviderId) : undefined;
+      const reasoningModel = reasoningProvider?.models.find((model) => model.id === project.reasoningModelId);
+      if (!reasoningModel?.supportsVision || !reasoningModel.supportsTools || !reasoningModel.supportsStructuredOutput || (reasoningModel.maxInputImages ?? 0) < requiredImageCount) {
+        throw new ApiError(422, "CAPABILITY_UNSUPPORTED", `所选推理模型需声明支持图像输入（至少 ${requiredImageCount} 张）、工具调用和结构化输出才能使用电商视觉配方`);
+      }
+      verifyModel(repository, project.imageProviderId, project.imageModelId, "image");
+      const imageProvider = project.imageProviderId ? repository.getProvider(project.imageProviderId) : undefined;
+      const imageModel = imageProvider?.models.find((model) => model.id === project.imageModelId);
+      if (!imageModel || (imageModel.imageApiKind !== "openai_images" && imageModel.imageApiKind !== "gemini") || (imageModel.maxInputImages ?? 0) < requiredImageCount) {
+        throw new ApiError(422, "CAPABILITY_UNSUPPORTED", `所选生图模型需声明支持本次配方要求的 ${requiredImageCount} 张输入图和可执行的图像 API`);
+      }
+    }
     const requestedSuiteShots = resolveRequestedSuiteShots(body.requestedSuiteShots, suiteCatalog);
+    const requestedFixedShotIds = readOptionalTextArray(body.requestedFixedShotIds);
+    const allowedFixedShotIds = new Set(SERIES_SHOTS.map((shot) => shot.id));
+    if (requestedFixedShotIds?.some((id) => !allowedFixedShotIds.has(id))) throw new ApiError(400, "VALIDATION_ERROR", "requestedFixedShotIds contains an unknown fixed storyboard shot");
     const planningMode = body.planningMode === undefined ? "AI" : enumValue<PlanningMode>(body.planningMode, ["AI", "MANUAL"], "planningMode");
-    if (planningMode === "MANUAL" && !requestedTypes?.length && requestedSuiteShots.length === 0) throw new ApiError(400, "VALIDATION_ERROR", "MANUAL planning requires requestedTypes or requestedSuiteShots");
-    if (planningMode === "MANUAL" && requestedTypes?.length && requestedSuiteShots.length > 0) throw new ApiError(400, "VALIDATION_ERROR", "MANUAL planning accepts requestedTypes or requestedSuiteShots, not both");
+    if (planningMode === "MANUAL" && !requestedTypes?.length && requestedSuiteShots.length === 0 && !requestedFixedShotIds?.length) throw new ApiError(400, "VALIDATION_ERROR", "MANUAL planning requires templates, suite shots, or fixed shots");
+    if (planningMode === "MANUAL" && requestedSuiteShots.length > 0 && (requestedTypes?.length || requestedFixedShotIds?.length)) throw new ApiError(400, "VALIDATION_ERROR", "MANUAL suite planning cannot mix suite shots with templates or fixed shots");
     if (planningMode === "MANUAL" && body.targetImageCount !== undefined) throw new ApiError(400, "VALIDATION_ERROR", "targetImageCount is only supported for AI planning");
     if (planningMode === "AI" && requestedSuiteShots.length > 0) throw new ApiError(400, "VALIDATION_ERROR", "requestedSuiteShots is only supported for MANUAL planning");
+    if (planningMode === "AI" && requestedFixedShotIds?.length) throw new ApiError(400, "VALIDATION_ERROR", "requestedFixedShotIds is only supported for MANUAL planning");
     const targetImageCount = planningMode === "AI"
       ? body.targetImageCount === undefined ? DEFAULT_TARGET_IMAGE_COUNT : planningImageCount(body.targetImageCount)
       : undefined;
@@ -307,6 +345,8 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
       planningMode,
       requestedTypes,
       requestedSuiteShots: requestedSuiteShots.length ? requestedSuiteShots : undefined,
+      requestedFixedShotIds: requestedFixedShotIds?.length ? requestedFixedShotIds : undefined,
+      ecommerceSkillRecipeIds: ecommerceSkillRecipeIds.length ? ecommerceSkillRecipeIds : undefined,
       userInstruction: readOptionalText(body.userInstruction),
       candidatesPerType: body.candidatesPerType === undefined ? undefined : candidatesPerType(body.candidatesPerType),
       targetImageCount,

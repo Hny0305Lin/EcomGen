@@ -27,6 +27,13 @@ function renderWorkbench(view = "setup") {
 }
 
 describe("工作台 · 配置", () => {
+  it("旧系列视图地址回落到普通工作台且不显示已移除入口", async () => {
+    renderWorkbench("series");
+
+    expect(await screen.findByDisplayValue("无线耳机 SPU")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "参考图生成系列图" })).not.toBeInTheDocument();
+  });
+
   it("展示产品图分组与像素保护角标，不展示变体", async () => {
     server.use(
       http.get(`${BASE}/projects/:projectId`, () =>

@@ -1,14 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { MAX_GENERATION_REFERENCE_IMAGES, SERIES_SHOTS, isSeriesTruth, type ReferenceSeriesInput, type SeriesShot, type SeriesShotDefinition } from "@ecomgen/contracts";
+import { MAX_GENERATION_REFERENCE_IMAGES, SERIES_SHOTS, isSeriesTruth, type ModelSpec, type ReferenceSeriesInput, type SeriesShot, type SeriesShotDefinition } from "@ecomgen/contracts";
 import { EXTERNAL_REQUEST_STARTED, requestFingerprint, type AssetRecord, type JobRecord, type ProjectRecord } from "@ecomgen/core";
 import { enqueue } from "@ecomgen/jobs";
 import { planReferenceSeries } from "@ecomgen/agent";
+import { compileModelIdentityPrompt } from "@ecomgen/ecom-skill";
 import { buildReasoningModel } from "@ecomgen/providers";
 import { seriesPrompt } from "./series-image.js";
 import type { WorkerContext } from "./context.js";
 
 type Source = ReferenceSeriesInput["sources"][number];
-type Snapshot = ReferenceSeriesInput & { project: ProjectRecord; assets: AssetRecord[]; inputLimit: number };
+type Snapshot = ReferenceSeriesInput & { project: ProjectRecord; assets: AssetRecord[]; inputLimit: number; modelIdentity?: { name: string; spec: ModelSpec; notes: string } };
 
 /** 优先保留商品和获准使用的模特图。超限的必需素材会阻止该张出图。 */
 export function seriesShotInputs(snapshot: ReferenceSeriesInput, shot: SeriesShotDefinition, inputLimit: number) {
@@ -26,18 +27,25 @@ export function seriesShotInputs(snapshot: ReferenceSeriesInput, shot: SeriesSho
       FRONT: "待补同款正面照片，或将已有正面照片标记为同款正面。",
       BACK: "待补同款背面照片，或将已有背面照片标记为同款背面。",
       MACRO: "待补可看清材质的同款细节照片。",
-      DETAIL_1: "待在同款照片上标注第一个可辨认的细节。",
+      DETAIL_1: "待在同款照片上标注一个可辨认的细节。",
       DETAIL_2: "待标注另一个可辨认的细节。",
       STRUCTURE: "待标注可用于购买判断的可见结构。",
     }[shot.source] : undefined;
     const annotations = detailIndex !== undefined ? evidence.slice(detailIndex, detailIndex + 1)
       : shot.source === "STRUCTURE" ? evidence.filter((entry) => entry.assetId === source?.assetId) : [];
     if (shot.source === "STRUCTURE" && source && evidence.length > annotations.length) warnings.push("此图展示同一张来源照片上的结构。另一来源上的部位可查看对应的细节图。");
-    return { inputs: source ? [source] : [], annotations, sourceId: source?.assetId, blocked, warnings };
+    const referenceLimitBlock = inputLimit === 0 ? "当前模型不支持商品参考图，无法生成忠于同款的成图。" : undefined;
+    const productTruth = sources.filter((entry) => ["PRODUCT", "FRONT", "BACK", "DETAIL"].includes(entry.role));
+    const orderedInputs = source ? [source, ...productTruth.filter((entry) => entry.assetId !== source.assetId)] : [];
+    const inputs = orderedInputs.slice(0, inputLimit);
+    if (inputs.length < orderedInputs.length) warnings.push("当前生图模型的输入容量有限，已优先保留本镜主视图和前几张同款实物图。");
+    return { inputs: source && !referenceLimitBlock ? inputs : [], annotations, sourceId: source?.assetId, blocked: blocked ?? referenceLimitBlock, warnings };
   }
   const model = shot.model && !genericModel ? sourceFor("TRY_ON") ?? sourceFor("MODEL") : undefined;
   const required = [...new Map([product, model].filter((entry): entry is Source => Boolean(entry)).map((entry) => [entry.assetId, entry])).values()];
+  const additionalProductTruth = sources.filter((entry) => isSeriesTruth(entry.role) && !required.some((requiredEntry) => requiredEntry.assetId === entry.assetId));
   const optional = [
+    ...additionalProductTruth,
     ...(shot.model ? sources.filter((entry) => entry.role === "POSE") : []),
     ...sources.filter((entry) => entry.role === "STYLE" || entry.role === "LAYOUT"),
   ];
@@ -96,21 +104,29 @@ export async function executeReferenceSeries(ctx: WorkerContext, job: JobRecord)
       const planned = direction.shots.find((entry) => entry.id === definition.id);
       if (!planned) return [];
       const { warnings, ...routing } = seriesShotInputs(snapshot, definition, snapshot.inputLimit);
-      const series: SeriesShot = { ...routing, planJobId: job.id, shotId: definition.id, intent: definition.intent, execution: definition.source ? "SOURCE" : "GENERATE", background: direction.background, contentChannel: definition.content === true };
+      const series: SeriesShot = { ...routing, planJobId: job.id, shotId: definition.id, intent: definition.intent, execution: "GENERATE", background: direction.background, contentChannel: definition.content === true };
       const riskFlags = [...warnings];
-      if (direction.conflict && !definition.source) riskFlags.push("规划检测到参考款式冲突。此镜以同款商品图为准，其他素材只用于指定参考用途。");
-      if (!definition.source && !model.supportsVision) riskFlags.push("规划模型无法检查参考款式冲突，请对照商品图复核。");
-      if (definition.model && !definition.source && !series.inputs.some((entry) => entry.role === "TRY_ON" || entry.role === "MODEL")) riskFlags.push("采用通用成人模特，跨镜模特一致性需复核。");
-      const promptInstruction = definition.source
-        ? `保留同款来源照片的商品像素。${definition.intent}。引线与短标签来自用户标注。` : planned.prompt;
+      if (direction.conflict) riskFlags.push("规划检测到参考款式冲突。此镜以同款商品图为准，其他素材只用于指定参考用途。");
+      if (!model.supportsVision) riskFlags.push("规划模型无法检查参考款式冲突，请对照商品图复核。");
+      if (definition.model && !definition.source && !series.inputs.some((entry) => entry.role === "TRY_ON" || entry.role === "MODEL")) riskFlags.push("使用文字设定保持模特外观一致，独立生图的面容仍可能有差异；选用模特库定妆照可增强身份一致性。");
+      const annotationLabels = series.annotations.map((entry) => entry.label.trim()).filter(Boolean);
+      const annotationInstruction = definition.id === "structure" && annotationLabels.length
+        ? `画面只显示以下可见结构短标签，并用细引线连接到同款图中对应部位：${annotationLabels.join("、")}。这些标签只描述可见结构，不表达未经证实的材质、尺码、质量或购买承诺。`
+        : "";
+      const promptInstruction = [
+        definition.model && snapshot.modelIdentity ? compileModelIdentityPrompt(snapshot.modelIdentity.spec, snapshot.modelIdentity.notes) : "",
+        definition.model && !snapshot.modelIdentity && !series.inputs.some((entry) => entry.role === "TRY_ON" || entry.role === "MODEL") ? direction.modelIdentity : "",
+        planned.prompt,
+        annotationInstruction,
+      ].filter(Boolean).join("\n");
       return [{
         assetType: definition.template, displayName: definition.label, shotRole: definition.role, templateVariant: null, candidateCount: 1,
         imageProviderId: project.imageProviderId, imageModelId: project.imageModelId, imageResolution: project.imageResolution,
         imageAspectRatio: planned.ratio ?? (project.imageAspectRatio === "AUTO" ? definition.ratio : project.imageAspectRatio),
-        referencedAssets: series.inputs.map((entry) => entry.assetId), mode: definition.source ? "PIXEL_PROTECTED" as const : "CREATIVE" as const,
+        referencedAssets: series.inputs.map((entry) => entry.assetId), mode: "CREATIVE" as const,
         status: snapshot.autoGenerate ? "CONFIRMED" as const : "DRAFT" as const,
         promptInstruction,
-        compiledPrompt: !definition.source && !series.blocked ? seriesPrompt(promptInstruction, series, project.promptLanguage === "ENGLISH") : null, factClaims: series.annotations.map((entry) => entry.label).filter((label) => project.verifiedFacts.includes(label)), riskFlags, series,
+        compiledPrompt: !series.blocked ? seriesPrompt(promptInstruction, series, project.promptLanguage === "ENGLISH") : null, factClaims: series.annotations.map((entry) => entry.label).filter((label) => project.verifiedFacts.includes(label)), riskFlags, series,
         sortOrder: SERIES_SHOTS.indexOf(definition),
       }];
     });
@@ -126,7 +142,7 @@ export async function executeReferenceSeries(ctx: WorkerContext, job: JobRecord)
           repository.createJob({ id: randomUUID(), projectId: project.id, storyboardItemId: item.id, type: "GENERATE", input,
             requestFingerprint: requestFingerprint({ type: "GENERATE", projectId: project.id, itemId: item.id, input }),
             providerId: item.imageProviderId, modelId: item.imageModelId,
-            estimatedCost: item.series?.execution === "SOURCE" ? { status: "KNOWN", amount: 0, unit: "local" } : { status: "UNKNOWN", unit: "provider-defined" },
+            estimatedCost: { status: "UNKNOWN", unit: "provider-defined" },
           });
         }
       }

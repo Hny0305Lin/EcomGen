@@ -1,6 +1,6 @@
 import { Type, type Static } from "@sinclair/typebox";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
-import { ECOM_TEMPLATES, templateGuidance, type EcomTemplate } from "@ecomgen/ecom-skill";
+import { ECOM_TEMPLATES, getEcommerceSkillRecipes, templateGuidance, type EcomTemplate } from "@ecomgen/ecom-skill";
 import type { SuiteDefinition } from "@ecomgen/ecom-suite";
 import { readPlatformGuidance, type MarketGuidanceContext } from "./platform-guidance.js";
 
@@ -54,6 +54,11 @@ const readSuiteParameters = Type.Object({
 });
 type ReadSuiteParameters = Static<typeof readSuiteParameters>;
 
+const readEcommerceRecipeParameters = Type.Object({
+  recipeIds: Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: 6, uniqueItems: true })
+});
+type ReadEcommerceRecipeParameters = Static<typeof readEcommerceRecipeParameters>;
+
 const researchVisualDirectionParameters = Type.Object({
   query: Type.String({ minLength: 3, maxLength: 240, description: "仅查询近期视觉趋势、构图、光线、材质表现或目标平台版式；不要查询商品事实" }),
   maxResults: Type.Optional(Type.Integer({ minimum: 1, maximum: 5 }))
@@ -65,7 +70,7 @@ function textResult<T>(details: T): AgentToolResult<T> {
 }
 
 /** Pi 只能通过只读业务工具读取电商规范；联网研究必须使用受控搜索工具。extraTemplates 为 MANUAL 规划注入的用户自定义模板，suites 为 MANUAL 规划可选的套图目录。 */
-export function createPlanningTools(context: MarketGuidanceContext, webResearch?: WebResearchConfig, extraTemplates: readonly EcomTemplate[] = [], suites: readonly SuiteDefinition[] = []): AgentTool[] {
+export function createPlanningTools(context: MarketGuidanceContext, webResearch?: WebResearchConfig, extraTemplates: readonly EcomTemplate[] = [], suites: readonly SuiteDefinition[] = [], recipeIds: readonly string[] = []): AgentTool[] {
   const catalog: readonly EcomTemplate[] = extraTemplates.length ? [...ECOM_TEMPLATES, ...extraTemplates] : ECOM_TEMPLATES;
   const readTemplate: AgentTool<typeof readTemplateParameters> = {
     name: "read_ecom_template",
@@ -143,7 +148,21 @@ export function createPlanningTools(context: MarketGuidanceContext, webResearch?
     }
   };
 
+  const readEcommerceRecipes: AgentTool<typeof readEcommerceRecipeParameters> = {
+    name: "read_ecommerce_skill_recipes",
+    label: "读取电商视觉配方",
+    description: "只读已选中的 ecommerce-skills 配方。配方仅提供构图与流程灵感，商品事实仍以项目 verifiedFacts 和 PRODUCT 素材为准。",
+    parameters: readEcommerceRecipeParameters,
+    execute: async (_toolCallId: string, params: ReadEcommerceRecipeParameters): Promise<AgentToolResult<unknown>> => {
+      const selected = new Set(recipeIds);
+      if (params.recipeIds.some((id) => !selected.has(id))) throw new Error("Requested ecommerce recipe was not selected for this plan");
+      const recipes = getEcommerceSkillRecipes(params.recipeIds, "PLAN").map(({ id, name, description, requiredAssets, minimumInputImages, promptGuidance }) => ({ id, name, description, requiredAssets, minimumInputImages, promptGuidance }));
+      return textResult({ recipes });
+    }
+  };
+
   const tools: AgentTool[] = [readTemplate, readPlatform];
+  if (recipeIds.length > 0) tools.push(readEcommerceRecipes);
   if (suites.length > 0) tools.push(readSuite);
   if (webResearch?.sources.some((source) => source.kind === "searxng" || source.apiKey?.trim())) tools.push(createVisualResearchTool(webResearch));
   return tools;

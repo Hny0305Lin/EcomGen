@@ -66,6 +66,17 @@ function renderEditor(project?: { reasoningProviderId: string; reasoningModelId:
   );
 }
 
+function captureEditTurnForm(onSubmit: (form: FormData) => void): void {
+  const originalFetch = globalThis.fetch;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    if (String(input).includes("/edit-sessions/") && String(input).endsWith("/turns")) {
+      onSubmit(init?.body as FormData);
+      return new Response(JSON.stringify({ turnId: "turn-1" }), { headers: { "Content-Type": "application/json" } });
+    }
+    return originalFetch(input, init);
+  });
+}
+
 function initializeCanvas(): void {
   const image = screen.getByAltText("待编辑图片");
   Object.defineProperties(image, {
@@ -202,12 +213,7 @@ describe("图片编辑画布", () => {
   it.each(dragGestures)("拖动选框：$gesture", async ({ steps, bounds }) => {
     const user = userEvent.setup();
     let submittedAnnotations: unknown;
-    server.use(
-      http.post(`${BASE}/edit-sessions/:sessionId/turns`, async ({ request }) => {
-        submittedAnnotations = JSON.parse(String((await request.formData()).get("annotations")));
-        return HttpResponse.json({ turnId: "turn-1" });
-      }),
-    );
+    captureEditTurnForm((form) => { submittedAnnotations = JSON.parse(String(form.get("annotations"))); });
     renderEditor();
 
     const canvas = document.querySelector<HTMLCanvasElement>("canvas[data-tool='rect']")!;
@@ -245,15 +251,12 @@ describe("图片编辑画布", () => {
   it("默认收起本次生成设置，展开后提交自定义模型、分辨率和出图数", async () => {
     const user = userEvent.setup();
     let submittedAnnotations: Record<string, unknown> | undefined;
+    captureEditTurnForm((form) => { submittedAnnotations = JSON.parse(String(form.get("annotations"))) as Record<string, unknown>; });
     server.use(
       http.get(`${BASE}/providers`, () => HttpResponse.json({ items: [
         { id: "reasoning-2", name: "推理 Provider", models: [{ id: "reasoning-model-2", supportsVision: true, supportsThinking: true, supportsTools: true, supportsStructuredOutput: true, imageApiKind: null }] },
         { id: "image-2", name: "生图 Provider", models: [{ id: "image-model-2", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: "openai_images" }] },
       ], nextCursor: null })),
-      http.post(`${BASE}/edit-sessions/:sessionId/turns`, async ({ request }) => {
-        submittedAnnotations = JSON.parse(String((await request.formData()).get("annotations"))) as Record<string, unknown>;
-        return HttpResponse.json({ turnId: "turn-1" });
-      }),
     );
     renderEditor({ reasoningProviderId: "reasoning-1", reasoningModelId: "reasoning-model-1", imageProviderId: "image-1", imageModelId: "image-model-1", imageResolution: "1K", candidatesPerType: 1 });
 
@@ -280,9 +283,9 @@ describe("图片编辑画布", () => {
 
   it("始终提供参考素材入口并提交用途明确的选择快照", async () => {
     const user = userEvent.setup(); let submittedSelections: unknown;
+    captureEditTurnForm((form) => { submittedSelections = JSON.parse(String(form.get("referenceSelections"))); });
     server.use(
       http.get(`${BASE}/edit-sessions/:sessionId/reference-assets`, () => HttpResponse.json({ items: [{ id: "aaaaaaaa-1111-4222-8333-444444444444", source: "PROJECT", purpose: "PRODUCT_APPEARANCE", role: "PRODUCT_TRUTH", originalName: "phone-front.png", mimeType: "image/png", hash: "hash", createdAt: "2026-08-01T00:00:00.000Z", expiresAt: null, url: "/api/v1/files/assets/aaaaaaaa-1111-4222-8333-444444444444" }], suggestedSelections: [] })),
-      http.post(`${BASE}/edit-sessions/:sessionId/turns`, async ({ request }) => { submittedSelections = JSON.parse(String((await request.formData()).get("referenceSelections"))); return HttpResponse.json({ turnId: "turn-1" }); }),
     );
     renderEditor();
     await user.click(screen.getByRole("button", { name: "选择" }));
@@ -290,6 +293,18 @@ describe("图片编辑画布", () => {
     await user.type(screen.getByPlaceholderText(/把选中的菠萝颜色/), "替换商品");
     await user.click(screen.getByRole("button", { name: "生成计划" }));
     expect(submittedSelections).toEqual([{ id: "aaaaaaaa-1111-4222-8333-444444444444", source: "PROJECT", purpose: "PRODUCT_APPEARANCE", order: 0 }]);
+  });
+
+  it("所选电商编辑配方随编辑回合提交", async () => {
+    const user = userEvent.setup();
+    let submittedRecipeIds: string[] | undefined;
+    captureEditTurnForm((form) => { submittedRecipeIds = JSON.parse(String(form.get("ecommerceSkillRecipeIds"))) as string[]; });
+    renderEditor();
+    await user.click(screen.getByRole("combobox", { name: "电商编辑配方" }));
+    await user.click(await screen.findByText("商品换背景"));
+    await user.type(screen.getByPlaceholderText(/把选中的菠萝颜色/), "保留商品主体，只替换环境");
+    await user.click(screen.getByRole("button", { name: "生成计划" }));
+    expect(submittedRecipeIds).toEqual(["item-change-background"]);
   });
 
   it("参考素材接口失败时仍显示项目详情中的素材", async () => {

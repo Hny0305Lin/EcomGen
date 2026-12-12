@@ -4,6 +4,7 @@ import { MODEL_SPEC_DEFAULTS } from "@ecomgen/contracts";
 import {
   blockedModelOptions,
   compileModelCastPrompt,
+  compileModelIdentityPrompt,
   compileModelPortraitPrompt,
   findModelSpecConflicts,
   MODEL_CAST_PRESETS,
@@ -108,6 +109,27 @@ describe("compileModelPortraitPrompt", () => {
     // 前端预览与 Worker 生图请求共用这两个函数：分解方式变了，两边会同时错，因此这里钉死组合关系。
     expect(compileModelCastPrompt(baseSpec, notes, false)).toBe(body);
     expect(compileModelCastPrompt(baseSpec, notes, true)).toBe(`${MODEL_REFERENCE_FACE_PREFIX} ${body}`);
+  });
+
+  it("六视图身份表固定为同一人三列两行，并优先使用现有定妆照锁定身份", () => {
+    const prompt = compileModelCastPrompt(baseSpec, "自然日常面容", true, "SIX_VIEW");
+
+    expect(prompt).toContain(MODEL_REFERENCE_FACE_PREFIX);
+    expect(prompt).toContain("exactly three columns by two rows");
+    expect(prompt).toContain("same person specified above");
+    expect(prompt).toContain("No text, labels");
+  });
+});
+
+describe("compileModelIdentityPrompt", () => {
+  it("保留档案身份与容貌并忽略定妆照的服装和镜头设定", () => {
+    const prompt = compileModelIdentityPrompt({ ...baseSpec, eyeColor: "AMBER" }, "自然亲和的笑容");
+    expect(prompt).toContain("28-year-old female fashion model");
+    expect(prompt).toContain("East Asian features");
+    expect(prompt).toContain("amber almond-shaped eyes");
+    expect(prompt).toContain("Additional identity requirements: 自然亲和的笑容");
+    expect(prompt).not.toContain("wearing a white tank top");
+    expect(prompt).not.toContain("studio background");
   });
 });
 

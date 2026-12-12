@@ -134,6 +134,8 @@ export const handlers = [
     HttpResponse.json({ items: [LIBRARY_ITEM_FIXTURE], nextCursor: null, total: 1 }),
   ),
 
+  http.get(`${BASE}/models`, () => HttpResponse.json({ items: [], nextCursor: null })),
+
   http.get(`${BASE}/files/thumbnails/:hash`, () =>
     new HttpResponse(new Uint8Array([137, 80, 78, 71]), { headers: { "Content-Type": "image/webp" } }),
   ),
