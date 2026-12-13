@@ -269,6 +269,24 @@ describe("生图响应格式识别与 Seedream 域参数", () => {
     expect(JSON.parse(requestBody!)).not.toHaveProperty("watermark");
   });
 
+  it("moderation 生成与编辑都按调用方提供原样下发,缺省不发", async () => {
+    const bodies: Array<string | FormData> = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: URL, init?: RequestInit) => {
+      bodies.push(init?.body as string | FormData);
+      return new Response(JSON.stringify({ data: [{ b64_json: Buffer.from("generated").toString("base64") }] }), { status: 200 });
+    }));
+    const provider = new OpenAiCompatibleImageProvider({ baseUrl: "https://example.test/v1", apiKey: "secret" });
+    await provider.generate({ model: "gpt-image-2.6-flare", prompt: "cup", moderation: "low" });
+    await provider.generate({ model: "doubao-seedream-4-0-250828", prompt: "cup" });
+    expect(JSON.parse(bodies[0] as string)).toMatchObject({ moderation: "low" });
+    expect(JSON.parse(bodies[1] as string)).not.toHaveProperty("moderation");
+    const png = Buffer.from("89504e470d0a1a0a00000000", "hex");
+    await provider.editImage({ model: "gpt-image-2.6-flare", prompt: "cup", moderation: "low", sourceImage: { data: png, filename: "src.png", mimeType: "image/png" } });
+    await provider.editImage({ model: "gpt-image-2.6-flare", prompt: "cup", sourceImage: { data: png, filename: "src.png", mimeType: "image/png" } });
+    expect((bodies[2] as FormData).get("moderation")).toBe("low");
+    expect((bodies[3] as FormData).get("moderation")).toBeNull();
+  });
+
   it("response_format 仅发给非 gpt-image 模型（官方文档：GPT image 模型不支持该参数）", async () => {
     let requestBody: string | undefined;
     vi.stubGlobal("fetch", vi.fn(async (_url: URL, init?: RequestInit) => {

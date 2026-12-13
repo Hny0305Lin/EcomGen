@@ -27,7 +27,7 @@ import { PLATFORM_LABEL, RESOLUTION_LABEL } from "../../lib/roles";
 import { ASPECT_SELECT_OPTIONS, renderAspectOption } from "./aspectOptions";
 import { SuitePickerDialog } from "./SuitePickerDialog";
 import { UserTemplateManager } from "./UserTemplateManager";
-import { DEFAULT_TARGET_IMAGE_COUNT, MAX_TARGET_IMAGE_COUNT, MIN_TARGET_IMAGE_COUNT } from "@ecomgen/contracts";
+import { DEFAULT_TARGET_IMAGE_COUNT, DRESS_FORM_RECIPE_ID, MAX_TARGET_IMAGE_COUNT, MIN_DRESS_FORM_EXTENDED_LIMIT, MIN_DRESS_FORM_SHOTS, MIN_TARGET_IMAGE_COUNT } from "@ecomgen/contracts";
 import { ECOMMERCE_SKILL_RECIPES } from "@ecomgen/ecom-skill";
 import styles from "./workbench.module.css";
 
@@ -97,6 +97,11 @@ export function SetupPanel({
   const [selected, setSelected] = useState<string[]>(stored);
   const [selectedSuiteShots, setSelectedSuiteShots] = useState<string[]>(storedSuiteShots);
   const [selectedSkillRecipes, setSelectedSkillRecipes] = useState<string[]>([]);
+  const dressFormSelected = selectionMode !== "SUITE" && selectedSkillRecipes.includes(DRESS_FORM_RECIPE_ID);
+  const minPlanningCount = dressFormSelected ? MIN_DRESS_FORM_SHOTS : MIN_TARGET_IMAGE_COUNT;
+  const planningCount = Math.max(targetImageCount, minPlanningCount);
+  const [dressFormAdultProps, setDressFormAdultProps] = useState(false);
+  const canSelectAdultProps = selectionMode === "AI" && dressFormSelected && planningCount >= MIN_DRESS_FORM_EXTENDED_LIMIT;
   const [suitePickerOpen, setSuitePickerOpen] = useState(false);
   const [instruction, setInstruction] = useState("");
   const [managerOpen, setManagerOpen] = useState(false);
@@ -144,9 +149,9 @@ export function SetupPanel({
     setCandidatesPerType(detail.candidatesPerType);
   }, [detail.candidatesPerType]);
   useEffect(() => {
-    if (fixedShotIds.length > 0 || selected.length > 0 || catalog.length === 0 || stored.length > 0) return;
+    if (dressFormSelected || fixedShotIds.length > 0 || selected.length > 0 || catalog.length === 0 || stored.length > 0) return;
     setSelected([catalog[0]!.id]);
-  }, [catalog, fixedShotIds.length, selected.length, stored.length]);
+  }, [catalog, dressFormSelected, fixedShotIds.length, selected.length, stored.length]);
 
   useEffect(() => {
     if (fixedShotIds.length > 0 && selectionMode !== "MANUAL") setSelectionMode("MANUAL");
@@ -265,7 +270,7 @@ export function SetupPanel({
   const toggleType = (id: string) => {
     setSelected((current) => {
       if (current.includes(id)) {
-        return current.length === 1 && fixedShotIds.length === 0 ? current : current.filter((item) => item !== id);
+        return current.length === 1 && fixedShotIds.length === 0 && !dressFormSelected ? current : current.filter((item) => item !== id);
       }
       return [...current, id];
     });
@@ -335,7 +340,7 @@ export function SetupPanel({
       notification.error({ title: "请先上传至少一张产品图" });
       return;
     }
-    if (manualMode && selected.length === 0 && !fixedShotsSelected) {
+    if (manualMode && selected.length === 0 && !fixedShotsSelected && !dressFormSelected) {
       notification.error({ title: "至少选择一种图片类型" });
       return;
     }
@@ -350,14 +355,15 @@ export function SetupPanel({
         requestedFixedShotIds: fixedShotsSelected ? fixedShotIds : undefined,
         requestedSuiteShots: suiteMode ? selectedSuiteShots : undefined,
         ecommerceSkillRecipeIds: suiteMode || selectedSkillRecipes.length === 0 ? undefined : selectedSkillRecipes,
+        ...(canSelectAdultProps && dressFormAdultProps ? { dressFormAdultProps: true } : {}),
         userInstruction: instruction.trim() || undefined,
         candidatesPerType,
-        ...(aiMode ? { targetImageCount } : {}),
+        ...(aiMode ? { targetImageCount: planningCount } : {}),
         imageResolution,
         imageAspectRatio,
         regenerationKey: seedJob?.status === "SUCCEEDED" ? randomUuid() : undefined,
       });
-      if (selected.length > 0) saveImageTypes(detail.id, selected);
+      if (manualMode && (selected.length > 0 || dressFormSelected)) saveImageTypes(detail.id, selected);
       if (selectedSuiteShots.length > 0) saveSuiteShots(detail.id, selectedSuiteShots);
       saveFixedShotIds(detail.id, fixedShotIds);
       setActiveJobId(created.id);
@@ -391,6 +397,7 @@ export function SetupPanel({
       setSelected(planning.requestedTypes);
       setSelectedSuiteShots(snapshotShots);
       setSelectedSkillRecipes(planning.ecommerceSkillRecipeIds ?? []);
+      setDressFormAdultProps(planning.dressFormAdultProps === true);
       setTargetImageCount(planning.targetImageCount ?? DEFAULT_TARGET_IMAGE_COUNT); setInstruction(planning.userInstruction ?? "");
       if (planning.requestedTypes.length > 0) saveImageTypes(detail.id, planning.requestedTypes);
       if (snapshotShots.length > 0) saveSuiteShots(detail.id, snapshotShots);
@@ -422,14 +429,19 @@ export function SetupPanel({
         styles={{ container: snapshotPopoverStyle }}
         content={<div className={styles.snapshotList}>{planningSnapshots.data?.length ? planningSnapshots.data.map((snapshot) => {
           const aiMode = snapshot.payload.planning.planningMode === "AI";
-          const imageCount = snapshot.payload.planning.targetImageCount
-            ?? snapshot.payload.planning.requestedTypes.length + (snapshot.payload.planning.requestedFixedShotIds?.length ?? 0);
+          const dressForm = snapshot.payload.planning.ecommerceSkillRecipeIds?.includes(DRESS_FORM_RECIPE_ID);
+          const manualCount = snapshot.payload.planning.requestedTypes.length
+            + (snapshot.payload.planning.requestedFixedShotIds?.length ?? 0)
+            + (snapshot.payload.planning.requestedSuiteShots?.length ?? 0)
+            + (dressForm ? MIN_DRESS_FORM_SHOTS : 0);
+          const imageCount = snapshot.payload.planning.targetImageCount ?? manualCount;
+          const countLabel = dressForm ? `${aiMode ? "最多" : "至少"} ${imageCount} 张` : `${imageCount} 张`;
           const platform = snapshot.payload.project.platformTargets[0] ? PLATFORM_LABEL[snapshot.payload.project.platformTargets[0]] ?? "—" : "—";
           const market = MARKET_OPTIONS.find((option) => option.value === snapshot.payload.project.targetMarket)?.label ?? "—";
           const mode = snapshot.payload.project.defaultMode === "PIXEL_PROTECTED" ? "像素保护" : "创意模式";
           return (
             <Tooltip key={snapshot.id} placement="right" arrow={false} mouseEnterDelay={0.3} title={<div className={styles.snapshotPreview}>
-              <p className={styles.snapshotPreviewText}>{platform} · {market} · {mode} · {imageCount} 张</p>
+              <p className={styles.snapshotPreviewText}>{platform} · {market} · {mode} · {countLabel}</p>
               {snapshot.payload.project.productDescription ? <p className={styles.snapshotPreviewDesc}>{snapshot.payload.project.productDescription}</p> : null}
               {snapshot.payload.planning.userInstruction ? <p className={styles.snapshotPreviewText}>补充说明：{snapshot.payload.planning.userInstruction}</p> : null}
             </div>}>
@@ -438,7 +450,7 @@ export function SetupPanel({
                   <strong>{formatDateTime(snapshot.createdAt)}</strong>
                   <span className={styles.snapshotMode} data-ai={aiMode}>{aiMode ? "AI 规划" : "手动选择"}</span>
                 </span>
-                <span className={styles.snapshotCount}>{imageCount} 张</span>
+                <span className={styles.snapshotCount}>{countLabel}</span>
               </button>
             </Tooltip>
           );
@@ -652,13 +664,14 @@ export function SetupPanel({
         {selectionMode !== "SUITE" ? (
           <div className={styles.recipePicker}>
             <span className={styles.fieldLabelTitle}>电商视觉配方</span>
-            <p className={styles.hint}>配方影响构图与流程建议，商品事实仍以项目核验信息和产品素材为准。</p>
+            <p className={styles.hint}>配方提供镜头要求和拍摄建议，商品事实以项目核验信息和产品素材为准。</p>
             <div className={styles.chipRow}>
               {ECOMMERCE_SKILL_RECIPES.filter((recipe) => recipe.workflows.includes("PLAN")).map((recipe) => {
                 const on = selectedSkillRecipes.includes(recipe.id);
                 return <button key={recipe.id} type="button" className={styles.chip} data-on={on} aria-pressed={on} title={recipe.description} onClick={() => setSelectedSkillRecipes((current) => on ? current.filter((id) => id !== recipe.id) : [...current, recipe.id])}>{recipe.name}</button>;
               })}
             </div>
+            {dressFormSelected ? <p className={styles.hint}>黑底弱斜光棚拍，保留正面、左侧面、右侧面和背面。左右以人台自身为准，至少需要一张商品原图。</p> : null}
           </div>
         ) : null}
         {selectionMode === "SUITE" ? (
@@ -745,27 +758,36 @@ export function SetupPanel({
           </>
         ) : (
           <>
-            <p className={styles.hint}>Agent 会根据卖点和素材自动选择一组有转化逻辑的图片类型。</p>
+            <p className={styles.hint}>{dressFormSelected ? "第 5、6 镜补左右前 45°。上限为 9 张及以上时安排左右后 45°，并按原图补工艺细节。" : "Agent 会根据卖点和素材自动选择一组有转化逻辑的图片类型。"}</p>
             <div className={styles.stepper}>
-              <span>规划图片数</span>
+              <span>{dressFormSelected ? "规划图片上限" : "规划图片数"}</span>
               <button
                 type="button"
                 aria-label="减少规划图片数"
-                disabled={targetImageCount <= MIN_TARGET_IMAGE_COUNT}
-                onClick={() => setTargetImageCount((count) => count - 1)}
+                disabled={planningCount <= minPlanningCount}
+                onClick={() => setTargetImageCount(planningCount - 1)}
               >
                 −
               </button>
-              <strong>{targetImageCount}</strong>
+              <strong>{planningCount}</strong>
               <button
                 type="button"
                 aria-label="增加规划图片数"
-                disabled={targetImageCount >= MAX_TARGET_IMAGE_COUNT}
-                onClick={() => setTargetImageCount((count) => count + 1)}
+                disabled={planningCount >= MAX_TARGET_IMAGE_COUNT}
+                onClick={() => setTargetImageCount(planningCount + 1)}
               >
                 +
               </button>
             </div>
+            {canSelectAdultProps ? (
+              <div className={styles.researchControl}>
+                <div>
+                  <span className={styles.researchLabel}>成人道具氛围图</span>
+                  <p className={styles.researchHint}>仅用于明确为成人情趣主题的服装。开启后，第 9 镜到所选上限每镜安排不同的道具搭配。</p>
+                </div>
+                <Switch aria-label="成人道具氛围图" checked={dressFormAdultProps} onChange={setDressFormAdultProps} />
+              </div>
+            ) : null}
           </>
         )}
         <div className={styles.aiTextArea}>

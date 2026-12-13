@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { Link, useSearchParams } from "react-router";
 import { App, Badge, Button, Image, Input, Progress, Select, Skeleton } from "antd";
 import {
   Camera,
@@ -94,7 +95,8 @@ export function ModelsPage() {
   const modelsQuery = useModels();
   const providersQuery = useProviders();
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  const [selectedId, setSelectedId] = useState<string | null>(searchParams.get("model"));
   // 只有「新建」一种设计器入口：规格落库即定稿，身份基准不允许事后改写。
   const [creating, setCreating] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -394,6 +396,9 @@ export function ModelsPage() {
                 </p>
               </div>
               <div className={styles.detailActions}>
+                <Link to={`/gallery?model=${selected.id}`}>
+                  <Button icon={<Images size={14} strokeWidth={1.75} />}>查看服装图集</Button>
+                </Link>
                 <Button danger icon={<Trash2 size={14} strokeWidth={1.75} />} onClick={() => handleDeleteModel(selected)}>
                   删除
                 </Button>

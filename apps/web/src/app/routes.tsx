@@ -19,6 +19,9 @@ const SuiteForgePage = lazy(() =>
 const ModelsPage = lazy(() =>
   import("../features/models/ModelsPage").then((module) => ({ default: module.ModelsPage })),
 );
+const GalleryPage = lazy(() =>
+  import("../features/gallery/GalleryPage").then((module) => ({ default: module.GalleryPage })),
+);
 const PatternsPage = lazy(() =>
   import("../features/patterns/PatternsPage").then((module) => ({ default: module.PatternsPage })),
 );
@@ -78,6 +81,14 @@ export const router = createBrowserRouter([
     element: (
       <Suspense fallback={<RouteFallback />}>
         <ModelsPage />
+      </Suspense>
+    ),
+  },
+  {
+    path: "/gallery",
+    element: (
+      <Suspense fallback={<RouteFallback />}>
+        <GalleryPage />
       </Suspense>
     ),
   },

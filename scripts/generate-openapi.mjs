@@ -62,6 +62,8 @@ const operationSchemaRefs = {
   uploadAsset: { request: "UploadAssetInput" },
   updateAsset: { request: "UpdateAssetInput" },
   listLibraryAssets: { response: { "200": "LibraryAssetList" } },
+  listGalleryAlbums: { response: { "200": "GalleryAlbumList" } },
+  listGalleryImages: { response: { "200": "GalleryImagePage" } },
   copyLibraryAssetToProject: { request: "CopyLibraryAssetToProjectInput", response: { "201": "Asset" } },
   listPlanningConfigSnapshots: { response: { "200": "PlanningConfigSnapshotList" } },
   applyPlanningConfigSnapshot: { response: { "200": "ApplyPlanningConfigSnapshotResult" } },

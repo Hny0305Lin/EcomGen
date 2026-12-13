@@ -4,6 +4,7 @@ import {
   IMAGE_QUALITIES,
   IMAGE_RESOLUTIONS,
   isSeedreamImageModel,
+  openAiImageModeration,
   resolveOpenAiImageSize,
   supportsArbitraryImageSize,
   supportsOpenAiImageOutputFormat,
@@ -50,12 +51,14 @@ export function openAiImageRequestParams(
   aspectRatio: ImageAspectRatio,
   templateDefault: string,
   options: OpenAiImageRequestParamsOptions = {}
-): { size: string; quality?: ImageQuality; outputFormat?: ImageOutputFormat; watermark?: false } {
+): { size: string; quality?: ImageQuality; outputFormat?: ImageOutputFormat; watermark?: false; moderation?: "low" } {
+  const moderation = openAiImageModeration(modelId);
   return {
     size: resolveOpenAiImageSize(modelId, resolution, aspectRatio, templateDefault),
     ...(options.quality !== undefined && supportsOpenAiImageQuality(modelId) ? { quality: options.quality } : {}),
     ...(options.outputFormat !== undefined && supportsOpenAiImageOutputFormat(modelId) ? { outputFormat: options.outputFormat } : {}),
     ...(isSeedreamImageModel(modelId) ? { watermark: false as const } : {}),
+    ...(moderation ? { moderation } : {}),
   };
 }
 

@@ -13,6 +13,7 @@ import type { ApiContext } from "./context.js";
 import { missing } from "./helpers.js";
 import { registerEditSessionRoutes } from "./routes/editSessions.js";
 import { registerFileRoutes } from "./routes/files.js";
+import { registerGalleryRoutes } from "./routes/gallery.js";
 import { registerJobRoutes } from "./routes/jobs.js";
 import { registerMetaRoutes } from "./routes/meta.js";
 import { registerModelRoutes } from "./routes/models.js";
@@ -130,6 +131,7 @@ export async function buildApi(options: ApiOptions): Promise<FastifyInstance> {
   registerSuiteRoutes(app, ctx);
   registerSuiteForgeRoutes(app, ctx);
   registerModelRoutes(app, ctx);
+  registerGalleryRoutes(app, ctx);
   registerPatternRoutes(app, ctx);
   registerPatternDraftRoutes(app, ctx);
   registerPatternPipelineRoutes(app, ctx);

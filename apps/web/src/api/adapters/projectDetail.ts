@@ -1,4 +1,5 @@
-import { isSegmentationProtocol } from "@ecomgen/contracts";
+import { DRESS_FORM_COLOR_MATCH_VIEW, dressFormColorMatchProp, dressFormShotFromAssetType, isSegmentationProtocol, updateDressFormColorMatchTitle } from "@ecomgen/contracts";
+import { updateDressFormColorMatchPrompt } from "@ecomgen/ecom-skill";
 
 import { assetPreviewUrl, outputPreviewUrl } from "../../lib/assetUrl";
 import { API_BASE_URL } from "../../config/env";
@@ -30,7 +31,7 @@ export interface PlanningConfigSnapshot {
   payload: {
     // promptLanguage 后于其他字段加入：旧快照没有它，保持可选，套用时由调用方落到默认值
     project: Pick<Project, "name" | "category" | "productDescription" | "verifiedFacts" | "prohibitedClaims" | "brandGuidelines" | "platformTargets" | "targetMarket" | "copyLanguage" | "reasoningProviderId" | "reasoningModelId" | "imageProviderId" | "imageModelId" | "segmentationModel" | "defaultMode" | "imageResolution" | "imageAspectRatio" | "candidatesPerType" | "webResearchEnabled"> & { promptLanguage?: Project["promptLanguage"] };
-    planning: { planningMode: PlanningMode; requestedTypes: string[]; requestedSuiteShots?: string[]; requestedFixedShotIds?: string[]; ecommerceSkillRecipeIds?: string[]; targetImageCount: number | null; userInstruction: string | null };
+    planning: { planningMode: PlanningMode; requestedTypes: string[]; requestedSuiteShots?: string[]; requestedFixedShotIds?: string[]; ecommerceSkillRecipeIds?: string[]; dressFormAdultProps?: boolean; targetImageCount: number | null; userInstruction: string | null };
   };
   createdAt: string;
 }
@@ -145,6 +146,7 @@ function adaptOutput(raw: unknown): Output | null {
       candidateIndex: asNumber(raw.generationSnapshot.candidateIndex),
       revision: asString(raw.generationSnapshot.revision),
       compiledPrompt: asString(raw.generationSnapshot.compiledPrompt),
+      dressFormColorMatchProp: dressFormColorMatchProp(raw.generationSnapshot.dressFormColorMatchProp)?.id,
       ecommerceSkillRecipeIds: asStringArray(raw.generationSnapshot.ecommerceSkillRecipeIds),
       series: isRecord(raw.generationSnapshot.series) ? raw.generationSnapshot.series as NonNullable<Output["generationSnapshot"]>["series"] : undefined,
     }
@@ -279,10 +281,12 @@ export function adaptStoryboardItem(raw: unknown): StoryboardItem | null {
     return null;
   }
   const candidateCount = asNumber(raw.candidateCount) ?? 1;
+  const displayName = asString(raw.displayName) ?? assetType;
+  const colorMatch = dressFormShotFromAssetType(assetType)?.view === DRESS_FORM_COLOR_MATCH_VIEW;
   return {
     id,
     assetType,
-    displayName: asString(raw.displayName) ?? assetType,
+    displayName: colorMatch ? updateDressFormColorMatchTitle(displayName) : displayName,
     shotRole: SHOT_ROLES.has(raw.shotRole as StoryboardShotRole) ? raw.shotRole as StoryboardShotRole : null,
     templateVariant: asString(raw.templateVariant) ?? null,
     candidateCount: Math.min(4, Math.max(1, candidateCount)),
@@ -297,7 +301,7 @@ export function adaptStoryboardItem(raw: unknown): StoryboardItem | null {
     referencedAssets: asStringArray(raw.referencedAssets),
     mode,
     status,
-    promptInstruction,
+    promptInstruction: colorMatch ? updateDressFormColorMatchPrompt(promptInstruction) : promptInstruction,
     compiledPrompt: asString(raw.compiledPrompt) ?? null,
     factClaims: asStringArray(raw.factClaims),
     ecommerceSkillRecipeIds: asStringArray(raw.ecommerceSkillRecipeIds),

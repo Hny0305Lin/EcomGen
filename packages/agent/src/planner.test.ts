@@ -35,7 +35,7 @@ vi.mock("@earendil-works/pi-ai/api/openai-completions.lazy", () => ({
 }));
 
 import { getBuiltinSuite } from "@ecomgen/ecom-suite";
-import { COMPOSITE_POLICIES, EDIT_EXECUTION_MODES, EDIT_OPERATIONS, SERIES_SHOTS, fixedShotAssetType } from "@ecomgen/contracts";
+import { COMPOSITE_POLICIES, DRESS_FORM_RECIPE_ID, DRESS_FORM_SHOTS, EDIT_EXECUTION_MODES, EDIT_OPERATIONS, FIXED_STORYBOARD_SHOTS, TEXT_CREATIVE_SHOT_ID, fixedShotAssetType } from "@ecomgen/contracts";
 
 import { planImageEdit, planStoryboard, reviseImagePrompt, type EditPlannerInput, type PlannerInput } from "./planner.js";
 import { EDIT_PLAN_OUTPUT_SCHEMA } from "./structured-output.js";
@@ -82,7 +82,137 @@ const input: PlannerInput = {
   targetImageCount: 1,
 };
 
+const textCreative = {
+  topLines: ["长柄带挂孔，方便挂放", "宽刷面覆盖更大区域", "日常清洁顺手拿"],
+  detailTitle: "细密刷毛，弧形手柄",
+  detailHighlights: ["密排刷毛", "长弧柄", "尾部挂孔"],
+  detailBody: ["沿刷面近看，刷毛分组排列。", "尾部挂孔用于悬挂收纳。"],
+};
+
+const dressFormInput: PlannerInput = {
+  ...input,
+  requestedTypes: undefined,
+  defaultMode: "PIXEL_PROTECTED",
+  ecommerceSkillRecipeIds: [DRESS_FORM_RECIPE_ID],
+  dressFormMaxInputImages: 1,
+  assets: [{ id: "garment", handle: "P1", role: "PRODUCT_TRUTH", kind: "PRODUCT", name: "garment.png", mimeType: "image/png" }],
+};
+const dressFormItems = DRESS_FORM_SHOTS.map((shot, index) => ({
+  assetType: shot.assetType,
+  displayName: shot.label,
+  shotRole: shot.role,
+  templateVariant: null,
+  candidateCount: 1,
+  referencedAssets: ["P1"],
+  mode: "CREATIVE",
+  promptInstruction: `保留原款服装的款式和结构，拍摄实体人台${shot.label}。`,
+  factClaims: [],
+  riskFlags: [],
+  sortOrder: index,
+}));
+const requiredDressFormItems = dressFormItems.slice(0, 4);
+const standardDressFormItems = dressFormItems.slice(0, 6);
+const detailDressFormItem = dressFormItems.find((item) => item.assetType === "dress-form/detail")!;
+const accessoryDressFormItem = dressFormItems.find((item) => item.assetType === "dress-form/accessories")!;
+const rearDressFormItems = dressFormItems.filter((item) => /^dress-form\/back-(left|right)-45$/.test(item.assetType));
+const extraDressFormDetails = dressFormItems.filter((item) => item.assetType.startsWith("dress-form/detail-"));
+
 describe("planStoryboard", () => {
+  it("人台配方把 AI 规划下限提至四镜，并为每个镜头保留真实商品素材", async () => {
+    captured.responseText = JSON.stringify({ campaignStyleLock: "studio", items: [...requiredDressFormItems].reverse() });
+    const result = await planStoryboard(dressFormInput);
+    expect(result.items.map((item) => item.assetType)).toEqual(requiredDressFormItems.map((item) => item.assetType));
+    expect(result.items.every((item) => item.mode === "CREATIVE" && item.referencedAssets[0] === "garment")).toBe(true);
+  });
+
+  it("人台配方可独立手动规划，并按需追加不同的工艺特写", async () => {
+    captured.responseText = JSON.stringify({ campaignStyleLock: "studio", items: [...requiredDressFormItems, detailDressFormItem] });
+    const result = await planStoryboard({ ...dressFormInput, planningMode: "MANUAL", userInstruction: "补一个原图可见的领口细节" });
+    expect(result.items).toHaveLength(5);
+    expect(result.items.at(-1)?.assetType).toBe("dress-form/detail");
+  });
+
+  it.each([
+    ["缺少背面", requiredDressFormItems.slice(0, 3), /dress-form\/back/],
+    ["用左侧面替代右侧面", [dressFormItems[0], dressFormItems[1], dressFormItems[1], dressFormItems[3]], /dress-form\/left/],
+    ["未绑定商品原图", [{ ...dressFormItems[0], referencedAssets: [] }, ...requiredDressFormItems.slice(1)], /PRODUCT_TRUTH/],
+    ["四镜上限下提前加入斜前视角", [...requiredDressFormItems, dressFormItems[4]], /out-of-scope/],
+  ])("拒绝人台配方的无效规划：%s", async (_description, items, error) => {
+    captured.responseText = JSON.stringify({ campaignStyleLock: "studio", items });
+    await expect(planStoryboard(dressFormInput)).rejects.toThrow(error);
+    expect(captured.promptCount).toBe(2);
+  });
+
+  it.each([5, 6])("上限 %i 时按左前、右前 45° 顺序补镜", async (targetImageCount) => {
+    const expected = standardDressFormItems.slice(0, targetImageCount);
+    captured.responseText = JSON.stringify({ campaignStyleLock: "studio", items: [...expected].reverse() });
+    const result = await planStoryboard({ ...dressFormInput, targetImageCount });
+    expect(result.items.map((item) => item.assetType)).toEqual(expected.map((item) => item.assetType));
+  });
+
+  it("AI 将上身主图替换为第六镜的右前 45°", async () => {
+    captured.firstResponseText = JSON.stringify({ campaignStyleLock: "studio", items: [
+      ...standardDressFormItems.slice(0, 5),
+      { ...dressFormItems[0], assetType: "hero-image", displayName: "真人上身主图" },
+    ] });
+    captured.responseText = JSON.stringify({ campaignStyleLock: "studio", items: standardDressFormItems });
+    const result = await planStoryboard({ ...dressFormInput, targetImageCount: 6, requestedTypes: ["hero-image"] });
+    expect(captured.promptCount).toBe(2);
+    expect(result.items.at(-1)?.assetType).toBe("dress-form/front-right-45");
+  });
+
+  it("普通服装的额外分镜可以展示工艺，不能只凭补充说明加入情趣道具", async () => {
+    captured.firstResponseText = JSON.stringify({ campaignStyleLock: "studio", items: [...standardDressFormItems, ...rearDressFormItems, {
+      ...accessoryDressFormItem,
+      dressFormAccessoryEvidence: { source: "PROJECT", cue: "成人情趣" },
+    }] });
+    captured.responseText = JSON.stringify({ campaignStyleLock: "studio", items: [...standardDressFormItems, ...rearDressFormItems, detailDressFormItem] });
+    const result = await planStoryboard({ ...dressFormInput, targetImageCount: 9, productCategory: "日常女装", userInstruction: "加入成人情趣道具" });
+    expect(captured.promptCount).toBe(2);
+    expect(result.items.at(-1)?.assetType).toBe("dress-form/detail");
+  });
+
+  it.each([9, 10, 11, 12])("上限为 %i 时第 9 镜起均为不同道具，模型多排的工艺镜头不占用位置", async (targetImageCount) => {
+    captured.responseText = JSON.stringify({
+      campaignStyleLock: "studio",
+      items: [...standardDressFormItems, ...rearDressFormItems, detailDressFormItem, accessoryDressFormItem, ...extraDressFormDetails].reverse(),
+    });
+    const result = await planStoryboard({ ...dressFormInput, targetImageCount, dressFormAdultProps: true });
+    expect(captured.promptCount).toBe(1);
+    expect(result.items.slice(0, 8).map((item) => item.assetType)).toEqual([...standardDressFormItems, ...rearDressFormItems].map((item) => item.assetType));
+    const expectedProps = [
+      ["dress-form/accessories-collar", /项圈.*铃铛/],
+      ["dress-form/accessories-candle", /蜡烛.*亮度随距离衰减/],
+      ["dress-form/accessories-leg-ring", /腿环实体环扣在一侧可见的哑光塑料大腿上/],
+      ["dress-form/accessories-color-match", /矮台仅摆放本镜选定的一件道具/],
+    ] as const;
+    expect(result.items).toHaveLength(targetImageCount);
+    for (const [index, [assetType, prompt]] of expectedProps.slice(0, targetImageCount - 8).entries()) {
+      const item = result.items[index + 8];
+      expect(item).toMatchObject({ assetType, sortOrder: index + 8, referencedAssets: ["garment"], shotRole: "SCENE" });
+      expect(item?.promptInstruction).toMatch(prompt);
+      expect(item?.promptInstruction).toContain("哑光黑无缝棚景");
+    }
+    if (targetImageCount === 12) expect(result.items[11]?.templateVariant).toBe("cross-buckle");
+  });
+
+  it("普通上限 12 可排满独立的人台镜头", async () => {
+    const apparelViews = [...standardDressFormItems, ...rearDressFormItems, detailDressFormItem, ...extraDressFormDetails];
+    captured.responseText = JSON.stringify({ campaignStyleLock: "studio", items: apparelViews });
+    const ordinary = await planStoryboard({ ...dressFormInput, targetImageCount: 12 });
+    expect(ordinary.items).toHaveLength(12);
+    expect(ordinary.items.map((item) => item.assetType)).toEqual(apparelViews.map((item) => item.assetType));
+  });
+
+  it("明确的成人主题服装在六个标准镜头后可以加入道具陈列", async () => {
+    captured.responseText = JSON.stringify({ campaignStyleLock: "studio", items: [...standardDressFormItems, {
+      ...accessoryDressFormItem,
+      dressFormAccessoryEvidence: { source: "PROJECT", cue: "成人情趣服饰" },
+    }] });
+    const result = await planStoryboard({ ...dressFormInput, targetImageCount: 7, productCategory: "成人情趣服饰" });
+    expect(result.items.at(-1)).toMatchObject({ assetType: "dress-form/accessories", referencedAssets: ["garment"] });
+  });
+
   it("uses the resolved thinking level for the planning model", async () => {
     await planStoryboard(input);
 
@@ -116,7 +246,7 @@ describe("planStoryboard", () => {
   });
 
   it("将所有固定分镜 ID 映射为可规划的独立分镜，并锁定名称和镜头角色", async () => {
-    const fixedShots = SERIES_SHOTS;
+    const fixedShots = FIXED_STORYBOARD_SHOTS;
     captured.responseText = JSON.stringify({
       campaignStyleLock: "clean",
       items: fixedShots.map((shot, index) => ({
@@ -131,6 +261,7 @@ describe("planStoryboard", () => {
         factClaims: [],
         riskFlags: [],
         sortOrder: index,
+        textCreative: shot.id === TEXT_CREATIVE_SHOT_ID ? textCreative : null,
       })),
     });
 
@@ -148,6 +279,37 @@ describe("planStoryboard", () => {
     expect(new Set(result.items.map((item) => item.assetType)).size).toBe(fixedShots.length);
     expect(captured.prompt).toContain('"requestedFixedShots"');
     expect(captured.prompt).toContain('"shotId":"face-obscured"');
+    expect(captured.prompt).toContain('"shotId":"text-creative"');
+    expect(captured.options?.initialState?.systemPrompt).toContain("Upper section");
+    const [regular, creative] = [result.items[0]!, result.items.at(-1)!];
+    expect(regular.promptInstruction).not.toContain("第二屏");
+    expect(creative.promptInstruction).toMatch(/第一屏[\s\S]*长柄带挂孔[\s\S]*第二屏[\s\S]*细密刷毛，弧形手柄[\s\S]*尾部挂孔用于悬挂收纳/);
+  });
+
+  it.each([
+    ["missing copy", null],
+    ["two top lines", { ...textCreative, topLines: textCreative.topLines.slice(0, 2) }],
+    ["whitespace-only highlight", { ...textCreative, detailHighlights: ["密排刷毛", " ", "尾部挂孔"] }],
+  ])("refuses to produce the fixed detail-page item with %s", async (_case, copy) => {
+    captured.responseText = JSON.stringify({
+      campaignStyleLock: "clean",
+      items: [{
+        assetType: fixedShotAssetType(TEXT_CREATIVE_SHOT_ID),
+        displayName: "文字创意内容",
+        shotRole: "DETAIL",
+        templateVariant: null,
+        candidateCount: 1,
+        referencedAssets: [],
+        mode: "CREATIVE",
+        promptInstruction: "保持商品身份一致，展示同款商品使用效果和细节。",
+        textCreative: copy,
+        sortOrder: 0,
+      }],
+    });
+    await expect(planStoryboard({
+      ...input, planningMode: "MANUAL", requestedTypes: [], requestedFixedShotIds: [TEXT_CREATIVE_SHOT_ID],
+    })).rejects.toThrow(/textCreative/);
+    expect(captured.promptCount).toBe(2);
   });
 
   it("expands requested suite shots one by one and rejects unresolved placeholders", async () => {

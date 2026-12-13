@@ -36,6 +36,8 @@ export const qk = {
   draftBatches: (id: string) => ["pattern-drafts", id, "batches"] as const,
   draftCandidates: (id: string) => ["pattern-drafts", id, "candidates"] as const,
   projects: (archived?: boolean) => ["projects", { archived: archived ?? false }] as const,
+  galleryAlbums: ["gallery", "albums"] as const,
+  galleryImages: (projectId: string) => ["gallery", "images", projectId] as const,
   project: (id: string) => ["projects", id] as const,
   /** 资产库分页查询：类型/关键词/来源项目/素材用途全部进 key，筛选变化即从首个游标重新查询。 */
   libraryAssets: (filters: LibraryFilters) => ["library-assets", filters] as const,

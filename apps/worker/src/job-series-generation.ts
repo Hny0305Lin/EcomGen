@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { isSeriesTruth, seriesImageInputLimit, type ImageAspectRatio, type SeriesShot } from "@ecomgen/contracts";
-import { EXTERNAL_REQUEST_STARTED, type JobRecord, type ProjectRecord } from "@ecomgen/core";
+import { EXTERNAL_REQUEST_STARTED, type AssetRecord, type JobRecord, type ProjectRecord } from "@ecomgen/core";
 import { highInputFidelityForOpenAiImageModel } from "@ecomgen/providers";
 import { generationKeyFor, outputDerivatives, type WorkerContext } from "./context.js";
 import { openAiImageRequestParams, resolutionFromSnapshot } from "./image-params.js";
@@ -14,7 +14,7 @@ export async function executeSeriesGeneration(ctx: WorkerContext, job: JobRecord
   const shot = job.input.series as SeriesShot;
   if (!item?.series || item.projectId !== job.projectId || shot.planJobId !== item.series.planJobId || shot.blocked) throw new Error(shot.blocked ?? "分镜与授权批次不匹配");
   const plan = repository.getJob(shot.planJobId);
-  const planInput = plan?.input.referenceSeries as { project: ProjectRecord; assets: Array<{ id: string; hash: string }> } | undefined;
+  const planInput = plan?.input.referenceSeries as { project: ProjectRecord; assets: AssetRecord[]; modelId?: string; modelIdentity?: { name: string } } | undefined;
   if (!planInput) throw new Error("找不到系列图的原始输入快照");
   const key = generationKeyFor(job.id, 1);
   const existing = repository.getOutputByGenerationKey(key);
@@ -34,6 +34,10 @@ export async function executeSeriesGeneration(ctx: WorkerContext, job: JobRecord
     hashes[asset.id] = hash;
     return { data, filename: asset.originalName, mimeType: asset.mimeType };
   }));
+  const modelInputs = shot.inputs.filter(({ role }) => role === "MODEL");
+  const galleryModel = modelInputs.length && planInput.modelId
+    ? { id: planInput.modelId, name: planInput.modelIdentity?.name ?? null }
+    : repository.resolveModelByReferenceHashes(modelInputs.map(({ assetId }) => hashes[assetId]!));
   const resolution = resolutionFromSnapshot(job.input.imageResolution);
   const aspectRatio = (job.input.imageAspectRatio ?? item.imageAspectRatio) as ImageAspectRatio;
   const finalPrompt = String(job.input.finalPrompt ?? "").trim();
@@ -72,6 +76,8 @@ export async function executeSeriesGeneration(ctx: WorkerContext, job: JobRecord
       generationSnapshot: { providerId: shot.execution === "GENERATE" ? job.providerId ?? undefined : undefined,
         modelId: shot.execution === "GENERATE" ? job.modelId ?? undefined : undefined, resolution, aspectRatio,
         size: requestedSize || `${width}x${height}`, candidateIndex: 1, compiledPrompt, series: shot, assetHashes: hashes,
+        inputAssets: shot.inputs.map(({ assetId, role }) => ({ id: assetId, role, hash: hashes[assetId]!, name: planInput.assets.find((asset) => asset.id === assetId)!.originalName })),
+        galleryShot: { title: item.displayName, assetType: item.assetType, shotRole: item.shotRole }, galleryModel,
         revision: typeof job.input.revision === "string" ? job.input.revision : undefined },
     });
     repository.updateStoryboardItem(item.id, { status: "GENERATED" });

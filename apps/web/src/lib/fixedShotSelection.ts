@@ -1,7 +1,7 @@
-import { SERIES_SHOTS } from "@ecomgen/contracts";
+import { FIXED_STORYBOARD_SHOTS } from "@ecomgen/contracts";
 
 const PREFIX = "ecomgen.fixedShots.";
-const VALID_IDS = new Set(SERIES_SHOTS.map((shot) => shot.id));
+const VALID_IDS = new Set(FIXED_STORYBOARD_SHOTS.map((shot) => shot.id));
 
 export function saveFixedShotIds(projectId: string, ids: readonly string[]): void {
   try {

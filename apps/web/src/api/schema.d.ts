@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/gallery/albums": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listGalleryAlbums"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/gallery/albums/{projectId}/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get: operations["listGalleryImages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -1812,6 +1846,69 @@ export interface components {
             contentChannel: boolean;
             blocked?: string;
         };
+        GalleryAlbumList: {
+            items: {
+                /** Format: uuid */
+                projectId: string;
+                name: string;
+                category: string | null;
+                cover: {
+                    /** Format: uuid */
+                    id: string;
+                    hash: string;
+                };
+                imageCount: number;
+            }[];
+        };
+        GalleryImagePage: {
+            total: number;
+            nextCursor: string | null;
+            productAssets: {
+                /** Format: uuid */
+                id: string;
+                hash: string;
+                name: string;
+            }[];
+            items: {
+                /** Format: uuid */
+                id: string;
+                hash: string;
+                /** Format: uuid */
+                projectId: string;
+                /** Format: uuid */
+                storyboardItemId: string;
+                /** Format: uuid */
+                jobId: string;
+                generationBatchId: string | null;
+                parentOutputId: string | null;
+                rootOutputId: string | null;
+                title: string;
+                view: components["schemas"]["GalleryView"];
+                tags: string[];
+                model: {
+                    /** Format: uuid */
+                    id: string;
+                    name: string | null;
+                    available: boolean;
+                } | null;
+                inputs: {
+                    /** Format: uuid */
+                    id: string;
+                    name: string | null;
+                    role: string | null;
+                    hash: string | null;
+                    available: boolean;
+                }[];
+                /** @enum {string} */
+                inputSource: "EXECUTED" | "STORYBOARD" | "UNKNOWN";
+                /** Format: date-time */
+                createdAt: string;
+                width: number | null;
+                height: number | null;
+            }[];
+        };
+        /** @enum {string} */
+        GalleryView: "MODEL" | "MANNEQUIN" | "ANGLES" | "DETAIL" | "OTHER";
         /** @enum {string} */
         PlatformTarget: "TAOBAO" | "JD" | "PDD" | "DOUYIN" | "AMAZON" | "SHOPIFY";
         /** @enum {string} */
@@ -1965,6 +2062,8 @@ export interface components {
             userInstruction?: string;
             candidatesPerType?: number;
             targetImageCount?: number;
+            /** @description 确认成人情趣主题并安排人台道具氛围图，仅适用于人台 AI 规划且图片上限至少为 9。 */
+            dressFormAdultProps?: boolean;
             imageResolution?: components["schemas"]["ImageResolution"];
             imageAspectRatio?: components["schemas"]["ImageAspectRatio"];
             /** @description Unique key for an intentional re-planning run. */
@@ -2429,6 +2528,11 @@ export interface components {
                 candidateIndex?: number;
                 revision?: string;
                 compiledPrompt?: string;
+                /**
+                 * @description 本次下发给生图服务的人台陈列道具。
+                 * @enum {string}
+                 */
+                dressFormColorMatchProp?: "cross-buckle" | "feather-wand" | "mouth-ring";
                 ecommerceSkillRecipeIds?: string[];
                 series?: components["schemas"]["SeriesShot"];
                 assetHashes?: {
@@ -2736,6 +2840,8 @@ export interface components {
             userInstruction?: string;
             candidatesPerType?: number;
             targetImageCount?: number;
+            /** @description 确认成人情趣主题并安排人台道具氛围图，仅适用于人台 AI 规划且图片上限至少为 9。 */
+            dressFormAdultProps?: boolean;
             imageResolution?: components["schemas"]["ImageResolution"];
             imageAspectRatio?: components["schemas"]["ImageAspectRatio"];
             regenerationKey?: string;
@@ -3782,6 +3888,59 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listGalleryAlbums: {
+        parameters: {
+            query?: {
+                modelId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Clothing albums linked to source projects */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GalleryAlbumList"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+        };
+    };
+    listGalleryImages: {
+        parameters: {
+            query?: {
+                modelId?: string;
+                view?: components["schemas"]["GalleryView"];
+                q?: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gallery images with generation provenance and automatic tags */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GalleryImagePage"];
+                };
+            };
+            400: components["responses"]["ValidationError"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     getHealth: {
         parameters: {
             query?: never;

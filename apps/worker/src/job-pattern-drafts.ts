@@ -7,6 +7,7 @@ import {
   TILEABILITY_ALGORITHM_VERSION,
   isSegmentationProtocol,
   DEFAULT_IMAGE_QUALITY,
+  openAiImageModeration,
   resolveOpenAiImageSize,
 } from "@ecomgen/contracts";
 import type {
@@ -269,12 +270,14 @@ export async function executeDraftEdit(ctx: WorkerContext, job: JobRecord, signa
   const background = snapshot.background ?? (parentTransparent ? "TRANSPARENT" : "WHITE");
   const backgroundPlan = resolvePatternBackground({ mode: background, model, sourceTransparent: parentTransparent });
   const inputFidelity = highInputFidelityForOpenAiImageModel(model.id);
+  const moderation = openAiImageModeration(model.id);
   const common = {
     model: model.id,
     // 分辨率/质量只在生成（executeDraftGenerate）消费：改稿与接缝的结果要叠回父候选做校验与合成，
     // 画布尺寸必须跟随父候选，贸然换档位会让坐标与验缝全部失配。
     ...(model.imageApiKind === "gemini" ? { imageAspectRatio: "1:1" as ImageAspectRatio, imageResolution: "1K" as ImageResolution } : {}),
     ...(inputFidelity ? { inputFidelity } : {}),
+    ...(moderation ? { moderation } : {}),
     ...(backgroundPlan.transparent ?? {}),
     signal,
   };

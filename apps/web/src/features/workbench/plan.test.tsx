@@ -71,15 +71,15 @@ describe("工作台 · 规划", () => {
     const captured = usePlanningCapture();
 
     renderStoryboard();
-    await user.click(await screen.findByRole("button", { name: "眼罩或手机遮脸风" }));
-    expect(screen.getByRole("button", { name: "眼罩或手机遮脸风" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(await screen.findByRole("button", { name: "文字创意内容" }));
+    expect(screen.getByRole("button", { name: "文字创意内容" })).toHaveAttribute("aria-pressed", "true");
     await user.click(screen.getByRole("button", { name: "1 配置" }));
     expect(await screen.findByText("已选择 1 个固定分镜，本次将按固定范围手动规划。")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "生成分镜" }));
 
     await waitFor(() => expect(captured).toMatchObject({
       planningMode: "MANUAL",
-      requestedFixedShotIds: ["face-obscured"],
+      requestedFixedShotIds: ["text-creative"],
     }));
   });
 
@@ -109,6 +109,25 @@ describe("工作台 · 规划", () => {
     await user.click(screen.getByRole("button", { name: "生成分镜" }));
 
     await waitFor(() => expect(captured.ecommerceSkillRecipeIds).toEqual(["fission-pattern"]));
+  });
+
+  it("开启成人道具氛围图后将开关随人台规划请求提交", async () => {
+    const user = userEvent.setup();
+    const captured = usePlanningCapture();
+
+    renderSetup();
+    await user.click(await screen.findByRole("button", { name: "服装人台多视角" }));
+    const increase = screen.getByRole("button", { name: "增加规划图片数" });
+    for (let index = 0; index < 3; index += 1) await user.click(increase);
+    await user.click(await screen.findByRole("switch", { name: "成人道具氛围图" }));
+    await user.click(screen.getByRole("button", { name: "生成分镜" }));
+
+    await waitFor(() => expect(captured).toMatchObject({
+      planningMode: "AI",
+      ecommerceSkillRecipeIds: ["dress-form-multi-view"],
+      targetImageCount: 9,
+      dressFormAdultProps: true,
+    }));
   });
 
   it("AI 规划图片数在 1 到 12 之间调整并随请求提交", async () => {

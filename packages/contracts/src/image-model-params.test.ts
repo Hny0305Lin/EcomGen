@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   imageParamSupportFor,
   isSeedreamImageModel,
+  openAiImageModeration,
   resolveImageSize,
   resolveOpenAiImageSize,
   supportsOpenAiImageOutputFormat,
@@ -116,6 +117,13 @@ describe("模型参数能力判定", () => {
     expect(supportsOpenAiImageQuality("gpt-image-1-mini")).toBe(true);
     expect(supportsOpenAiImageQuality("doubao-seedream-4-0-250828")).toBe(false);
     expect(supportsOpenAiImageQuality("自定义聚合模型")).toBe(false);
+  });
+
+  it("moderation 档位仅 gpt-image 家族下发,且统一取最宽松的 low", () => {
+    expect(openAiImageModeration("gpt-image-2.6-flare")).toBe("low");
+    expect(openAiImageModeration("gpt-image-1")).toBe("low");
+    expect(openAiImageModeration("doubao-seedream-4-0-250828")).toBeUndefined();
+    expect(openAiImageModeration("自定义聚合模型")).toBeUndefined();
   });
 
   it("UI 能力矩阵：无真实档位的维度返回单元素，让前端直接隐藏选择器", () => {

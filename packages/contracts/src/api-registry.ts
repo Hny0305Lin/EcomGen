@@ -30,10 +30,12 @@ import {
   FinalizeDraftCandidateInput, FinalizeDraftCandidateResponse,
 } from "./pattern-draft-schemas.js";
 import { EventEnvelope, ModelCapabilities, ModelDefinition } from "./legacy-schemas.js";
+import { GalleryAlbumList, GalleryImagePage, GalleryView } from "./gallery-schemas.js";
 
 /** All schemas emitted into OpenAPI components.schemas. */
 export const API_SCHEMA_REGISTRY = {
   ReferenceSeriesInput, SeriesAnnotations, SeriesShot,
+  GalleryAlbumList, GalleryImagePage, GalleryView,
   PlatformTarget, TargetMarket, StoryboardMode, PromptLanguage, StoryboardShotRole, AssetRole, UserAssetKind, LibraryItemSource, LibraryItemKind, ImageResolution, ImageAspectRatio, ImageQuality, ImageOutputFormat,
   PlanningMode, CopywritingTarget, JobType, JobStatus, ReasoningProtocolProfile, SearchSourceKind,
   EcomSuiteOrigin,

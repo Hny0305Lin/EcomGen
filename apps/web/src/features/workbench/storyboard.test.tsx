@@ -43,13 +43,14 @@ describe("工作台 · 分镜", () => {
       "全身上身",
       "材质微距",
       "细节说明",
-      "细节说明二",
       "结构标注与购买判断",
       "买家自拍风",
+      "话题标签买家秀拼贴",
+      "买家秀卖点与细节",
       "眼罩或手机遮脸风",
       "手机摄影风上身",
       "杂志封面风",
-      "使用场景",
+      "文字创意内容",
     ];
     server.use(
       http.get(`${BASE}/projects/:projectId`, () => HttpResponse.json(detailWithBoard)),
@@ -90,11 +91,11 @@ describe("工作台 · 分镜", () => {
     renderBoard();
     expect(await screen.findByText("还没有分镜")).toBeInTheDocument();
     const fixedRange = screen.getByRole("region", { name: "固定分镜范围" });
-    expect(within(fixedRange).getAllByRole("button")).toHaveLength(13);
+    expect(within(fixedRange).getAllByRole("button")).toHaveLength(14);
     expect(
       await screen.findByRole("button", { name: "白底/纯色底产品主图 分镜" }, { timeout: 5_000 }),
     ).toBeInTheDocument();
-    expect(within(fixedRange).getAllByRole("button")).toHaveLength(13);
+    expect(within(fixedRange).getAllByRole("button")).toHaveLength(14);
   });
 
   it("卡片显示中文名称，点击后弹窗编辑", async () => {
@@ -162,6 +163,37 @@ describe("工作台 · 分镜", () => {
     await waitFor(() => {
       expect(patchBody).toMatchObject({ candidateCount: 2 });
     });
+  });
+
+  it("已有同色道具分镜可以切换下次出图的道具", async () => {
+    const user = userEvent.setup();
+    let updatedBody: unknown;
+    let item = {
+      ...STORYBOARD_ITEM_FIXTURE,
+      assetType: "dress-form/accessories-color-match",
+      displayName: "人台 · 同色道具与陈列鞭",
+      status: "GENERATED" as const,
+      templateVariant: null as string | null,
+    };
+    server.use(
+      http.get(`${BASE}/projects/:projectId`, () => HttpResponse.json(projectDetailPayload({ storyboard: STORYBOARD_FIXTURE, items: [item] }))),
+      http.get(`${BASE}/projects/:projectId/storyboard`, () => HttpResponse.json(storyboardPayload(STORYBOARD_FIXTURE, [item]))),
+      http.patch(`${BASE}/storyboard-items/:itemId`, async ({ request }) => {
+        const body = await request.json() as { templateVariant: string };
+        updatedBody = body;
+        item = { ...item, templateVariant: body.templateVariant };
+        return HttpResponse.json(item);
+      }),
+    );
+
+    renderBoard();
+    await user.click(await screen.findByRole("button", { name: "人台 · 同色道具搭配 分镜" }));
+    expect(await screen.findByText("十字扣")).toBeInTheDocument();
+    const propSelect = screen.getByRole("combobox", { name: "陈列道具" });
+    await user.click(propSelect);
+    expect(await screen.findByTitle("羽毛棒")).toBeInTheDocument();
+    await user.click(screen.getByTitle("口环"));
+    await waitFor(() => expect(updatedBody).toEqual({ templateVariant: "mouth-ring" }));
   });
 
   it("套图分镜的来源标签显示套图中文名，不暴露内部 assetType", async () => {

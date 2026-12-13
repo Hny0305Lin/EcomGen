@@ -1,5 +1,5 @@
 import { App, Button, Input, Modal } from "antd";
-import { defaultSeriesShotIds, fixedShotFromAssetType, SERIES_SHOTS } from "@ecomgen/contracts";
+import { FIXED_STORYBOARD_SHOTS, dressFormShotFromAssetType, fixedShotFromAssetType } from "@ecomgen/contracts";
 import { motion } from "motion/react";
 import { Check, Trash2, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -18,10 +18,6 @@ import { itemDisplayName } from "../../lib/itemName";
 import { isGenerationLocked } from "../../lib/generateSelection";
 import { StoryboardInspector } from "./StoryboardInspector";
 import styles from "./workbench.module.css";
-
-const fixedShots = defaultSeriesShotIds("APPAREL")
-  .map((id) => SERIES_SHOTS.find((shot) => shot.id === id))
-  .filter((shot): shot is (typeof SERIES_SHOTS)[number] => Boolean(shot));
 
 export function StoryboardStage({
   detail,
@@ -110,7 +106,7 @@ export function StoryboardStage({
         </div>
         <p className={styles.fixedShotRangeHint}>选择固定镜头后，点击左侧「生成分镜」会将它加入本次规划，随后可确认并生图。</p>
         <div className={styles.fixedShotRangeChoices} role="group" aria-label="固定分镜选项">
-          {fixedShots.map((shot) => (
+          {FIXED_STORYBOARD_SHOTS.map((shot) => (
             <button
               key={shot.id}
               type="button"
@@ -149,7 +145,7 @@ export function StoryboardStage({
                   label={label}
                   selected={item.id === editingId}
                   checked={selectedIds.includes(item.id)}
-                  deletable={!isGenerationLocked(item) && !fixedShot}
+                  deletable={!isGenerationLocked(item) && !fixedShot && !dressFormShotFromAssetType(item.assetType)?.required}
                   deleting={remove.isPending}
                   onSelect={() => setEditingId(item.id)}
                   onToggle={() => toggleSelection(item.id)}

@@ -1,5 +1,5 @@
 import { App, Input, Segmented, Select, Tag } from "antd";
-import { fixedShotFromAssetType } from "@ecomgen/contracts";
+import { DEFAULT_DRESS_FORM_COLOR_MATCH_PROP, DRESS_FORM_COLOR_MATCH_PROPS, DRESS_FORM_COLOR_MATCH_VIEW, dressFormColorMatchProp, dressFormShotFromAssetType, fixedShotFromAssetType } from "@ecomgen/contracts";
 import { ShieldCheck, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -19,10 +19,12 @@ import { ASPECT_SELECT_OPTIONS, renderAspectOption } from "./aspectOptions";
 import styles from "./workbench.module.css";
 
 const DEBOUNCE_MS = 600;
+const COLOR_MATCH_OPTIONS = DRESS_FORM_COLOR_MATCH_PROPS.map(({ id, label }) => ({ value: id, label }));
 
 interface Draft {
   assetType: string;
   displayName: string;
+  templateVariant: StoryboardItem["templateVariant"];
   candidateCount: number;
   imageProviderId: string | undefined;
   imageModelId: string | undefined;
@@ -76,7 +78,7 @@ export function StoryboardInspector({
     baseRef.current = saved;
     const baseline = toDraft(saved);
     const current = draftRef.current;
-    for (const key of ["assetType", "displayName", "candidateCount", "imageResolution", "imageAspectRatio", "mode", "promptInstruction"] as const) {
+    for (const key of ["assetType", "displayName", "templateVariant", "candidateCount", "imageResolution", "imageAspectRatio", "mode", "promptInstruction"] as const) {
       if (current[key] === baseline[key]) dirtyRef.current.delete(key);
       else dirtyRef.current.add(key);
     }
@@ -128,6 +130,7 @@ export function StoryboardInspector({
   const claims = factClaimRows(item.factClaims);
   const generationSettingsReadOnly = item.status === "GENERATING";
   const contentReadOnly = generationSettingsReadOnly || item.status === "GENERATED";
+  const dressFormShot = dressFormShotFromAssetType(draft.assetType);
   // 来源标签展示的是套图/模板的中文名；套图摘要按 assetType 里的套图 id 回读，未选中套图分镜时不发请求。
   const suiteShot = splitSuiteAssetType(draft.assetType);
   const suiteSummaries = useSuiteSummaries(suiteShot ? [suiteShot.suiteId] : []);
@@ -160,13 +163,14 @@ export function StoryboardInspector({
       <p className={styles.fieldLabel}>模式</p>
       <Segmented
         value={draft.mode}
-        disabled={contentReadOnly}
+        disabled={contentReadOnly || Boolean(dressFormShot)}
         options={[
           { label: "创意", value: "CREATIVE" },
           { label: "像素保护", value: "PIXEL_PROTECTED" },
         ]}
         onChange={(value) => setDraftField({ mode: value as Draft["mode"] })}
       />
+      {dressFormShot ? <p className={styles.protectHint}>生图时锁定{dressFormShot.label}方向和实体人台棚拍布置。</p> : null}
       {draft.mode === "PIXEL_PROTECTED" ? (
         <p className={styles.protectHint}>
           <ShieldCheck size={14} strokeWidth={1.75} aria-hidden />
@@ -177,6 +181,18 @@ export function StoryboardInspector({
       <section className={styles.inspectorSettings} aria-label="生图配置">
         <p className={styles.inspectorSectionTitle}>生图配置</p>
         <div className={styles.inspectorSettingGrid}>
+          {dressFormShot?.view === DRESS_FORM_COLOR_MATCH_VIEW ? (
+            <label className={styles.fieldLabel}>
+              陈列道具
+              <Select
+                aria-label="陈列道具"
+                value={dressFormColorMatchProp(draft.templateVariant)?.id ?? DEFAULT_DRESS_FORM_COLOR_MATCH_PROP.id}
+                disabled={generationSettingsReadOnly}
+                options={COLOR_MATCH_OPTIONS}
+                onChange={(templateVariant) => setDraftField({ templateVariant })}
+              />
+            </label>
+          ) : null}
           <label className={styles.fieldLabel}>
             图片比例
             <Select
@@ -288,6 +304,8 @@ function sourceTagOf(
 ): { label: string; hint: string } | undefined {
   const fixedShot = fixedShotFromAssetType(assetType);
   if (fixedShot) return { label: "固定分镜", hint: `${fixedShot.label} · ${fixedShot.intent}` };
+  const dressFormShot = dressFormShotFromAssetType(assetType);
+  if (dressFormShot) return { label: dressFormShot.label, hint: "服装人台多视角" };
   if (suiteShot) {
     if (!suite) {
       return suitePending ? undefined : { label: "套图分镜", hint: `套图库中已找不到该套图（${assetType}）` };
@@ -304,6 +322,7 @@ function toDraft(item: StoryboardItem): Draft {
   return {
     assetType: item.assetType,
     displayName: item.displayName,
+    templateVariant: item.templateVariant,
     candidateCount: item.candidateCount,
     imageProviderId: item.imageProviderId,
     imageModelId: item.imageModelId,
@@ -322,6 +341,7 @@ function patchFrom(base: StoryboardItem, dirty: Set<keyof Draft>, draft: Draft):
   const body: UpdateStoryboardItemInput = {};
   if (dirty.has("assetType") && draft.assetType !== base.assetType) body.assetType = draft.assetType;
   if (dirty.has("displayName") && draft.displayName !== base.displayName) body.displayName = draft.displayName;
+  if (dirty.has("templateVariant") && draft.templateVariant !== base.templateVariant) body.templateVariant = draft.templateVariant;
   if (dirty.has("candidateCount") && draft.candidateCount !== base.candidateCount) body.candidateCount = draft.candidateCount;
   if ((dirty.has("imageProviderId") || dirty.has("imageModelId")) && draft.imageProviderId && draft.imageModelId && (draft.imageProviderId !== base.imageProviderId || draft.imageModelId !== base.imageModelId)) {
     body.imageModel = { providerId: draft.imageProviderId, modelId: draft.imageModelId };

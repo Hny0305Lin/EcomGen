@@ -37,6 +37,11 @@ export interface ImageGenerationInput {
    * 电商成图必须显式关闭；其他模型收到未知字段有被拒风险，所以只有调用方明确提供才携带。
    */
   watermark?: boolean;
+  /**
+   * gpt-image 系的审核档位(官方仅 auto|low 两档,low 为最宽松)。调用方按模型能力
+   * 提供,适配器原样转发;缺省不下发,避免未知字段被兼容渠道拒收。
+   */
+  moderation?: "low" | "auto";
   operation?: EditOperation;
   /** 调用方取消信号；中断会真正断开在途请求，避免取消后继续等待并按次计费。 */
   signal?: AbortSignal;
@@ -71,6 +76,8 @@ export interface ImageEditInput {
   background?: "transparent" | "opaque" | "auto";
   outputFormat?: "png" | "webp" | "jpeg";
   /** 调用方取消信号；中断会真正断开在途请求，避免取消后继续等待并按次计费。 */
+  /** gpt-image 系的审核档位;语义与 ImageGenerationInput.moderation 相同。 */
+  moderation?: "low" | "auto";
   signal?: AbortSignal;
 }
 
@@ -181,6 +188,7 @@ export class OpenAiCompatibleImageProvider {
       ...(input.background ? { background: input.background } : {}),
       ...(input.outputFormat ? { output_format: input.outputFormat } : {}),
       ...(input.watermark !== undefined ? { watermark: input.watermark } : {}),
+      ...(input.moderation ? { moderation: input.moderation } : {}),
       n: 1
     }), input.signal, input.disableTransientRetry);
     return this.readImageResponse(response, input.signal);
@@ -197,6 +205,7 @@ export class OpenAiCompatibleImageProvider {
       inputFidelity: input.inputFidelity,
       background: input.background,
       outputFormat: input.outputFormat,
+      moderation: input.moderation,
       operation: input.operation,
       idempotencyKey: input.idempotencyKey,
       signal: input.signal
@@ -223,6 +232,7 @@ export class OpenAiCompatibleImageProvider {
     if (input.inputFidelity) form.set("input_fidelity", input.inputFidelity);
     if (input.background) form.set("background", input.background);
     if (input.outputFormat) form.set("output_format", input.outputFormat);
+    if (input.moderation) form.set("moderation", input.moderation);
     for (const image of input.images ?? []) {
       form.append("image", new Blob([new Uint8Array(image.data)], { type: image.mimeType }), image.filename);
     }

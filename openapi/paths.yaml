@@ -1,4 +1,64 @@
 paths:
+  /gallery/albums:
+    get:
+      operationId: listGalleryAlbums
+      parameters:
+        - name: modelId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Clothing albums linked to source projects
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GalleryAlbumList"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+  /gallery/albums/{projectId}/images:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listGalleryImages
+      parameters:
+        - name: modelId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: view
+          in: query
+          schema:
+            $ref: "#/components/schemas/GalleryView"
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 100
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 24
+      responses:
+        "200":
+          description: Gallery images with generation provenance and automatic tags
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GalleryImagePage"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /health:
     get:
       operationId: getHealth

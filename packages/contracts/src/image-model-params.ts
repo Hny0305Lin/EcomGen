@@ -173,6 +173,15 @@ export function supportsOpenAiImageOutputFormat(modelId: string): boolean {
   return seedreamProfileFor(modelId)?.supportsOutputFormat ?? false;
 }
 
+/**
+ * OpenAI Images 协议的内容审核档位:官方只有 auto(默认)与 low 两档,没有「关闭」。
+ * low 是代码层能取到的最宽松值,gpt-image 系生成与编辑统一下发,降低电商成图被
+ * 上游内容审核误拒的概率;其余模型不下发(域名专属字段,发了有被拒风险)。
+ */
+export function openAiImageModeration(modelId: string): "low" | undefined {
+  return isGptImageModel(modelId) ? "low" : undefined;
+}
+
 /** 请求档位超出模型支持范围时收敛到最接近的受支持档位，而不是硬发一个会被拒绝的值。 */
 function clampSeedreamTier(profile: SeedreamProfile, resolution: ImageResolution): ImageResolution {
   if (profile.tiers.includes(resolution)) return resolution;

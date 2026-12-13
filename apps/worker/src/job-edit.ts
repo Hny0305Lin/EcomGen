@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import type { EditTurnRecord, JobRecord, ProjectRecord } from "@ecomgen/core";
 import { EXTERNAL_REQUEST_STARTED } from "@ecomgen/core";
-import { MAX_CANDIDATES_PER_TYPE, resolveImageSize } from "@ecomgen/contracts";
+import { MAX_CANDIDATES_PER_TYPE, openAiImageModeration, resolveImageSize } from "@ecomgen/contracts";
 import type { CompositePolicy, EditExecutionMode, EditOperation, ImageResolution } from "@ecomgen/contracts";
 import { planImageEdit } from "@ecomgen/agent";
 import { buildReasoningModel } from "@ecomgen/providers";
@@ -200,6 +200,7 @@ export async function executeEditGeneration(ctx: WorkerContext, job: JobRecord, 
         // Seedream 按档位 × 比例下发显式像素；其余模型维持原折叠值（AUTO 折叠为模板缺省尺寸）。
         size: openAiEditSize(model.id, config.imageResolution, project.imageAspectRatio, resolveImageSize(config.imageResolution, project.imageAspectRatio, "1024x1024")),
         inputFidelity: capabilities.supportsInputFidelity ? "high" : undefined,
+        moderation: openAiImageModeration(model.id),
         signal
       });
     throwIfCancelled(job);

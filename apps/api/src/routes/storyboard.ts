@@ -2,15 +2,19 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { JobRecord } from "@ecomgen/core";
 import { requestFingerprint } from "@ecomgen/core";
-import { getTemplate, isUserTemplateId } from "@ecomgen/ecom-skill";
+import { getTemplate, isUserTemplateId, updateDressFormColorMatchPrompt } from "@ecomgen/ecom-skill";
 import {
   ConfirmStoryboardInput,
   CreateGenerationJobInput,
+  DEFAULT_DRESS_FORM_COLOR_MATCH_PROP,
+  DRESS_FORM_COLOR_MATCH_VIEW,
   UpdateStoryboardItemInput,
   IMAGE_ASPECT_RATIOS,
   IMAGE_OUTPUT_FORMATS,
   IMAGE_QUALITIES,
   IMAGE_RESOLUTIONS,
+  dressFormColorMatchProp,
+  dressFormShotFromAssetType,
   fixedShotFromAssetType,
 } from "@ecomgen/contracts";
 import type { ImageAspectRatio, ImageOutputFormat, ImageQuality, ImageResolution, StoryboardMode } from "@ecomgen/contracts";
@@ -53,10 +57,13 @@ export function registerStoryboardRoutes(app: FastifyInstance, ctx: ApiContext):
         ...(body.promptInstruction === undefined ? {} : { promptInstruction: readText(body.promptInstruction, "promptInstruction"), compiledPrompt: null }) });
     }
     if (body.seriesAnnotations !== undefined) throw new ApiError(400, "VALIDATION_ERROR", "标注仅适用于系列图");
+    const dressFormShot = dressFormShotFromAssetType(current.assetType);
+    const colorMatch = dressFormShot?.view === DRESS_FORM_COLOR_MATCH_VIEW;
+    if (dressFormShot && body.mode === "PIXEL_PROTECTED") throw new ApiError(409, "CONFLICT", "实体人台镜头使用创意模式生成指定角度");
     if (fixedShotFromAssetType(current.assetType) && (body.assetType !== undefined || body.displayName !== undefined)) {
       throw new ApiError(409, "CONFLICT", "固定分镜的类型和名称不可修改");
     }
-    if (current.status === "GENERATED" && (body.assetType !== undefined || body.displayName !== undefined || body.templateVariant !== undefined || body.referencedAssets !== undefined || body.mode !== undefined || body.promptInstruction !== undefined)) {
+    if (current.status === "GENERATED" && (body.assetType !== undefined || body.displayName !== undefined || (!colorMatch && body.templateVariant !== undefined) || body.referencedAssets !== undefined || body.mode !== undefined || body.promptInstruction !== undefined)) {
       throw new ApiError(409, "CONFLICT", "Generated storyboard items only allow generation-setting updates");
     }
     const patch: Record<string, unknown> = {};
@@ -64,10 +71,21 @@ export function registerStoryboardRoutes(app: FastifyInstance, ctx: ApiContext):
       const templateId = readText(body.assetType, "assetType");
       if (templateId !== current.assetType) throw new ApiError(409, "CONFLICT", "Storyboard item image type is immutable");
       // assetType 不可变：这里只放行"仍可解析"的既有值（内置模板或未删除的自定义模板）
-      if (!getTemplate(templateId) && !(isUserTemplateId(templateId) && repository.getUserTemplate(templateId))) throw new ApiError(400, "VALIDATION_ERROR", "assetType must be an ecom-details-image template ID");
+      if (!dressFormShot && !getTemplate(templateId) && !(isUserTemplateId(templateId) && repository.getUserTemplate(templateId))) throw new ApiError(400, "VALIDATION_ERROR", "assetType must be an ecom-details-image template ID");
     }
     if (body.displayName !== undefined) patch.displayName = readText(body.displayName, "displayName");
-    if (body.templateVariant !== undefined) { const template = getTemplate(String(patch.assetType ?? current.assetType)); const variant = readOptionalText(body.templateVariant) ?? null; if (variant && !template?.variants[variant]) throw new ApiError(400, "VALIDATION_ERROR", "templateVariant is not declared by the selected ecom-details-image template"); patch.templateVariant = variant; }
+    if (body.templateVariant !== undefined) {
+      const variant = readOptionalText(body.templateVariant) ?? null;
+      if (colorMatch) {
+        const prop = variant ? dressFormColorMatchProp(variant) : DEFAULT_DRESS_FORM_COLOR_MATCH_PROP;
+        if (!prop) throw new ApiError(400, "VALIDATION_ERROR", "同色道具搭配可选择十字扣、羽毛棒或口环");
+        patch.templateVariant = prop.id;
+      } else {
+        const template = getTemplate(current.assetType);
+        if (variant && !template?.variants[variant]) throw new ApiError(400, "VALIDATION_ERROR", "templateVariant is not declared by the selected ecom-details-image template");
+        patch.templateVariant = variant;
+      }
+    }
     if (body.candidateCount !== undefined) patch.candidateCount = candidatesPerType(body.candidateCount);
     if (body.imageModel !== undefined) {
       const model = readObject(body.imageModel, "imageModel");
@@ -81,18 +99,29 @@ export function registerStoryboardRoutes(app: FastifyInstance, ctx: ApiContext):
     if (body.imageAspectRatio !== undefined) patch.imageAspectRatio = enumValue<ImageAspectRatio>(body.imageAspectRatio, IMAGE_ASPECT_RATIOS, "imageAspectRatio");
     if (body.referencedAssets !== undefined) {
       const ids = readTextArray(body.referencedAssets, "referencedAssets");
-      const known = new Set(repository.listAssets(current.projectId).map((asset) => asset.id));
-      if (ids.some((id) => !known.has(id))) throw new ApiError(400, "VALIDATION_ERROR", "referencedAssets must belong to this project");
+      const assets = new Map(repository.listAssets(current.projectId).map((asset) => [asset.id, asset]));
+      if (ids.some((id) => !assets.has(id))) throw new ApiError(400, "VALIDATION_ERROR", "referencedAssets must belong to this project");
+      if (dressFormShot && !ids.some((id) => {
+        const asset = assets.get(id);
+        return asset?.role === "PRODUCT_TRUTH" && asset.mimeType.startsWith("image/");
+      })) throw new ApiError(400, "MISSING_REQUIRED_ASSET", "人台镜头至少需要绑定一张商品原图");
       patch.referencedAssets = ids;
     }
     if (body.mode !== undefined) patch.mode = enumValue<StoryboardMode>(body.mode, ["CREATIVE", "PIXEL_PROTECTED"], "mode");
-    if (body.promptInstruction !== undefined) patch.promptInstruction = readText(body.promptInstruction, "promptInstruction");
+    if (body.promptInstruction !== undefined || (colorMatch && body.templateVariant !== undefined)) {
+      const prompt = body.promptInstruction === undefined ? current.promptInstruction : readText(body.promptInstruction, "promptInstruction");
+      const nextPrompt = colorMatch ? updateDressFormColorMatchPrompt(prompt) : prompt;
+      if (nextPrompt !== current.promptInstruction) patch.promptInstruction = nextPrompt;
+    }
     return repository.updateStoryboardItem(itemId, patch) as object;
   });
   app.delete("/api/v1/storyboard-items/:itemId", async (request, reply) => {
     const itemId = parameter(request, "itemId");
     const current = repository.getStoryboardItem(itemId);
     if (!current) missing("storyboard item", itemId);
+    if (dressFormShotFromAssetType(current.assetType)?.required) {
+      throw new ApiError(409, "CONFLICT", "服装人台多视角必须保留正面、左侧面、右侧面和背面");
+    }
     if (current.series || fixedShotFromAssetType(current.assetType) || current.status === "GENERATING" || current.status === "GENERATED") {
       throw new ApiError(409, "CONFLICT", "Generated or generating storyboard items cannot be deleted");
     }
@@ -173,6 +202,9 @@ export function registerStoryboardRoutes(app: FastifyInstance, ctx: ApiContext):
             imageAspectRatio: overrideAspect ?? item.imageAspectRatio,
             quality: overrideQuality,
             outputFormat: overrideOutputFormat,
+            ...(dressFormShotFromAssetType(item.assetType)?.view === DRESS_FORM_COLOR_MATCH_VIEW
+              ? { dressFormColorMatchProp: dressFormColorMatchProp(item.templateVariant)?.id ?? DEFAULT_DRESS_FORM_COLOR_MATCH_PROP.id }
+              : {}),
             ...(item.series ? { series: item.series, finalPrompt: item.promptInstruction } : {}),
           };
           const { generationBatchId: _generationBatchId, ...fingerprintInput } = input;

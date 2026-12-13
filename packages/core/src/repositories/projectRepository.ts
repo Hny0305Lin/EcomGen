@@ -82,6 +82,7 @@ export interface PlanningConfigSnapshotPayload {
     requestedFixedShotIds?: string[];
     // 所选电商视觉配方；旧快照无此字段，读取时按未选择配方处理
     ecommerceSkillRecipeIds?: string[];
+    dressFormAdultProps?: boolean;
     targetImageCount: number | null;
     userInstruction: string | null;
   };

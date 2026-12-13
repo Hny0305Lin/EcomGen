@@ -8,7 +8,7 @@ describe("ecommerce skill recipes", () => {
       commit: "6abe180a6b58c86307b8b5842429faea0f5f5c50",
       license: "MIT",
     });
-    expect(ECOMMERCE_SKILL_RECIPES).toHaveLength(10);
+    expect(new Set(ECOMMERCE_SKILL_RECIPES.map((recipe) => recipe.id)).size).toBe(ECOMMERCE_SKILL_RECIPES.length);
   });
 
   it("combines input requirements by role without double-counting shared assets", () => {

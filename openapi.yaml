@@ -8,6 +8,66 @@ security: []
 servers:
   - url: http://localhost:8787/api/v1
 paths:
+  /gallery/albums:
+    get:
+      operationId: listGalleryAlbums
+      parameters:
+        - name: modelId
+          in: query
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Clothing albums linked to source projects
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GalleryAlbumList"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+  /gallery/albums/{projectId}/images:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listGalleryImages
+      parameters:
+        - name: modelId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: view
+          in: query
+          schema:
+            $ref: "#/components/schemas/GalleryView"
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 100
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 24
+      responses:
+        "200":
+          description: Gallery images with generation provenance and automatic tags
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GalleryImagePage"
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /health:
     get:
       operationId: getHealth
@@ -2635,6 +2695,204 @@ components:
           type: boolean
         blocked:
           type: string
+    GalleryAlbumList:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required:
+              - projectId
+              - name
+              - category
+              - cover
+              - imageCount
+            properties:
+              projectId:
+                format: uuid
+                type: string
+              name:
+                type: string
+              category:
+                anyOf:
+                  - type: string
+                  - type: "null"
+              cover:
+                type: object
+                required:
+                  - id
+                  - hash
+                properties:
+                  id:
+                    format: uuid
+                    type: string
+                  hash:
+                    type: string
+              imageCount:
+                type: integer
+    GalleryImagePage:
+      type: object
+      required:
+        - total
+        - nextCursor
+        - productAssets
+        - items
+      properties:
+        total:
+          type: integer
+        nextCursor:
+          anyOf:
+            - type: string
+            - type: "null"
+        productAssets:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - hash
+              - name
+            properties:
+              id:
+                format: uuid
+                type: string
+              hash:
+                type: string
+              name:
+                type: string
+        items:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - hash
+              - projectId
+              - storyboardItemId
+              - jobId
+              - generationBatchId
+              - parentOutputId
+              - rootOutputId
+              - title
+              - view
+              - tags
+              - model
+              - inputs
+              - inputSource
+              - createdAt
+              - width
+              - height
+            properties:
+              id:
+                format: uuid
+                type: string
+              hash:
+                type: string
+              projectId:
+                format: uuid
+                type: string
+              storyboardItemId:
+                format: uuid
+                type: string
+              jobId:
+                format: uuid
+                type: string
+              generationBatchId:
+                anyOf:
+                  - type: string
+                  - type: "null"
+              parentOutputId:
+                anyOf:
+                  - format: uuid
+                    type: string
+                  - type: "null"
+              rootOutputId:
+                anyOf:
+                  - format: uuid
+                    type: string
+                  - type: "null"
+              title:
+                type: string
+              view:
+                $ref: "#/components/schemas/GalleryView"
+              tags:
+                type: array
+                items:
+                  type: string
+              model:
+                anyOf:
+                  - type: object
+                    required:
+                      - id
+                      - name
+                      - available
+                    properties:
+                      id:
+                        format: uuid
+                        type: string
+                      name:
+                        anyOf:
+                          - type: string
+                          - type: "null"
+                      available:
+                        type: boolean
+                  - type: "null"
+              inputs:
+                type: array
+                items:
+                  type: object
+                  required:
+                    - id
+                    - name
+                    - role
+                    - hash
+                    - available
+                  properties:
+                    id:
+                      format: uuid
+                      type: string
+                    name:
+                      anyOf:
+                        - type: string
+                        - type: "null"
+                    role:
+                      anyOf:
+                        - type: string
+                        - type: "null"
+                    hash:
+                      anyOf:
+                        - type: string
+                        - type: "null"
+                    available:
+                      type: boolean
+              inputSource:
+                type: string
+                enum:
+                  - EXECUTED
+                  - STORYBOARD
+                  - UNKNOWN
+              createdAt:
+                format: date-time
+                type: string
+              width:
+                anyOf:
+                  - type: integer
+                  - type: "null"
+              height:
+                anyOf:
+                  - type: integer
+                  - type: "null"
+    GalleryView:
+      type: string
+      enum:
+        - MODEL
+        - MANNEQUIN
+        - ANGLES
+        - DETAIL
+        - OTHER
     PlatformTarget:
       type: string
       enum:
@@ -3116,7 +3374,7 @@ components:
             minLength: 1
             type: string
         requestedFixedShotIds:
-          maxItems: 13
+          maxItems: 14
           uniqueItems: true
           description: 从固定分镜范围中选取的镜头 ID，仅手动规划使用。
           type: array
@@ -3147,6 +3405,9 @@ components:
           minimum: 1
           maximum: 12
           type: integer
+        dressFormAdultProps:
+          description: 确认成人情趣主题并安排人台道具氛围图，仅适用于人台 AI 规划且图片上限至少为 9。
+          type: boolean
         imageResolution:
           $ref: "#/components/schemas/ImageResolution"
         imageAspectRatio:
@@ -4345,6 +4606,13 @@ components:
                   type: string
                 compiledPrompt:
                   type: string
+                dressFormColorMatchProp:
+                  description: 本次下发给生图服务的人台陈列道具。
+                  type: string
+                  enum:
+                    - cross-buckle
+                    - feather-wand
+                    - mouth-ring
                 ecommerceSkillRecipeIds:
                   type: array
                   items:
@@ -5239,7 +5507,7 @@ components:
             minLength: 1
             type: string
         requestedFixedShotIds:
-          maxItems: 13
+          maxItems: 14
           uniqueItems: true
           type: array
           items:
@@ -5268,6 +5536,9 @@ components:
           minimum: 1
           maximum: 12
           type: integer
+        dressFormAdultProps:
+          description: 确认成人情趣主题并安排人台道具氛围图，仅适用于人台 AI 规划且图片上限至少为 9。
+          type: boolean
         imageResolution:
           $ref: "#/components/schemas/ImageResolution"
         imageAspectRatio:
@@ -5686,7 +5957,7 @@ components:
             minLength: 1
             type: string
         requestedFixedShotIds:
-          maxItems: 13
+          maxItems: 14
           uniqueItems: true
           description: 手动规划可选的固定分镜 ID 列表。
           type: array

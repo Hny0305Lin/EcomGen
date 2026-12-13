@@ -1135,13 +1135,13 @@ describe("POST /api/v1/projects/:projectId/planning-jobs 规划指纹", () => {
     const submitted = await app.inject({
       method: "POST",
       url: `/api/v1/projects/${project.id}/planning-jobs`,
-      payload: { planningMode: "MANUAL", requestedFixedShotIds: ["selfie", "face-obscured"] },
+      payload: { planningMode: "MANUAL", requestedFixedShotIds: ["selfie", "face-obscured", "buyer-hashtag", "buyer-detail", "text-creative"] },
     });
 
     expect(submitted.statusCode).toBe(202);
     expect(repository.getJob(submitted.json<{ id: string }>().id)?.input).toMatchObject({
       planningMode: "MANUAL",
-      requestedFixedShotIds: ["selfie", "face-obscured"],
+      requestedFixedShotIds: ["selfie", "face-obscured", "buyer-hashtag", "buyer-detail", "text-creative"],
     });
 
     const unknown = await app.inject({
@@ -1150,6 +1150,13 @@ describe("POST /api/v1/projects/:projectId/planning-jobs 规划指纹", () => {
       payload: { planningMode: "MANUAL", requestedFixedShotIds: ["unknown-fixed-shot"] },
     });
     expect(unknown.statusCode).toBe(400);
+
+    const removed = await app.inject({
+      method: "POST",
+      url: `/api/v1/projects/${project.id}/planning-jobs`,
+      payload: { planningMode: "MANUAL", requestedFixedShotIds: ["lifestyle", "detail-2"] },
+    });
+    expect(removed.statusCode).toBe(400);
   });
 
   it("系列规划快照包含所选模特库档案，并校验它对应的定妆照", async () => {

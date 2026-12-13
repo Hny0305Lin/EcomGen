@@ -47,6 +47,10 @@ export function useProjectEvents(projectId: string | undefined): EventConnection
         return;
       }
       for (const key of invalidateKeysForEvent(projectId, type, eventResourceId(event.data, type))) invalidate(key);
+      if (type === "output.created") {
+        invalidate(qk.galleryAlbums);
+        invalidate(qk.galleryImages(projectId));
+      }
     };
 
     source.addEventListener("open", onOpen);

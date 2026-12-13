@@ -62,7 +62,7 @@ export interface SeriesShotDefinition {
   content?: boolean;
 }
 
-/** 详情默认顺序与授权上限由 API、Worker、工作台共享。 */
+/** 系列图镜头定义与顺序；工作台固定分镜范围由 FIXED_STORYBOARD_SHOTS 单独声明。 */
 export const SERIES_SHOTS: readonly SeriesShotDefinition[] = [
   { id: "half", label: "半身上身", intent: "首屏，腰部以上正面构图，展示上身局部和商品轮廓", template: "model-showcase", role: "HERO", ratio: "3:4", model: true },
   { id: "front", label: "商品正面", intent: "正视，辨认正面轮廓和结构", template: "hero-image", role: "HERO", ratio: "3:4", source: "FRONT" },
@@ -73,11 +73,35 @@ export const SERIES_SHOTS: readonly SeriesShotDefinition[] = [
   { id: "detail-2", label: "细节说明二", intent: "呈现另一个独立、有图证的商品细节", template: "detail-macro", role: "VARIANT", ratio: "4:3", source: "DETAIL_2" },
   { id: "structure", label: "结构标注与购买判断", intent: "显示已标注的结构，与购买相关的短标签指向其可见部位", template: "infographic", role: "CTA", ratio: "3:4", source: "STRUCTURE" },
   { id: "selfie", label: "买家自拍风", intent: "手持自拍视角、近景和自然生活光，保留商品可读性", template: "ugc-style", role: "SCENE", ratio: "3:4", model: true, content: true },
+  { id: "buyer-hashtag", label: "话题标签买家秀拼贴", intent: "将同一位成年模特上身展示商品的多张自然手机照片拼成卡片墙，周围以弹幕式 #话题标签点缀；标签只提炼项目已核验的商品特点，不伪造顾客评价、销量或热度", template: "social-media", role: "SCENE", ratio: "3:4", model: true, content: true },
+  { id: "buyer-detail", label: "买家秀卖点与细节", intent: "制作上下分区的纵向详情图：上半部为成年模特穿着商品的上身姿势照片，内衣品类采用成熟、时尚、克制的性感姿势，并配相框式有吸引力的简洁商品文案；下半部为商品局部细节图与文字说明框，所有文案仅使用项目已核验的信息，不伪造评价或功效", template: "infographic", role: "TRUST", ratio: "3:4", model: true, content: true },
   { id: "face-obscured", label: "眼罩或手机遮脸风", intent: "用眼罩或手机自然遮住面部，保持商品和上身效果清晰可见的自拍构图", template: "ugc-style", role: "SCENE", ratio: "3:4", model: true, content: true },
   { id: "phone", label: "手机摄影风上身", intent: "由他人手机拍摄的中远景和自然光，展示真实生活比例", template: "social-media", role: "SCENE", ratio: "3:4", model: true, content: true },
   { id: "cover", label: "杂志封面风", intent: "编辑构图和有方向的光线，保留编辑留白", template: "magazine-editorial", role: "HERO", ratio: "3:4", model: true, content: true },
   { id: "lifestyle", label: "使用场景", intent: "用类目适配的环境说明商品的可见使用方式", template: "lifestyle-scene", role: "SCENE", ratio: "4:3" },
 ];
+
+/** 工作台固定分镜范围；系列图可以继续使用其它镜头定义。 */
+export const TEXT_CREATIVE_SHOT_ID = "text-creative";
+const TEXT_CREATIVE_SHOT: SeriesShotDefinition = {
+  id: TEXT_CREATIVE_SHOT_ID,
+  label: "文字创意内容",
+  intent: "一张纵向两屏图文详情。第一屏展示上身或使用效果与三行文案，第二屏用材质特写、短标题和底部卖点卡说明商品细节。",
+  template: "infographic",
+  role: "DETAIL",
+  ratio: "9:16",
+};
+
+const FIXED_STORYBOARD_SHOT_ID_SET = new Set([
+  "half", "front", "back", "full", "macro", "detail-1", "structure", "selfie",
+  "buyer-hashtag", "buyer-detail", "face-obscured", "phone", "cover",
+]);
+export const FIXED_STORYBOARD_SHOTS: readonly SeriesShotDefinition[] = [
+  ...SERIES_SHOTS.filter((shot) => FIXED_STORYBOARD_SHOT_ID_SET.has(shot.id)),
+  TEXT_CREATIVE_SHOT,
+];
+
+export const MAX_FIXED_STORYBOARD_SHOTS = FIXED_STORYBOARD_SHOTS.length;
 
 const FIXED_SHOT_ASSET_TYPE_PREFIX = "fixed-shot/";
 
@@ -89,6 +113,7 @@ export function fixedShotAssetType(shotId: string): string {
 export function fixedShotFromAssetType(assetType: string): SeriesShotDefinition | undefined {
   if (!assetType.startsWith(FIXED_SHOT_ASSET_TYPE_PREFIX)) return undefined;
   const shotId = assetType.slice(FIXED_SHOT_ASSET_TYPE_PREFIX.length);
+  if (shotId === TEXT_CREATIVE_SHOT_ID) return TEXT_CREATIVE_SHOT;
   return SERIES_SHOTS.find((shot) => shot.id === shotId);
 }
 

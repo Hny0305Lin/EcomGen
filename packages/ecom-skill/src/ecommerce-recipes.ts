@@ -1,3 +1,6 @@
+import { DRESS_FORM_RECIPE_ID, DRESS_FORM_RECIPE_VERSION } from "@ecomgen/contracts";
+import { DRESS_FORM_STUDIO_LIGHTING } from "./dress-form-prompt.js";
+
 /**
  * 经过 EcomGen 约束改写的 ecommerce-skills 配方索引。
  * 上游原始 SKILL.md 与脚本不参与运行时，能力和素材前置条件在这里结构化维护。
@@ -25,6 +28,14 @@ export interface EcomSkillRecipe {
 }
 
 const recipes: readonly EcomSkillRecipe[] = [
+  // EcomGen 自有配方，补充上游目录中的实体人台棚拍流程。
+  {
+    id: DRESS_FORM_RECIPE_ID, name: "服装人台多视角",
+    description: "黑底弱斜光拍摄实体人台，可加左右前后 45° 和工艺细节。开启成人道具氛围图后，第 9 镜至上限均为不同的道具搭配。",
+    workflows: ["PLAN"], requiredAssets: [{ role: "PRODUCT_TRUTH", minimum: 1 }], minimumInputImages: 1,
+    requiresImageGeneration: true, requiresImageEdit: false,
+    promptGuidance: `Photograph the exact garment on the same visible headless matte ivory molded-plastic dress form, with consistent scale, waist-height camera, natural drape and a grounded floor stand. ${DRESS_FORM_STUDIO_LIGHTING.ENGLISH} Start with separate front, true left profile, true right profile and back frames. Left and right are the dress form's own sides. Follow the supplied shot list for front and rear obliques. When the adult props option is selected, plan the eight garment views and reserve all following slots for the application's prop scenes. Otherwise use available slots for distinct source-visible details, and include a prop atmosphere shot only if listed and supported by clear product evidence. Flag unobserved areas for review.`,
+  },
   {
     id: "fission-pattern", name: "一图裂变套图", description: "以一张商品图规划多个角度、细节和使用场景。",
     workflows: ["PLAN"], requiredAssets: [{ role: "PRODUCT_TRUTH", minimum: 1 }], minimumInputImages: 1,
@@ -89,7 +100,7 @@ const recipes: readonly EcomSkillRecipe[] = [
 
 export const ECOMMERCE_SKILL_RECIPES: readonly EcomSkillRecipe[] = Object.freeze(recipes);
 
-export const ECOMMERCE_SKILL_RECIPES_HASH = "ecommerce-skills@6abe180a6b58c86307b8b5842429faea0f5f5c50";
+export const ECOMMERCE_SKILL_RECIPES_HASH = `ecommerce-skills@${ECOMMERCE_SKILLS_SOURCE.commit}+dress-form.${DRESS_FORM_RECIPE_VERSION}`;
 
 export function getEcommerceSkillRecipe(id: string): EcomSkillRecipe | undefined {
   return ECOMMERCE_SKILL_RECIPES.find((recipe) => recipe.id === id);

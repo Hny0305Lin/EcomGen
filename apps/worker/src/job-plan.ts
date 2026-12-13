@@ -1,6 +1,6 @@
 import type { JobRecord } from "@ecomgen/core";
-import { fixedShotFromAssetType, userAssetKindForRole } from "@ecomgen/contracts";
-import type { ImageAspectRatio, ImageResolution, PlanningMode } from "@ecomgen/contracts";
+import { DRESS_FORM_ASPECT_RATIO, DRESS_FORM_RECIPE_ID, dressFormShotFromAssetType, fixedShotFromAssetType, userAssetKindForRole } from "@ecomgen/contracts";
+import type { CreatePlanningJobInput } from "@ecomgen/contracts";
 import { planStoryboard } from "@ecomgen/agent";
 import { buildReasoningModel } from "@ecomgen/providers";
 import { getEcommerceSkillRecipes, minimumAssetsForRecipes } from "@ecomgen/ecom-skill";
@@ -15,9 +15,10 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
   const project = projectFor(job); const provider = providerFor(project.reasoningProviderId); const model = provider.models.find((candidate) => candidate.id === project.reasoningModelId);
   if (!model) throw new Error("Configured reasoning model no longer exists in its provider");
   await updateJob(job, { progress: 25 });
-  const input = job.input as { planningMode?: PlanningMode; requestedTypes?: string[]; requestedSuiteShots?: string[]; requestedFixedShotIds?: string[]; ecommerceSkillRecipeIds?: string[]; userInstruction?: string; candidatesPerType?: number; targetImageCount?: number; imageResolution?: ImageResolution; imageAspectRatio?: ImageAspectRatio };
+  const input = job.input as CreatePlanningJobInput;
   const assets = repository.listAssets(project.id);
   let visualAssets = selectVisionAssets(assets);
+  let dressFormMaxInputImages: number | undefined;
   const ecommerceRecipes = input.ecommerceSkillRecipeIds?.length ? getEcommerceSkillRecipes(input.ecommerceSkillRecipeIds, "PLAN") : [];
   if (ecommerceRecipes.length > 0) {
     const requiredAssets = minimumAssetsForRecipes(ecommerceRecipes);
@@ -30,6 +31,7 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
     if (!imageModel || (imageModel.imageApiKind !== "openai_images" && imageModel.imageApiKind !== "gemini") || (imageModel.maxInputImages ?? 0) < requiredImageCount) {
       throw new Error(`CAPABILITY_UNSUPPORTED: 所选生图模型需支持本次配方要求的 ${requiredImageCount} 张输入图和可执行的图像 API`);
     }
+    if (ecommerceRecipes.some((recipe) => recipe.id === DRESS_FORM_RECIPE_ID)) dressFormMaxInputImages = imageModel.maxInputImages;
     const selected = new Set<string>();
     for (const requirement of requiredAssets) {
       const matches = requirement.role === "PRODUCT_TRUTH"
@@ -76,6 +78,8 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
     requestedSuiteShots: input.requestedSuiteShots,
     requestedFixedShotIds: input.requestedFixedShotIds,
     ecommerceSkillRecipeIds: input.ecommerceSkillRecipeIds,
+    dressFormAdultProps: input.dressFormAdultProps,
+    dressFormMaxInputImages,
     suites: suiteCatalog.listSuites(),
     userTemplates: compiledUserTemplates(),
     userInstruction: input.userInstruction,
@@ -92,10 +96,10 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
   throwIfCancelled(job);
   const effectiveAspectRatio = input.imageAspectRatio ?? project.imageAspectRatio;
   const storyboard = repository.saveStoryboard(project.id, plan.campaignStyleLock, "DRAFT", plan.items.map((item) => {
-    const fixedShot = fixedShotFromAssetType(item.assetType);
+    const shotAspectRatio = dressFormShotFromAssetType(item.assetType) ? DRESS_FORM_ASPECT_RATIO : fixedShotFromAssetType(item.assetType)?.ratio;
     return {
       ...item,
-      ...(fixedShot ? { imageAspectRatio: effectiveAspectRatio === "AUTO" ? fixedShot.ratio : effectiveAspectRatio } : {}),
+      ...(shotAspectRatio ? { imageAspectRatio: effectiveAspectRatio === "AUTO" ? shotAspectRatio : effectiveAspectRatio } : {}),
       ecommerceSkillRecipeIds: input.ecommerceSkillRecipeIds ?? [],
       status: "DRAFT",
       compiledPrompt: null,
@@ -118,6 +122,7 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
       planning: {
         planningMode: input.planningMode ?? "AI", requestedTypes: input.requestedTypes ?? [], requestedSuiteShots: input.requestedSuiteShots ?? [], requestedFixedShotIds: input.requestedFixedShotIds ?? [], ecommerceSkillRecipeIds: input.ecommerceSkillRecipeIds ?? [],
         targetImageCount: input.targetImageCount ?? null, userInstruction: input.userInstruction ?? null,
+        ...(input.dressFormAdultProps ? { dressFormAdultProps: true } : {}),
       },
     },
   });

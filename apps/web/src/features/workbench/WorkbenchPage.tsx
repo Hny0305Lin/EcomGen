@@ -49,6 +49,7 @@ export function WorkbenchPage() {
     nextParams.delete("stage");
     nextParams.delete("item");
     nextParams.delete("batch");
+    nextParams.delete("output");
     void navigate(`/projects/${projectId}?${nextParams.toString()}`, { replace: true });
   };
 
@@ -146,7 +147,7 @@ export function WorkbenchPage() {
               onGenerated={() => setView("results")}
             />
           ) : null}
-          {view === "results" ? <ResultsWorkspace detail={detail} /> : null}
+          {view === "results" ? <ResultsWorkspace detail={detail} initialOutputId={searchParams.get("output")} /> : null}
         </main>
       </div>
     </div>

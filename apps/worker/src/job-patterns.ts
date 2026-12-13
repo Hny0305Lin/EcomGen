@@ -10,6 +10,7 @@ import {
   TILEABILITY_ALGORITHM_VERSION,
   isSegmentationProtocol,
   DEFAULT_IMAGE_QUALITY,
+  openAiImageModeration,
   resolveOpenAiImageSize,
 } from "@ecomgen/contracts";
 import type {
@@ -68,6 +69,7 @@ export async function executePatternExtract(ctx: WorkerContext, job: JobRecord, 
     const resolution = resolutionFromSnapshot(input.imageResolution);
     const editSize = openAiEditSize(model.id, resolution, "1:1", undefined);
     const inputFidelity = highInputFidelityForOpenAiImageModel(model.id);
+    const moderation = openAiImageModeration(model.id);
     const prompt = compilePatternGenerateExtractPrompt({ brief: typeof input.brief === "string" ? input.brief : undefined, background });
     await updateJob(job, { progress: 15, providerTaskId: EXTERNAL_REQUEST_STARTED });
     const result = await generator.editImage({
@@ -77,6 +79,7 @@ export async function executePatternExtract(ctx: WorkerContext, job: JobRecord, 
       ...(model.imageApiKind === "gemini" ? { imageAspectRatio: "1:1" as ImageAspectRatio, imageResolution: resolution } : {}),
       ...(editSize ? { size: editSize } : {}),
       ...(inputFidelity ? { inputFidelity } : {}),
+      ...(moderation ? { moderation } : {}),
       ...(backgroundPlan.transparent ?? {}),
       idempotencyKey: generationKeyFor(job.id, 1),
       signal,
@@ -286,6 +289,7 @@ export async function executePatternVariant(ctx: WorkerContext, job: JobRecord, 
     await updateJob(job, { providerTaskId: EXTERNAL_REQUEST_STARTED, progress: 20 + Math.round(((candidateIndex - 1) / candidateCount) * 60) });
     const editSize = openAiEditSize(model.id, resolution, "1:1", undefined);
     const inputFidelity = highInputFidelityForOpenAiImageModel(model.id);
+    const moderation = openAiImageModeration(model.id);
     const result = await generator.editImage({
       model: model.id,
       prompt,
@@ -293,6 +297,7 @@ export async function executePatternVariant(ctx: WorkerContext, job: JobRecord, 
       ...(model.imageApiKind === "gemini" ? { imageAspectRatio: "1:1" as ImageAspectRatio, imageResolution: resolution } : {}),
       ...(editSize ? { size: editSize } : {}),
       ...(inputFidelity ? { inputFidelity } : {}),
+      ...(moderation ? { moderation } : {}),
       ...(backgroundPlan.transparent ?? {}),
       idempotencyKey: generationKeyFor(job.id, candidateIndex),
       signal,

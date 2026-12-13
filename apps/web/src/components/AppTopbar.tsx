@@ -1,5 +1,5 @@
 import { Button } from "antd";
-import { Aperture, LayoutGrid, LibraryBig, Settings2, Shapes, Sparkles, UserRound } from "lucide-react";
+import { Aperture, Images, LayoutGrid, LibraryBig, Settings2, Shapes, Sparkles, UserRound } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 
@@ -12,7 +12,7 @@ import styles from "./AppTopbar.module.css";
  * `drafts` 只用于标记"当前在草稿页"——草稿属于花型工坊，不作为全局目的地列出，
  * 入口在花型工坊页头；缺了它，草稿页会把自己的上级「花型工坊」也藏掉。
  */
-export type AppTopbarSection = "home" | "forge" | "patterns" | "drafts" | "library" | "models" | "workbench";
+export type AppTopbarSection = "home" | "forge" | "patterns" | "drafts" | "library" | "models" | "gallery" | "workbench";
 
 /** 全局可达的分区入口，数组顺序即展示顺序。 */
 const NAV_SECTIONS: Array<{ section: AppTopbarSection; path: string; label: string; icon: ReactNode }> = [
@@ -21,6 +21,7 @@ const NAV_SECTIONS: Array<{ section: AppTopbarSection; path: string; label: stri
   { section: "patterns", path: "/patterns", label: "花型工坊", icon: <Shapes size={16} strokeWidth={1.75} /> },
   { section: "library", path: "/library", label: "资产库", icon: <LibraryBig size={16} strokeWidth={1.75} /> },
   { section: "models", path: "/models", label: "模特库", icon: <UserRound size={16} strokeWidth={1.75} /> },
+  { section: "gallery", path: "/gallery", label: "个人图库", icon: <Images size={16} strokeWidth={1.75} /> },
 ];
 
 interface AppTopbarProps {

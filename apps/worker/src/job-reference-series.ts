@@ -41,7 +41,9 @@ export function seriesShotInputs(snapshot: ReferenceSeriesInput, shot: SeriesSho
     if (inputs.length < orderedInputs.length) warnings.push("当前生图模型的输入容量有限，已优先保留本镜主视图和前几张同款实物图。");
     return { inputs: source && !referenceLimitBlock ? inputs : [], annotations, sourceId: source?.assetId, blocked: blocked ?? referenceLimitBlock, warnings };
   }
-  const model = shot.model && !genericModel ? sourceFor("TRY_ON") ?? sourceFor("MODEL") : undefined;
+  const model = shot.model && !genericModel
+    ? snapshot.modelId ? sourceFor("MODEL") : sourceFor("TRY_ON") ?? sourceFor("MODEL")
+    : undefined;
   const required = [...new Map([product, model].filter((entry): entry is Source => Boolean(entry)).map((entry) => [entry.assetId, entry])).values()];
   const additionalProductTruth = sources.filter((entry) => isSeriesTruth(entry.role) && !required.some((requiredEntry) => requiredEntry.assetId === entry.assetId));
   const optional = [

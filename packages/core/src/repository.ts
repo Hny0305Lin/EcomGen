@@ -20,8 +20,10 @@ import {
   type WebResearchAttemptRecord,
 } from "./repositories/jobRepository.js";
 import { LibraryRepository, type LibraryItemPage } from "./repositories/libraryRepository.js";
+import { GalleryRepository } from "./repositories/galleryRepository.js";
 import {
   ModelRepository,
+  resolveModelByReferenceHashes,
   type ModelPortraitRecord,
   type ModelRecord,
 } from "./repositories/modelRepository.js";
@@ -107,6 +109,7 @@ export class EcomRepository {
   private readonly editSessions: EditSessionRepository;
   private readonly exports: ExportRepository;
   private readonly library: LibraryRepository;
+  private readonly gallery: GalleryRepository;
 
   public constructor(private readonly db: SqliteDatabase) {
     this.providers = new ProviderRepository(db);
@@ -123,6 +126,7 @@ export class EcomRepository {
     this.outputs = new OutputRepository(db);
     this.editSessions = new EditSessionRepository(db);
     this.exports = new ExportRepository(db);
+    this.gallery = new GalleryRepository(db, this.assets);
     this.library = new LibraryRepository(db, {
       getAsset: (id) => this.assets.getAsset(id),
       getOutput: (id) => this.outputs.getOutput(id),
@@ -176,6 +180,10 @@ export class EcomRepository {
   public deleteModelPortrait(portraitId: string): boolean { return this.models.deleteModelPortrait(portraitId); }
   public listAllModelPortraits(): ModelPortraitRecord[] { return this.models.listAllModelPortraits(); }
   public listModelPortraitsByJobId(jobId: string): ModelPortraitRecord[] { return this.models.listModelPortraitsByJobId(jobId); }
+  public resolveModelByReferenceHashes(hashes: string[]): Pick<ModelRecord, "id" | "name"> | null { return resolveModelByReferenceHashes(this.db, hashes); }
+
+  public listGalleryAlbums(modelId?: string) { return this.gallery.listAlbums(modelId); }
+  public listGalleryImages(projectId: string, filters: Parameters<GalleryRepository["listImages"]>[1]) { return this.gallery.listImages(projectId, filters); }
 
   // ---- patterns / print packs / listing results ----
   public listPatterns(): PatternRecord[] { return this.patterns.listPatterns(); }

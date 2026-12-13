@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   CompositePolicy,
+  DressFormColorMatchProp,
   EditExecutionMode,
   EditOperation,
   ImageAspectRatio,
@@ -32,6 +33,11 @@ export interface GenerationSnapshot {
   compiledPrompt?: string;
   revision?: string;
   assetHashes?: Record<string, string>;
+  /** 实际随本次生图请求提交的输入，供图库在素材更换或移除后保留证据。 */
+  inputAssets?: Array<{ id: string; name: string; role: string; hash: string }>;
+  galleryShot?: { title: string; assetType: string; shotRole: string | null };
+  galleryModel?: { id: string; name: string | null } | null;
+  dressFormColorMatchProp?: DressFormColorMatchProp["id"];
   ecommerceSkillRecipeIds?: string[];
 }
 

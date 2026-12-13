@@ -1,5 +1,6 @@
 export * from "./catalog.js";
 export * from "./ecommerce-recipes.js";
+export * from "./dress-form-prompt.js";
 export * from "./product-family.js";
 export * from "./model-cast.js";
 export * from "./pattern-prompt-fragments.js";

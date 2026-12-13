@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -9,7 +9,7 @@ import { crc32, deflateSync, gzipSync } from "node:zlib";
 import { mockSeriesImages, mockSeriesPlan, testReferenceSeries } from "./e2e-reference-series.mjs";
 
 const root = resolve(import.meta.dirname, "..");
-const dataDir = join(root, "data-e2e-mock");
+const dataDir = mkdtempSync(join(root, "data-e2e-mock-"));
 // 生图产物用运行时生成的合法 1x1 PNG：旧的硬编码 base64 实际是损坏的 PNG，此前没有链路真正解码过它。
 const onePixelPng = solidPng(26, 58, 46).toString("base64");
 const onePixelReferencePng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
@@ -67,7 +67,6 @@ let workerReady = false;
 let mock;
 
 try {
-  rmSync(dataDir, { recursive: true, force: true });
   const seriesFixtures = await mockSeriesImages();
   mock = createServer(async (request, response) => {
     const body = await readBody(request);
@@ -85,8 +84,11 @@ try {
         return;
       }
       if (requestText.includes("Existing final prompt:")) {
+        const prompt = requestText.includes("改用更柔和的灯光")
+          ? "用更柔和的灯光拍摄实体人台，保留商品原图的服装款式、颜色和结构。"
+          : plan.items[0].promptInstruction + " Revision applied: initial.";
         response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-        response.write(`data: ${JSON.stringify({ id: "mock-revision", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: JSON.stringify({ prompt: plan.items[0].promptInstruction + " Revision applied: initial." }) }, finish_reason: null }] })}\n\n`);
+        response.write(`data: ${JSON.stringify({ id: "mock-revision", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: JSON.stringify({ prompt }) }, finish_reason: null }] })}\n\n`);
         response.write(`data: ${JSON.stringify({ id: "mock-revision", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
         response.write("data: [DONE]\n\n");
         response.end();
@@ -121,6 +123,59 @@ try {
         response.write(`data: ${JSON.stringify({ id: "mock-suite-forge", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
         response.write("data: [DONE]\n\n");
         response.end();
+        return;
+      }
+      if (requestText.includes("# Fixed text creative detail page")) {
+        const textCreativePlan = {
+          campaignStyleLock: "soft ivory and deep red with side window light",
+          items: [{
+            ...customPlan().items[0],
+            assetType: "fixed-shot/text-creative",
+            displayName: "文字创意内容",
+            shotRole: "DETAIL",
+            promptInstruction: "保持礼盒造型、颜色与丝带位置，用柔和侧窗光拍摄同款礼盒的送礼场景和丝带近景。",
+            textCreative: {
+              topLines: ["Clean square silhouette", "Ribbon crosses the lid", "Ready for holiday gifting"],
+              detailTitle: "Textured ribbon, clean edges",
+              detailHighlights: ["Crossed ribbon", "Square lid", "Deep red finish"],
+              detailBody: ["See the crossed ribbon and the edges of the lid up close."],
+            },
+          }],
+        };
+        response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+        response.write(`data: ${JSON.stringify({ id: "mock-text-creative-plan", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: JSON.stringify(textCreativePlan) }, finish_reason: null }] })}\n\n`);
+        response.write(`data: ${JSON.stringify({ id: "mock-text-creative-plan", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
+        response.end("data: [DONE]\n\n");
+        return;
+      }
+      if (requestText.includes("dressFormShots")) {
+        const directions = ["front", "left", "right", "back", "front-left-45", "front-right-45"];
+        if (requestText.includes('\\"dressFormAdultProps\\":true')) {
+          // 模拟模型用满上限但漏掉显式选中的道具镜头。
+          directions.push("back-left-45", "back-right-45", "detail-upper", "detail-fabric", "detail-hem", "detail");
+        }
+        const isAdultApparel = requestText.includes("成人情趣服饰");
+        if (isAdultApparel) directions.push("accessories");
+        const items = directions.map((direction, index) => ({
+          ...plan.items[0],
+          assetType: `dress-form/${direction}`,
+          displayName: `人台 ${index + 1}`,
+          shotRole: index === 0 ? "HERO" : direction === "accessories" ? "SCENE" : direction.startsWith("detail") ? "DETAIL" : "VARIANT",
+          templateVariant: null,
+          referencedAssets: ["P1"],
+          mode: "CREATIVE",
+          promptInstruction: direction === "accessories"
+            ? "保持原款服装，侧边低台陈列一根点亮的蜡烛。"
+            : "保持商品原图的服装款式、颜色和结构，用黑底弱斜光拍摄实体人台。",
+          dressFormAccessoryEvidence: direction === "accessories" ? { source: "PROJECT", cue: "成人情趣服饰" } : null,
+          factClaims: [],
+          sortOrder: index,
+        }));
+        response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+        for (const [delta, finish_reason] of [[{ content: JSON.stringify({ campaignStyleLock: "matte black studio with a dim oblique key", items }) }, null], [{}, "stop"]]) {
+          response.write(`data: ${JSON.stringify({ id: "mock-dress-form", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
+        }
+        response.end("data: [DONE]\n\n");
         return;
       }
       // 自定义模板 MANUAL 规划：payload.userTemplates 注入的 custom_prompt 以 marker 识别
@@ -200,6 +255,10 @@ try {
         return;
       }
       observed.imagePrompt = seriesPrompt;
+      if (observed.imagePrompt.includes("color-match-fixture:rejected")) {
+        response.writeHead(400).end('{"error":{"message":"mock rejected prop shot"}}');
+        return;
+      }
       // 取消场景：上游一直不返回。若 Worker 取消没有真正中断连接，这里永远不会观测到 abort。
       if (observed.imagePrompt.includes(hangingImagePromptMarker)) {
         cancellation.hangingRequests += 1;
@@ -576,6 +635,123 @@ try {
   const customGenerationJob = await waitJob(base, customGeneration.jobs[0].id);
   assert.equal(customGenerationJob.status, "SUCCEEDED");
   assert.match(observed.imagePrompt, /festive ribbon close-up/);
+  const textCreativePlanning = await requestJson(`${base}/projects/${customProject.id}/planning-jobs`, "POST", { planningMode: "MANUAL", requestedFixedShotIds: ["text-creative"] });
+  const textCreativePlanningJob = await waitJob(base, textCreativePlanning.id);
+  assert.equal(textCreativePlanningJob.status, "SUCCEEDED", JSON.stringify(textCreativePlanningJob));
+  const textCreativeStoryboard = await requestJson(`${base}/projects/${customProject.id}/storyboard`, "GET");
+  const textCreativeItems = textCreativeStoryboard.items.filter((item) => item.assetType === "fixed-shot/text-creative");
+  assert.equal(textCreativeItems.length, 1);
+  const textCreativeItem = textCreativeItems[0];
+  assert.equal(textCreativeItem.displayName, "文字创意内容");
+  assert.equal(textCreativeItem.imageAspectRatio, "9:16");
+  assert.match(textCreativeItem.promptInstruction, /第一屏[\s\S]*Clean square silhouette[\s\S]*第二屏[\s\S]*Textured ribbon, clean edges[\s\S]*See the crossed ribbon/);
+  await requestJson(`${base}/projects/${customProject.id}/storyboard/confirm`, "POST", { version: textCreativeStoryboard.storyboard.version });
+  const textCreativeGeneration = await requestJson(`${base}/projects/${customProject.id}/generation-jobs`, "POST", { storyboardItemIds: [textCreativeItem.id] });
+  const textCreativeGenerationJob = await waitJob(base, textCreativeGeneration.jobs[0].id);
+  assert.equal(textCreativeGenerationJob.status, "SUCCEEDED", JSON.stringify(textCreativeGenerationJob));
+  assert.equal(JSON.parse(observed.imagePrompt).prompt, textCreativeItem.promptInstruction);
+  console.log("Mock E2E passed: text creative fixed-shot planning -> confirm -> generate");
+  const garmentForm = new FormData();
+  garmentForm.append("role", "PRODUCT_TRUTH");
+  garmentForm.append("file", new Blob([Buffer.from(onePixelPng, "base64")], { type: "image/png" }), "garment.png");
+  const garmentUpload = await fetch(`${base}/projects/${customProject.id}/assets`, { method: "POST", body: garmentForm });
+  assert.equal(garmentUpload.status, 200);
+  const dressFormPlanning = await requestJson(`${base}/projects/${customProject.id}/planning-jobs`, "POST", { planningMode: "AI", ecommerceSkillRecipeIds: ["dress-form-multi-view"], targetImageCount: 8 });
+  assert.equal(dressFormPlanning.input.targetImageCount, 8);
+  const dressFormPlanningResult = await waitJob(base, dressFormPlanning.id);
+  assert.equal(dressFormPlanningResult.status, "SUCCEEDED", JSON.stringify(dressFormPlanningResult));
+  const dressFormStoryboard = await requestJson(`${base}/projects/${customProject.id}/storyboard`, "GET");
+  const dressFormItems = dressFormStoryboard.items.filter((item) => item.storyboardVersion === dressFormStoryboard.storyboard.version);
+  assert.deepEqual(dressFormItems.map((item) => item.assetType), ["dress-form/front", "dress-form/left", "dress-form/right", "dress-form/back", "dress-form/front-left-45", "dress-form/front-right-45"]);
+  const requiredShotDeletion = await fetch(`${base}/storyboard-items/${dressFormItems[1].id}`, { method: "DELETE" });
+  assert.equal(requiredShotDeletion.status, 409);
+  await requestJson(`${base}/projects/${customProject.id}/storyboard/confirm`, "POST", { version: dressFormStoryboard.storyboard.version });
+  const dressFormGeneration = await requestJson(`${base}/projects/${customProject.id}/generation-jobs`, "POST", { storyboardItemIds: dressFormItems.map((item) => item.id) });
+  assert.equal(dressFormGeneration.jobs.length, 6);
+  const dressFormResults = await Promise.all(dressFormGeneration.jobs.map((job) => waitJob(base, job.id)));
+  assert.ok(dressFormResults.every((job) => job.status === "SUCCEEDED"), JSON.stringify(dressFormResults));
+  const rightRemake = await requestJson(`${base}/projects/${customProject.id}/generation-jobs`, "POST", { storyboardItemIds: [dressFormItems[5].id], revision: "改用更柔和的灯光" });
+  const rightRemakeResult = await waitJob(base, rightRemake.jobs[0].id);
+  assert.equal(rightRemakeResult.status, "SUCCEEDED", JSON.stringify(rightRemakeResult));
+  const dressFormOutputs = await requestJson(`${base}/projects/${customProject.id}/outputs`, "GET");
+  const rightRemakeOutput = dressFormOutputs.find((output) => output.jobId === rightRemake.jobs[0].id);
+  assert.match(rightRemakeOutput.generationSnapshot.compiledPrompt, /人台自身的右侧转 45°.*胸前轮廓朝画面右方/);
+  assert.match(rightRemakeOutput.generationSnapshot.compiledPrompt, /哑光黑无缝棚景与低亮度左上斜侧柔光/);
+  assert.match(rightRemakeOutput.generationSnapshot.compiledPrompt, /落地支架的米白色哑光塑料/);
+  assert.match(rightRemakeOutput.generationSnapshot.compiledPrompt, /用更柔和的灯光拍摄实体人台/);
+  const dressFormGallery = await requestJson(`${base}/gallery/albums/${customProject.id}/images?view=MANNEQUIN`, "GET");
+  assert.equal(dressFormGallery.total, 7);
+  for (const [index, tag] of ["正面", "左侧面", "右侧面", "背面", "左前 45°", "右前 45°"].entries()) {
+    assert.ok(dressFormGallery.items.some((image) => image.storyboardItemId === dressFormItems[index].id && image.tags.includes(tag)
+      && image.projectId === customProject.id && image.inputs.some((input) => input.role === "PRODUCT_TRUTH" && input.name === "garment.png")));
+  }
+  const accessoryPlan = await requestJson(`${base}/projects/${customProject.id}/planning-jobs`, "POST", { planningMode: "AI", ecommerceSkillRecipeIds: ["dress-form-multi-view"], targetImageCount: 12, dressFormAdultProps: true });
+  assert.equal(accessoryPlan.input.dressFormAdultProps, true);
+  const accessoryPlanResult = await waitJob(base, accessoryPlan.id);
+  assert.equal(accessoryPlanResult.status, "SUCCEEDED", JSON.stringify(accessoryPlanResult));
+  const accessoryStoryboard = await requestJson(`${base}/projects/${customProject.id}/storyboard`, "GET");
+  const accessoryItems = accessoryStoryboard.items.filter((item) => item.storyboardVersion === accessoryStoryboard.storyboard.version);
+  assert.equal(accessoryItems.length, 12);
+  assert.deepEqual(accessoryItems.slice(6, 8).map((item) => item.assetType), ["dress-form/back-left-45", "dress-form/back-right-45"]);
+  const propItems = accessoryItems.slice(8);
+  const expectedProps = [
+    ["dress-form/accessories-collar", "项圈与铃铛", /项圈.*铃铛/],
+    ["dress-form/accessories-candle", "烛光搭配", /点亮的蜡烛.*亮度随距离衰减/],
+    ["dress-form/accessories-leg-ring", "人台腿环", /腿环实体环扣在一侧可见的哑光塑料大腿上/],
+    ["dress-form/accessories-color-match", "同色道具搭配", /皮革十字扣.*金属扣件/],
+  ];
+  assert.deepEqual(propItems.map((item) => item.assetType), expectedProps.map(([assetType]) => assetType));
+  for (const item of propItems) assert.deepEqual(item.referencedAssets, dressFormItems[0].referencedAssets);
+  const colorMatchItem = propItems[3];
+  assert.equal(colorMatchItem.templateVariant, "cross-buckle");
+  const accessorySnapshots = await requestJson(`${base}/projects/${customProject.id}/planning-config-snapshots`, "GET");
+  const accessorySnapshot = accessorySnapshots.find((snapshot) => snapshot.sourceJobId === accessoryPlan.id);
+  assert.equal(accessorySnapshot.payload.planning.dressFormAdultProps, true);
+  await requestJson(`${base}/storyboard-items/${colorMatchItem.id}`, "PATCH", { promptInstruction: `${colorMatchItem.promptInstruction}\ncolor-match-fixture:rejected` });
+  await requestJson(`${base}/projects/${customProject.id}/storyboard/confirm`, "POST", { version: accessoryStoryboard.storyboard.version });
+  const rejected = await requestJson(`${base}/projects/${customProject.id}/generation-jobs`, "POST", { storyboardItemIds: [colorMatchItem.id] });
+  assert.equal((await waitJob(base, rejected.jobs[0].id)).status, "FAILED");
+  const restored = await requestJson(`${base}/storyboard-items/${colorMatchItem.id}`, "PATCH", { promptInstruction: colorMatchItem.promptInstruction });
+  assert.equal(restored.status, "CONFIRMED");
+  const accessoryGeneration = await requestJson(`${base}/projects/${customProject.id}/generation-jobs`, "POST", { storyboardItemIds: propItems.map((item) => item.id) });
+  assert.equal(accessoryGeneration.jobs.length, propItems.length);
+  const accessoryResults = await Promise.all(accessoryGeneration.jobs.map((job) => waitJob(base, job.id)));
+  assert.ok(accessoryResults.every((job) => job.status === "SUCCEEDED"), JSON.stringify(accessoryResults));
+  const accessoryOutputs = await requestJson(`${base}/projects/${customProject.id}/outputs`, "GET");
+  const accessoryGallery = await requestJson(`${base}/gallery/albums/${customProject.id}/images?view=MANNEQUIN`, "GET");
+  for (const [index, [, tag, prompt]] of expectedProps.entries()) {
+    const storyboardItemId = propItems[index].id;
+    const output = accessoryOutputs.find((item) => item.storyboardItemId === storyboardItemId);
+    assert.match(output.generationSnapshot.compiledPrompt, prompt);
+    assert.match(output.generationSnapshot.compiledPrompt, /哑光黑无缝棚景与低亮度左上斜侧柔光/);
+    assert.ok(accessoryGallery.items.some((item) => item.storyboardItemId === storyboardItemId && item.tags.includes(tag)));
+  }
+  const colorMatchOutputs = [["十字扣", accessoryOutputs.find((output) => output.storyboardItemId === colorMatchItem.id).id]];
+  const options = [
+    ["feather-wand", "羽毛棒", /羽毛棒.*完整羽簇、握柄/],
+    ["mouth-ring", "口环", /口环.*中空圆环/],
+  ];
+  for (const [propId, label, prompt] of options) {
+    const updated = await requestJson(`${base}/storyboard-items/${colorMatchItem.id}`, "PATCH", { templateVariant: propId });
+    assert.equal(updated.templateVariant, propId);
+    const generation = await requestJson(`${base}/projects/${customProject.id}/generation-jobs`, "POST", { storyboardItemIds: [colorMatchItem.id], revision: "retry" });
+    assert.equal(generation.jobs.length, 1);
+    const { id, input } = generation.jobs[0];
+    assert.equal(input.dressFormColorMatchProp, propId);
+    const result = await waitJob(base, id);
+    assert.equal(result.status, "SUCCEEDED", JSON.stringify(result));
+    const outputs = await requestJson(`${base}/projects/${customProject.id}/outputs`, "GET");
+    const output = outputs.find((entry) => entry.jobId === id);
+    assert.equal(output.generationSnapshot.dressFormColorMatchProp, propId);
+    assert.match(output.generationSnapshot.compiledPrompt, prompt);
+    colorMatchOutputs.push([label, output.id]);
+  }
+  const colorMatchGallery = await requestJson(`${base}/gallery/albums/${customProject.id}/images?view=MANNEQUIN`, "GET");
+  for (const [label, outputId] of colorMatchOutputs) {
+    const image = colorMatchGallery.items.find((entry) => entry.id === outputId);
+    assert.deepEqual(image.tags.filter((tag) => colorMatchOutputs.some(([option]) => option === tag)), [label]);
+  }
+  console.log("Mock E2E passed: dress form views, remake, 12-shot adult props and gallery provenance");
   // 全局套图反推链路：脱离项目上传源图 → Worker 视觉反推 → 草稿预览 → 确认入库 → 套图目录可见
   const forgeForm = new FormData();
   forgeForm.append("providerId", provider.id);

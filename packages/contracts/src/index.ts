@@ -40,6 +40,8 @@ export * from "./legacy-schemas.js";
 export * from "./api-schemas.js";
 export * from "./api-requests.js";
 export * from "./reference-series.js";
+export * from "./dress-form.js";
+export * from "./gallery-schemas.js";
 export * from "./model-schemas.js";
 export * from "./pod-schemas.js";
 export * from "./pattern-draft-schemas.js";

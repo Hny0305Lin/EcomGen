@@ -15,7 +15,7 @@ describe("executeGeneration 固定分镜", () => {
       imageModelId: "gpt-image-1",
       imageResolution: "1K",
       imageAspectRatio: "AUTO",
-      referencedAssets: [],
+      referencedAssets: ["model-reference"],
       mode: "CREATIVE",
       promptInstruction: "用手机自然遮住面部，同时清楚展示商品。",
       factClaims: [],
@@ -29,12 +29,14 @@ describe("executeGeneration 固定分镜", () => {
     const repository = {
       getStoryboardItem: vi.fn(() => item),
       getStoryboard: vi.fn(() => ({ version: 1 })),
-      listAssets: vi.fn(() => []),
+      listAssets: vi.fn(() => [{ id: "model-reference", role: "STYLE_REFERENCE", hash: "portrait-hash", mimeType: "image/png", storagePath: "assets/model.png", originalName: "model.png", createdAt: "2026-12-12T00:00:00.000Z" }]),
+      resolveModelByReferenceHashes: vi.fn(() => ({ id: "gallery-model", name: "试穿模特" })),
       getOutputByGenerationKey: vi.fn(() => undefined),
       updateStoryboardItem: vi.fn(),
       createOutput: vi.fn(() => ({ id: "output-fixed" })),
     } as unknown as EcomRepository;
     const storage = {
+      read: vi.fn(async () => Buffer.from("model-reference-bytes")),
       putOutput: vi.fn(async () => ({ path: "outputs/fixed.png", hash: "fixed-output-hash" })),
     } as unknown as LocalAssetStore;
     const ctx = {
@@ -66,6 +68,11 @@ describe("executeGeneration 固定分镜", () => {
       model: "gpt-image-1",
       prompt: expect.stringContaining("用手机自然遮住面部"),
     });
-    expect(repository.createOutput).toHaveBeenCalledTimes(1);
+    expect(repository.createOutput).toHaveBeenCalledWith(expect.objectContaining({
+      generationSnapshot: expect.objectContaining({
+        inputAssets: [{ id: "model-reference", name: "model.png", role: "STYLE_REFERENCE", hash: "portrait-hash" }],
+        galleryModel: { id: "gallery-model", name: "试穿模特" },
+      }),
+    }));
   });
 });

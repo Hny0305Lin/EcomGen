@@ -31,6 +31,17 @@ export interface ModelPortraitRecord {
   createdAt: string;
 }
 
+/** 只接受能唯一定位一个模特档案的同内容参考图。 */
+export function resolveModelByReferenceHashes(db: SqliteDatabase, hashes: string[]): Pick<ModelRecord, "id" | "name"> | null {
+  if (hashes.length === 0) return null;
+  const rows = db.prepare(`
+    SELECT id, name FROM models WHERE reference_face_hash IN (SELECT value FROM json_each(?))
+    UNION
+    SELECT m.id, m.name FROM model_portraits p JOIN models m ON m.id=p.model_id WHERE p.hash IN (SELECT value FROM json_each(?))
+  `).all(json(hashes), json(hashes)) as Array<Pick<ModelRecord, "id" | "name">>;
+  return rows.length === 1 ? rows[0]! : null;
+}
+
 export class ModelRepository {
   public constructor(private readonly db: SqliteDatabase) { }
 

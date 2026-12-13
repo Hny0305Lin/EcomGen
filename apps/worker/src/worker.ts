@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { Worker } from "bullmq";
+import { DRESS_FORM_COLOR_MATCH_VIEW, dressFormShotFromAssetType } from "@ecomgen/contracts";
 import { EcomRepository, LocalAssetStore, SecretBox, SuiteCatalog, nextPipelineStep, openDatabase, resolveDataDir, settlePipelineStep, startPipelineStep, type JobRecord } from "@ecomgen/core";
 import { createJobQueue, createRedisConnection, enqueue, queueKindForJobType, type EcomJobPayload, QUEUE_NAME, RedisProjectEventBus } from "@ecomgen/jobs";
 import { ProviderError } from "@ecomgen/providers";
@@ -81,7 +82,7 @@ const worker = new Worker<EcomJobPayload>(QUEUE_NAME, async (queueJob) => {
     // 避免终态写入前进程崩溃时恢复层误判任务仍在付费请求窗口内。
     const current = repository.getJob(job.id);
     if (current?.cancelRequested || current?.status === "CANCELLED") {
-      restoreSeriesItem(job);
+      restoreGenerationItem(job);
       await ctx.updateJob(job, { status: "CANCELLED", progress: current.progress, providerTaskId: null });
       settlePipelineStep(repository, job.id, "CANCELLED", null);
     } else {
@@ -90,7 +91,7 @@ const worker = new Worker<EcomJobPayload>(QUEUE_NAME, async (queueJob) => {
       await advancePatternPipeline(ctx, job);
     }
   } catch (error) {
-    if (error instanceof JobCancelled) { restoreSeriesItem(job); await ctx.updateJob(job, { status: "CANCELLED", cancelRequested: true, providerTaskId: null }); return; }
+    if (error instanceof JobCancelled) { restoreGenerationItem(job); await ctx.updateJob(job, { status: "CANCELLED", cancelRequested: true, providerTaskId: null }); return; }
     const message = error instanceof Error ? error.message : String(error);
     if (job.type === "EDIT_PLAN" || job.type === "EDIT_GENERATE") {
       const turnId = typeof job.input.editTurnId === "string" ? job.input.editTurnId : "";
@@ -102,7 +103,7 @@ const worker = new Worker<EcomJobPayload>(QUEUE_NAME, async (queueJob) => {
     const paidState = repository.getJob(job.id)?.providerTaskId;
     const unknown = Boolean(job.input.series || job.input.referenceSeries) && paidState === EXTERNAL_REQUEST_STARTED
       && (!(error instanceof ProviderError) || error.status >= 500 || error.status === 408);
-    restoreSeriesItem(job);
+    restoreGenerationItem(job);
     await ctx.updateJob(job, { status: "FAILED", progress: 100, providerTaskId: null, ...(unknown ? { retryable: false } : {}), error: { message: unknown ? `外部 Provider 请求结果未知，已停止重试以避免重复计费。${message}` : message, providerStatus: error instanceof ProviderError ? error.status : undefined } });
     settlePipelineStep(repository, job.id, "FAILED", { message });
     throw error;
@@ -111,9 +112,15 @@ const worker = new Worker<EcomJobPayload>(QUEUE_NAME, async (queueJob) => {
   }
 }, { connection: redis, concurrency: Number(process.env.WORKER_CONCURRENCY ?? 2) });
 
-function restoreSeriesItem(job: JobRecord): void {
-  if (!job.input.series || !job.storyboardItemId) return;
-  const hasOutput = repository.listOutputs(projectIdFor(job)).some((output) => output.storyboardItemId === job.storyboardItemId);
+function restoreGenerationItem(job: JobRecord): void {
+  if (job.type !== "GENERATE" || !job.storyboardItemId) return;
+  const projectId = projectIdFor(job);
+  if (!job.input.series) {
+    const item = repository.getStoryboardItem(job.storyboardItemId);
+    if (item?.status !== "GENERATING" || dressFormShotFromAssetType(item.assetType)?.view !== DRESS_FORM_COLOR_MATCH_VIEW) return;
+    if (repository.listJobs(projectId).some((other) => other.id !== job.id && other.type === "GENERATE" && other.storyboardItemId === item.id && (other.status === "QUEUED" || other.status === "RUNNING"))) return;
+  }
+  const hasOutput = repository.listOutputs(projectId).some((output) => output.storyboardItemId === job.storyboardItemId);
   repository.updateStoryboardItem(job.storyboardItemId, { status: hasOutput ? "GENERATED" : "CONFIRMED" });
 }
 

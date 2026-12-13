@@ -23,8 +23,9 @@ const LONG_IMAGE_WIDTH_OPTIONS = [
   { value: 1200, label: "高清 · 1200px" },
 ];
 
-export function ResultsWorkspace({ detail }: {
+export function ResultsWorkspace({ detail, initialOutputId }: {
   detail: ProjectDetail;
+  initialOutputId?: string | null;
 }) {
   const { notification } = App.useApp();
   const generate = useCreateGenerationJobs(detail.id);
@@ -268,6 +269,8 @@ export function ResultsWorkspace({ detail }: {
       </div>
 
       <ReviewStage
+        key={initialOutputId ?? detail.id}
+        initialOutputId={initialOutputId}
         detail={detail}
         selectedOutputIds={selectedOutputIds}
         onSelectionChange={setSelectedOutputIds}

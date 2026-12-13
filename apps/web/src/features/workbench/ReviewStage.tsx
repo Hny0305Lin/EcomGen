@@ -92,11 +92,13 @@ export function ReviewStage({
   selectedOutputIds,
   onSelectionChange,
   onRetryItem,
+  initialOutputId,
 }: {
   detail: ProjectDetail;
   selectedOutputIds: string[];
   onSelectionChange: (ids: string[]) => void;
   onRetryItem: (itemId: string, generationConfig: NonNullable<GenerationJobInput["generationConfig"]>, generationBatchId?: string) => void;
+  initialOutputId?: string | null;
 }) {
   const { notification } = App.useApp();
   const board = useStoryboard(detail.id);
@@ -117,7 +119,7 @@ export function ReviewStage({
     return grouped;
   }, [editedOutputs]);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  const [lightboxId, setLightboxId] = useState<string | null>(null);
+  const [lightboxId, setLightboxId] = useState<string | null>(initialOutputId ?? null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [versionRootId, setVersionRootId] = useState<string | null>(null);

@@ -70,6 +70,55 @@ function storyboardItem(overrides: Partial<StoryboardItemInput> = {}): Storyboar
 }
 
 describe("EcomRepository", () => {
+  it("服装图库继承项目血缘，精确绑定所用模特且保留历史证据", () => {
+    const database = openDatabase(":memory:");
+    try {
+      const repository = new EcomRepository(database);
+      const project = repository.createProject(makeProjectInput(seedProvider(repository), { name: "样衣" }));
+      const model = repository.createModel({ name: "模特甲", spec: MODEL_SPEC_DEFAULTS, notes: "" });
+      repository.setModelReferenceFace(model.id, "models/face.png", "face-hash");
+      const product = repository.createAsset({ projectId: project.id, role: "PRODUCT_TRUTH", storagePath: "assets/coat.png", hash: "coat-hash", originalName: "外套.png", mimeType: "image/png", width: 256, height: 256 });
+      const reference = repository.createAsset({ projectId: project.id, role: "STYLE_REFERENCE", storagePath: "assets/face.png", hash: "face-hash", originalName: "模特甲.png", mimeType: "image/png", width: 256, height: 256 });
+      repository.saveStoryboard(project.id, "", "CONFIRMED", [
+        storyboardItem({ assetType: "ghost-mannequin", displayName: "人台正面", referencedAssets: [product.id] }),
+        storyboardItem({ assetType: "try-on-virtual", displayName: "外套试穿", referencedAssets: [product.id, reference.id] }),
+        storyboardItem({ assetType: "model-showcase", displayName: "未绑定的上身", referencedAssets: [product.id] }),
+      ]);
+      const [mannequinItem, tryOnItem, otherItem] = repository.listStoryboardItems(project.id);
+      const createOutput = (storyboardItemId: string, generationSnapshot: Parameters<EcomRepository["createOutput"]>[0]["generationSnapshot"]) => {
+        const job = repository.createJob({ id: storyboardItemId, projectId: project.id, storyboardItemId, type: "GENERATE", input: {} });
+        return repository.createOutput({ projectId: project.id, storyboardItemId, jobId: job.id, candidateIndex: 1, generationSnapshot, storagePath: "outputs/test.png", hash: storyboardItemId });
+      };
+      const mannequin = createOutput(mannequinItem!.id, null);
+      const modelMatch = repository.resolveModelByReferenceHashes([reference.hash]);
+      expect(modelMatch).toEqual({ id: model.id, name: model.name });
+      const tryOn = createOutput(tryOnItem!.id, {
+        resolution: "1K", aspectRatio: "3:4", size: "768x1024", candidateIndex: 1,
+        galleryModel: modelMatch,
+        inputAssets: [{ id: reference.id, name: reference.originalName, role: reference.role, hash: reference.hash }],
+      });
+      createOutput(otherItem!.id, null);
+      expect(repository.listGalleryAlbums()).toMatchObject({ items: [{ projectId: project.id, imageCount: 3, cover: { id: mannequin.id } }] });
+      expect(repository.listGalleryAlbums(model.id)).toMatchObject({ items: [{ imageCount: 2, cover: { id: tryOn.id } }] });
+      const first = repository.listGalleryImages(project.id, { limit: 1, modelId: model.id })!;
+      const second = repository.listGalleryImages(project.id, { limit: 1, modelId: model.id, cursor: first.nextCursor! })!;
+      expect([...first.items, ...second.items].map(({ id }) => id).sort()).toEqual([mannequin.id, tryOn.id].sort());
+      expect(second.nextCursor).toBeNull();
+      expect(first.productAssets).toEqual([{ id: product.id, name: product.originalName, hash: product.hash }]);
+
+      repository.deleteAsset(reference.id);
+      repository.deleteModel(model.id);
+      expect(repository.listGalleryImages(project.id, { view: "MODEL", q: "模特甲", limit: 10 })?.items).toMatchObject([{
+        id: tryOn.id, jobId: tryOn.jobId, storyboardItemId: tryOn.storyboardItemId, inputSource: "EXECUTED",
+        model: { id: model.id, name: model.name, available: false }, inputs: [{ id: reference.id, hash: reference.hash, available: false }],
+      }]);
+      expect(repository.listGalleryImages(project.id, { view: "MANNEQUIN", limit: 10 })?.items).toMatchObject([
+        { id: mannequin.id, inputSource: "STORYBOARD", tags: expect.arrayContaining(["人台展示", "正面"]) },
+      ]);
+    } finally {
+      database.close();
+    }
+  });
   it("用户自定义模板 CRUD 往返，upsert 保留 createdAt，删除不阻断", () => {
     const database = openDatabase(":memory:");
     const repository = new EcomRepository(database);

@@ -13,6 +13,9 @@ import {
   DEFAULT_IMAGE_ASPECT_RATIO,
   DEFAULT_IMAGE_RESOLUTION,
   DEFAULT_TARGET_IMAGE_COUNT,
+  DRESS_FORM_RECIPE_ID,
+  DRESS_FORM_RECIPE_VERSION,
+  MIN_DRESS_FORM_EXTENDED_LIMIT,
   IMAGE_ASPECT_RATIOS,
   IMAGE_RESOLUTIONS,
   MODEL_AGES,
@@ -21,7 +24,8 @@ import {
   MODEL_HERITAGES,
   MODEL_STATURES,
   PLATFORM_TARGETS,
-  SERIES_SHOTS,
+  FIXED_STORYBOARD_SHOTS,
+  MIN_DRESS_FORM_SHOTS,
 } from "@ecomgen/contracts";
 import type {
   CopywritingTarget,
@@ -286,6 +290,7 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
   app.post("/api/v1/projects/:projectId/planning-jobs", async (request, reply) => {
     const projectId = parameter(request, "projectId"); const project = repository.getProject(projectId); if (!project) missing("project", projectId); const body = parseBody(CreatePlanningJobInput, request.body ?? {});
     const ecommerceSkillRecipeIds = readOptionalTextArray(body.ecommerceSkillRecipeIds) ?? [];
+    const dressFormSelected = ecommerceSkillRecipeIds.includes(DRESS_FORM_RECIPE_ID);
     if (body.referenceSeries && ecommerceSkillRecipeIds.length > 0) throw new ApiError(400, "VALIDATION_ERROR", "电商视觉配方暂不支持与参考套图规划同时使用");
     if (body.referenceSeries) {
       const instruction = readText(body.userInstruction, "userInstruction");
@@ -328,25 +333,33 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
     }
     const requestedSuiteShots = resolveRequestedSuiteShots(body.requestedSuiteShots, suiteCatalog);
     const requestedFixedShotIds = readOptionalTextArray(body.requestedFixedShotIds);
-    const allowedFixedShotIds = new Set(SERIES_SHOTS.map((shot) => shot.id));
+    const allowedFixedShotIds = new Set(FIXED_STORYBOARD_SHOTS.map((shot) => shot.id));
     if (requestedFixedShotIds?.some((id) => !allowedFixedShotIds.has(id))) throw new ApiError(400, "VALIDATION_ERROR", "requestedFixedShotIds contains an unknown fixed storyboard shot");
     const planningMode = body.planningMode === undefined ? "AI" : enumValue<PlanningMode>(body.planningMode, ["AI", "MANUAL"], "planningMode");
-    if (planningMode === "MANUAL" && !requestedTypes?.length && requestedSuiteShots.length === 0 && !requestedFixedShotIds?.length) throw new ApiError(400, "VALIDATION_ERROR", "MANUAL planning requires templates, suite shots, or fixed shots");
+    if (planningMode === "MANUAL" && !requestedTypes?.length && requestedSuiteShots.length === 0 && !requestedFixedShotIds?.length && !dressFormSelected) throw new ApiError(400, "VALIDATION_ERROR", "MANUAL planning requires templates, suite shots, fixed shots, or the dress form recipe");
     if (planningMode === "MANUAL" && requestedSuiteShots.length > 0 && (requestedTypes?.length || requestedFixedShotIds?.length)) throw new ApiError(400, "VALIDATION_ERROR", "MANUAL suite planning cannot mix suite shots with templates or fixed shots");
     if (planningMode === "MANUAL" && body.targetImageCount !== undefined) throw new ApiError(400, "VALIDATION_ERROR", "targetImageCount is only supported for AI planning");
     if (planningMode === "AI" && requestedSuiteShots.length > 0) throw new ApiError(400, "VALIDATION_ERROR", "requestedSuiteShots is only supported for MANUAL planning");
     if (planningMode === "AI" && requestedFixedShotIds?.length) throw new ApiError(400, "VALIDATION_ERROR", "requestedFixedShotIds is only supported for MANUAL planning");
-    const targetImageCount = planningMode === "AI"
+    const requestedImageCount = planningMode === "AI"
       ? body.targetImageCount === undefined ? DEFAULT_TARGET_IMAGE_COUNT : planningImageCount(body.targetImageCount)
       : undefined;
+    const targetImageCount = dressFormSelected && requestedImageCount !== undefined
+      ? Math.max(requestedImageCount, MIN_DRESS_FORM_SHOTS)
+      : requestedImageCount;
+    if (body.dressFormAdultProps && (!dressFormSelected || (targetImageCount ?? 0) < MIN_DRESS_FORM_EXTENDED_LIMIT)) {
+      throw new ApiError(400, "VALIDATION_ERROR", "成人道具氛围图需要服装人台多视角配方，且规划图片上限至少为 9 张");
+    }
     const input = {
       // 规划修订号参与指纹：项目事实变化后旧规划任务不再被复用，避免结果基于过期内容
       planningRevision: project.planningRevision,
+      ...(dressFormSelected ? { dressFormRecipeVersion: DRESS_FORM_RECIPE_VERSION } : {}),
       planningMode,
       requestedTypes,
       requestedSuiteShots: requestedSuiteShots.length ? requestedSuiteShots : undefined,
       requestedFixedShotIds: requestedFixedShotIds?.length ? requestedFixedShotIds : undefined,
       ecommerceSkillRecipeIds: ecommerceSkillRecipeIds.length ? ecommerceSkillRecipeIds : undefined,
+      ...(body.dressFormAdultProps ? { dressFormAdultProps: true } : {}),
       userInstruction: readOptionalText(body.userInstruction),
       candidatesPerType: body.candidatesPerType === undefined ? undefined : candidatesPerType(body.candidatesPerType),
       targetImageCount,
