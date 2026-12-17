@@ -18,8 +18,11 @@ globalThis.fetch = async (url,init) => {
   return Response.json({data:[{b64_json:'iVBORw0KGgo='}]});
 };
 const enter = invite => request('/enter',{ method:'POST', headers:{origin}, body:new URLSearchParams({invite}) });
-assert.match(await (await request('/')).text(),/粘贴朋友发来的邀请码/);
-assert.equal((await enter('wrong')).status,403);
+const gate = await request('/');
+assert.match(await gate.text(),/粘贴朋友发来的邀请码/);
+const rejected = await enter('wrong');
+assert.equal(rejected.status,403);
+assert.match(await rejected.text(),/邀请码有误/);
 assert.equal((await request('/studio.js')).status,403);
 assert.equal((await request('/generate',{method:'POST',headers:{origin}})).status,403);
 const entered = await enter(token);
@@ -28,7 +31,12 @@ const setCookie = entered.headers.get('Set-Cookie');
 assert.match(setCookie,/Secure; HttpOnly; SameSite=Strict/);
 const cookie = setCookie.split(';')[0];
 const headers = {cookie,origin};
-const page = await (await request('/',{headers})).text();
+const studio = await request('/',{headers});
+// 登入、输错后重试和退出均为浏览器原生 POST，必须保留同源 Origin。
+for (const formPage of [gate, rejected, studio]) {
+  assert.equal(formPage.headers.get('Referrer-Policy'), 'same-origin');
+}
+const page = await studio.text();
 assert.ok(page.includes('https://api.toumingren.xyz/v1') && !page.includes(token));
 const dom = new JSDOM(page,{url:origin,runScripts:'outside-only'});
 const script = await (await request('/studio.js',{headers})).text();

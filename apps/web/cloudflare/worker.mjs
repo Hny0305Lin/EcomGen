@@ -3,7 +3,8 @@ const headers = {
   'Cache-Control': 'no-store',
   'X-Robots-Tag': 'noindex, nofollow, noarchive',
   'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
+  // no-referrer 会让浏览器原生表单 POST 的 Origin 变成 null，导致同源校验失败。
+  'Referrer-Policy': 'same-origin',
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src blob: data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 };
 const json = (body, status = 200) => Response.json(body, { status, headers });
