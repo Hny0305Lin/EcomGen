@@ -1,7 +1,7 @@
 import { isSeedream55Model } from "@ecomgen/contracts";
 
 import { requestSignal } from "./abort.js";
-import { ProviderConnection, ProviderError } from "./openai-compatible.js";
+import { decodeImageDataUri, ProviderConnection, ProviderError, sniffImageMimeType } from "./openai-compatible.js";
 
 /**
  * 火山方舟 Seedream 图层拆分适配器（协议于 2026-11 对照火山方舟官方 OpenAPI 校对，含 5.5 新字段）：
@@ -10,7 +10,7 @@ import { ProviderConnection, ProviderError } from "./openai-compatible.js";
  * - body：image 恰好 1 张（data URI 或公网 URL）；layer_decomposition 必须显式开启（默认 false）；
  *   watermark 关闭以避免污染像素保护结果；output_format 固定 png 保留图层 alpha
  *   （官方约束：图层拆分下 output_format 只控制底图，图层恒为 png）；
- *   response_format 用 url（返回 CDN 链接，取到即下载）。
+ *   response_format 默认用 url，禁止外链下载的运行环境请求 b64_json。
  * - 5.5 专属字段 layer_decomposition_options.max_images：元素上限从 5.0 系的 16 层升到 99 层，
  *   官方按 max_images 预扣 IPM（实际不足释放）；仅在模型命中 5.5 家族时下发，5.0 收到未知
  *   字段的行为没有承诺。text_recognition（富文本 OCR）暂不启用：当前 PIXEL_PROTECTED 流程只
@@ -65,11 +65,11 @@ export interface SeedreamLayerizeResult {
   providerTaskId: string | null;
 }
 
-interface SeedreamLayerItem { url?: string; z_index?: number; name?: unknown; bounding_box?: { absolute?: unknown; normalized?: unknown }; }
+interface SeedreamLayerItem { url?: string; b64_json?: string; z_index?: number; name?: unknown; bounding_box?: { absolute?: unknown; normalized?: unknown }; }
 interface SeedreamGenerationResponse { data?: SeedreamLayerItem[]; error?: { message?: unknown }; }
 
 export class SeedreamLayerizeProvider {
-  public constructor(private readonly connection: ProviderConnection, private readonly options: { modelId?: string } = { }) { }
+  public constructor(private readonly connection: ProviderConnection, private readonly options: { modelId?: string; responseFormat?: "url" | "b64_json" } = {}) { }
 
   public async layerize(input: SeedreamLayerizeInput): Promise<SeedreamLayerizeResult> {
     // 模型 id 来自任务快照（Worker 传入），保证“配置的模型”与“实际请求的模型”一致。
@@ -78,7 +78,7 @@ export class SeedreamLayerizeProvider {
       model: modelId,
       image: input.imageUrl,
       layer_decomposition: true,
-      response_format: "url",
+      response_format: this.options.responseFormat ?? "url",
       output_format: "png",
       watermark: false
     };
@@ -127,9 +127,9 @@ export class SeedreamLayerizeProvider {
     let base: SeedreamLayerizeResult["base"] = null;
     const layers: SeedreamLayerizeLayer[] = [];
     for (const [index, item] of items.entries()) {
-      if (!item.url) throw new ProviderError(`Seedream result item ${index} has no image URL`, 502);
+      if (!item.b64_json && !item.url) throw new ProviderError(`Seedream result item ${index} has no image`, 502);
       const zIndex = item.z_index ?? index;
-      const image = await readResultImage(item.url, cancel);
+      const image = item.b64_json ? decodeLayer(item.b64_json) : await readResultImage(item.url!, cancel);
       if (zIndex === 0) {
         base = { data: image.data, mimeType: image.mimeType };
         continue;
@@ -148,6 +148,14 @@ export class SeedreamLayerizeProvider {
   private headers(extra: Record<string, string> = {}): Record<string, string> {
     return { authorization: `Bearer ${this.connection.apiKey}`, "content-type": "application/json", ...extra };
   }
+}
+
+function decodeLayer(value: string): { data: Buffer; mimeType: string } {
+  if (/^data:/i.test(value)) return decodeImageDataUri(value);
+  const data = Buffer.from(value, "base64");
+  const mimeType = sniffImageMimeType(data);
+  if (!mimeType) throw new ProviderError("Seedream 返回的内嵌图片无法识别", 502);
+  return { data, mimeType };
 }
 
 /** 结果 URL 允许 data URI（本地/直连网关）或 http(s) CDN 地址；结果链接有效期短，取到即下载。 */

@@ -180,6 +180,16 @@ export function sniffImageMimeType(buffer: Buffer): "image/png" | "image/jpeg" |
   return null;
 }
 
+/** 兼容网关有时把 data URI 放入 url 或 b64_json。只在内存中解码，避免把它当作外部下载地址。 */
+export function decodeImageDataUri(value: string): { data: Buffer; mimeType: string } {
+  const prefix = /^data:image[/](?:png|jpe?g|webp);base64,/i.exec(value);
+  if (!prefix) throw new ProviderError("中转站返回的内嵌图片格式不受支持", 502);
+  const data = Buffer.from(value.slice(prefix[0].length), "base64");
+  const mimeType = sniffImageMimeType(data);
+  if (!mimeType) throw new ProviderError("中转站返回的内嵌图片无法识别", 502);
+  return { data, mimeType };
+}
+
 export class OpenAiCompatibleImageProvider {
   public constructor(private readonly connection: ProviderConnection) { }
 
@@ -283,6 +293,11 @@ export class OpenAiCompatibleImageProvider {
   private async readImageResponse(response: Response, cancel?: AbortSignal): Promise<ImageGenerationResult> {
     const body = await response.json() as { data?: Array<{ b64_json?: string; url?: string }>; task_id?: string; id?: string };
     const result = body.data?.[0];
+    const value = result?.b64_json || result?.url;
+    if (value && /^data:/i.test(value)) {
+      const { data: image, mimeType } = decodeImageDataUri(value);
+      return { image, mimeType, providerTaskId: body.task_id ?? body.id };
+    }
     if (result?.b64_json) {
       const image = Buffer.from(result.b64_json, "base64");
       // b64 响应不声明格式：按字节签名识别。Seedream 等兼容 Provider 返回的是 JPEG，

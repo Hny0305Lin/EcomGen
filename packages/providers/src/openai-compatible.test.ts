@@ -276,6 +276,23 @@ describe("生图请求的取消传播", () => {
 describe("生图响应格式识别与 Seedream 域参数", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it.each(["url", "b64_json"])("直接解码 %s 里的图片 data URI，不发起下载", async (field) => {
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ id: "task", data: [{ [field]: `data:image/png;base64,${jpeg.toString("base64")}` }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new OpenAiCompatibleImageProvider({ baseUrl: "https://example.test/v1", apiKey: "test" });
+    await expect(provider.generate({ model: "image-model", prompt: "cup" })).resolves.toMatchObject({ image: jpeg, mimeType: "image/jpeg", providerTaskId: "task" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("无效内嵌图直接报错，不发起下载或重新生图", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ data: [{ url: "data:image/png;base64,invalid" }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new OpenAiCompatibleImageProvider({ baseUrl: "https://example.test/v1", apiKey: "test" });
+    await expect(provider.generate({ model: "image-model", prompt: "cup" })).rejects.toThrow("内嵌图片");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("b64 响应按字节签名识别 JPEG，不再一律标成 PNG", async () => {
     // Seedream 的 b64_json 实际返回 JPEG 字节；修复前被硬编码标注为 image/png，
     // 落盘扩展名与 API 回传 Content-Type 随之失真。

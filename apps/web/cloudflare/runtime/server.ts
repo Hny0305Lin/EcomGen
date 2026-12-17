@@ -41,7 +41,7 @@ async function start() {
     setTimeout(drain,0);
   }};
   const infra={database,repository,storage,suiteCatalog,secrets,events,executionQueue,visionCache};
-  const ctx=createWorkerContext(infra);
+  const ctx=createWorkerContext({...infra,preferInlineImages:true});
   function drain() {
     while (running.size<2 && waiting.size) {
       const data=waiting.values().next().value;

@@ -26,6 +26,8 @@ import type { VisionDerivativeCache } from "./vision-cache.js";
  * 执行器模块不直接 import 单例，保证句柄可替换（e2e 注入与未来测试）。
  */
 export interface WorkerContext {
+  /** 固定中转站的浏览器部署不能从独立 CDN 下载图层。 */
+  readonly preferInlineImages?: boolean;
   readonly repository: EcomRepository;
   readonly suiteCatalog: SuiteCatalog;
   readonly storage: LocalAssetStore;
@@ -54,6 +56,7 @@ export interface WorkerContext {
 }
 
 export interface WorkerContextInfra {
+  readonly preferInlineImages?: boolean;
   readonly repository: EcomRepository;
   readonly suiteCatalog: SuiteCatalog;
   readonly storage: LocalAssetStore;
@@ -155,6 +158,7 @@ export function createWorkerContext(infra: WorkerContextInfra): WorkerContext {
   }
 
   return {
+    preferInlineImages: infra.preferInlineImages,
     repository, suiteCatalog, storage, visionCache, secrets, events, executionQueue,
     updateJob, throwIfCancelled, projectFor, providerFor, imageModelForJob, imageGeneratorFor,
     cachedCompressForVision, visionImageContents, visionSourceImage,

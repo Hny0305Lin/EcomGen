@@ -11,6 +11,21 @@ function jsonResponse(payload: unknown, status = 200): Response {
 describe("Seedream layerize (火山方舟同步 images/generations)", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("受限网络可请求 b64_json，底图和元素不依赖额外下载", async () => {
+    const bytes = Buffer.from("89504e470d0a1a0a", "hex");
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ data: [
+      { z_index: 1, name: "cup", b64_json: bytes.toString("base64") },
+      { z_index: 0, b64_json: dataUri(bytes.toString("base64")) }
+    ] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new SeedreamLayerizeProvider({ baseUrl: "https://example.test/v1", apiKey: "test" }, { responseFormat: "b64_json" });
+    const result = await provider.layerize({ imageUrl: dataUri("DDDD") });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({ response_format: "b64_json" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.base).toEqual({ data: bytes, mimeType: "image/png" });
+    expect(result.layers).toMatchObject([{ name: "cup", zIndex: 1, png: bytes }]);
+  });
+
   it("同步提交并解析 z_index 图层结果", async () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     vi.stubGlobal("fetch", vi.fn(async (input: URL, init?: RequestInit) => {
