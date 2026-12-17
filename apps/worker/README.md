@@ -38,8 +38,9 @@ revision： compiledPrompt === withGenerationAssetRoles(reviseImagePrompt(prompt
 1. **状态与归属检查**：校验任务未取消、分镜归属当前项目、Provider 与模型仍可用且具备 `openai_images` 或 `gemini` 能力。
 2. **模板与像素保护检查**：校验 `assetType` 能解析到内置模板、用户模板或套图分镜；若为 `PIXEL_PROTECTED`，必须存在当前项目的 `PRODUCT_TRUTH` 素材。
 3. **参数门控**：依据 `packages/contracts/src/image-model-params.ts` 的模型能力决定实际下发的尺寸、质量与输出格式；渠道未兑现目标格式时，本地用 Sharp 转码兜底以保证落盘格式一致。
-4. **Prompt 校验与角色前置**：拒绝含内部模板标记（`Upstream template`、`Template fields`、`promptContract` 等）的旧 Prompt；若附带参考图，按实际上传顺序前置固定角色说明与短指代（`P1`、`R1`），不向模型暴露真实素材 ID。
-5. **落盘与溯源**：将最终发送的 `compiledPrompt`、实际下发参数快照和文件哈希一并写入数据库，并发布 `output.created` 事件。
+4. **Seedream 5.5 输入图抽样**：产品图与参考图合计不超过四张，按候选任务键随机排序选图，始终包含至少一张产品图，有可用参考图时优先各选一张；即使分镜模板不接收参考图，仍会抽取产品图。同一候选重试维持相同选图。素材不足时发送全部可用图片。
+5. **Prompt 校验与角色前置**：拒绝含内部模板标记（`Upstream template`、`Template fields`、`promptContract` 等）的旧 Prompt；若附带参考图，按实际上传顺序前置固定角色说明与短指代（`P1`、`R1`），未抽中的图片指代会在本次 Prompt 中标记为不可用，不向模型暴露真实素材 ID。
+6. **落盘与溯源**：将最终发送的 `compiledPrompt`、实际下发参数快照和文件哈希一并写入数据库，并发布 `output.created` 事件。
 
 Worker 严禁：
 - 往 Prompt 中拼接模板名称、模板字段、Campaign Style Lock、平台规则或固定负面词；

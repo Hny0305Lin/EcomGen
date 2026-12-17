@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import type { ModelDefinition, ReasoningProtocolProfile } from "@ecomgen/contracts";
+import { PROVIDER_BASE_URL, type ModelDefinition, type ReasoningProtocolProfile } from "@ecomgen/contracts";
 import type { SqliteDatabase } from "../database.js";
 import { type Row, json, now, parse } from "./internal.js";
 
 export interface ProviderRecord {
   id: string;
   name: string;
-  baseUrl: string;
+  baseUrl: typeof PROVIDER_BASE_URL;
   reasoningProtocol: ReasoningProtocolProfile;
   encryptedApiKey: string;
   models: ModelDefinition[];
@@ -19,9 +19,9 @@ export class ProviderRepository {
 
   public listProviders(): ProviderRecord[] { return (this.db.prepare("SELECT * FROM providers ORDER BY created_at DESC").all() as Row[]).map(mapProvider); }
   public getProvider(id: string): ProviderRecord | undefined { const row = this.db.prepare("SELECT * FROM providers WHERE id = ?").get(id); return row ? mapProvider(row as Row) : undefined; }
-  public saveProvider(input: Omit<ProviderRecord, "id" | "createdAt" | "updatedAt"> & { id?: string }): ProviderRecord {
+  public saveProvider(input: Omit<ProviderRecord, "id" | "baseUrl" | "createdAt" | "updatedAt"> & { id?: string }): ProviderRecord {
     const existing = input.id ? this.getProvider(input.id) : undefined;
-    const record: ProviderRecord = { ...input, id: input.id ?? randomUUID(), createdAt: existing?.createdAt ?? now(), updatedAt: now() };
+    const record: ProviderRecord = { ...input, baseUrl: PROVIDER_BASE_URL, id: input.id ?? randomUUID(), createdAt: existing?.createdAt ?? now(), updatedAt: now() };
     this.db.prepare(`INSERT INTO providers (id,name,base_url,reasoning_protocol,encrypted_api_key,models_json,created_at,updated_at)
       VALUES (@id,@name,@baseUrl,@reasoningProtocol,@encryptedApiKey,@models,@createdAt,@updatedAt)
       ON CONFLICT(id) DO UPDATE SET name=excluded.name,base_url=excluded.base_url,reasoning_protocol=excluded.reasoning_protocol,encrypted_api_key=excluded.encrypted_api_key,models_json=excluded.models_json,updated_at=excluded.updated_at`)
@@ -48,4 +48,13 @@ export class ProviderRepository {
   }
 }
 
-function mapProvider(row: Row): ProviderRecord { return { id: String(row.id), name: String(row.name), baseUrl: String(row.base_url), reasoningProtocol: row.reasoning_protocol as ReasoningProtocolProfile, encryptedApiKey: String(row.encrypted_api_key), models: parse(row.models_json), createdAt: String(row.created_at), updatedAt: String(row.updated_at) }; }
+function mapProvider(row: Row): ProviderRecord {
+  // 密钥与保存时的地址绑定。旧站点的密文留在原库中，禁止转发给新站点。
+  const sameEndpoint = row.base_url === PROVIDER_BASE_URL || row.base_url === `${PROVIDER_BASE_URL}/`;
+  return {
+    id: String(row.id), name: String(row.name), baseUrl: PROVIDER_BASE_URL,
+    reasoningProtocol: row.reasoning_protocol as ReasoningProtocolProfile,
+    encryptedApiKey: sameEndpoint ? String(row.encrypted_api_key) : "",
+    models: parse(row.models_json), createdAt: String(row.created_at), updatedAt: String(row.updated_at),
+  };
+}

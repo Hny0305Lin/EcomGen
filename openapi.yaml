@@ -3540,7 +3540,7 @@ components:
           minLength: 1
           type: string
         baseUrl:
-          format: uri
+          const: https://api.toumingren.xyz/v1
           type: string
         reasoningProtocol:
           type: string
@@ -4928,7 +4928,7 @@ components:
         name:
           type: string
         baseUrl:
-          format: uri
+          const: https://api.toumingren.xyz/v1
           type: string
         reasoningProtocol:
           type: string
@@ -5353,7 +5353,7 @@ components:
           minLength: 1
           type: string
         baseUrl:
-          format: uri
+          const: https://api.toumingren.xyz/v1
           type: string
         reasoningProtocol:
           type: string
@@ -5777,8 +5777,7 @@ components:
           description: Saved provider whose stored credentials should be used.
           type: string
         baseUrl:
-          format: uri
-          description: Overrides the saved provider's base URL.
+          const: https://api.toumingren.xyz/v1
           type: string
         apiKey:
           minLength: 1

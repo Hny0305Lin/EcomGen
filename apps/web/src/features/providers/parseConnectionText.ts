@@ -8,7 +8,7 @@
  * 密钥只在此模块内流转，不打日志、不外发。
  */
 
-/** 解析结果；纯地址或纯密钥粘贴时只填对应字段。 */
+/** 提取地址供表单核对密钥来源，粘贴不能更改 Provider 地址。 */
 export interface ProviderConnectionDraft {
   baseUrl?: string;
   apiKey?: string;

@@ -2100,8 +2100,8 @@ export interface components {
         };
         CreateProviderInput: {
             name: string;
-            /** Format: uri */
-            baseUrl: string;
+            /** @constant */
+            baseUrl: "https://api.toumingren.xyz/v1";
             /** @enum {string} */
             reasoningProtocol: "openai" | "dashscope_qwen" | "openai_responses";
             apiKey: string;
@@ -2624,8 +2624,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             name: string;
-            /** Format: uri */
-            baseUrl: string;
+            /** @constant */
+            baseUrl: "https://api.toumingren.xyz/v1";
             /** @enum {string} */
             reasoningProtocol: "openai" | "dashscope_qwen" | "openai_responses";
             hasApiKey: boolean;
@@ -2773,8 +2773,8 @@ export interface components {
         };
         UpdateProviderInput: {
             name?: string;
-            /** Format: uri */
-            baseUrl?: string;
+            /** @constant */
+            baseUrl?: "https://api.toumingren.xyz/v1";
             /** @enum {string} */
             reasoningProtocol?: "openai" | "dashscope_qwen" | "openai_responses";
             apiKey?: string;
@@ -2952,11 +2952,8 @@ export interface components {
              * @description Saved provider whose stored credentials should be used.
              */
             providerId?: string;
-            /**
-             * Format: uri
-             * @description Overrides the saved provider's base URL.
-             */
-            baseUrl?: string;
+            /** @constant */
+            baseUrl?: "https://api.toumingren.xyz/v1";
             /** @description Overrides the saved provider's key; never returned in responses. */
             apiKey?: string;
         };

@@ -24,8 +24,7 @@ export async function executeSuiteForge(ctx: WorkerContext, job: JobRecord): Pro
   const providerId = typeof input.providerId === "string" ? input.providerId : job.providerId;
   const modelId = typeof input.modelId === "string" ? input.modelId : job.modelId;
   if (!providerId || !modelId) throw new Error("套图反推任务缺少推理模型配置");
-  const provider = repository.getProvider(providerId);
-  if (!provider) throw new Error(`Configured provider not found: ${providerId}`);
+  const provider = ctx.providerFor(providerId);
   const model = provider.models.find((candidate) => candidate.id === modelId);
   if (!model) throw new Error("配置的推理模型已不在其 Provider 中");
   if (!model.supportsVision) throw new Error("套图反推需要支持视觉的推理模型");

@@ -15,6 +15,7 @@ import {
   DEFAULT_TARGET_IMAGE_COUNT,
   DRESS_FORM_RECIPE_ID,
   DRESS_FORM_RECIPE_VERSION,
+  imageModelInputLimit,
   MIN_DRESS_FORM_EXTENDED_LIMIT,
   IMAGE_ASPECT_RATIOS,
   IMAGE_RESOLUTIONS,
@@ -327,7 +328,7 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
       verifyModel(repository, project.imageProviderId, project.imageModelId, "image");
       const imageProvider = project.imageProviderId ? repository.getProvider(project.imageProviderId) : undefined;
       const imageModel = imageProvider?.models.find((model) => model.id === project.imageModelId);
-      if (!imageModel || (imageModel.imageApiKind !== "openai_images" && imageModel.imageApiKind !== "gemini") || (imageModel.maxInputImages ?? 0) < requiredImageCount) {
+      if (!imageModel || (imageModel.imageApiKind !== "openai_images" && imageModel.imageApiKind !== "gemini") || (imageModelInputLimit(imageModel) ?? 0) < requiredImageCount) {
         throw new ApiError(422, "CAPABILITY_UNSUPPORTED", `所选生图模型需声明支持本次配方要求的 ${requiredImageCount} 张输入图和可执行的图像 API`);
       }
     }

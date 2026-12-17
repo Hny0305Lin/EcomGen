@@ -11,7 +11,6 @@ import { MODEL_SPEC_DEFAULTS, type ModelSpec } from "@ecomgen/contracts";
 function seedProvider(repository: EcomRepository) {
   return repository.saveProvider({
     name: "test",
-    baseUrl: "https://example.test/v1",
     encryptedApiKey: "encrypted",
     reasoningProtocol: "openai",
     models: [

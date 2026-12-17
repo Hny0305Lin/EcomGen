@@ -38,6 +38,14 @@ describe("modelOptions", () => {
 });
 
 describe("pickDefaultModels", () => {
+  it("旧站点的密钥失效时跳过该 Provider，不把它设为新项目的默认模型", () => {
+    const oldProvider = { ...PROVIDERS[0]!, id: "previous", hasApiKey: false };
+    expect(pickDefaultModels([oldProvider, ...PROVIDERS])).toMatchObject({
+      reasoningProviderId: "p1",
+      imageProviderId: "p1",
+    });
+  });
+
   it("返回第一对可用的推理+生图模型", () => {
     expect(pickDefaultModels(PROVIDERS)).toEqual({
       reasoningProviderId: "p1",

@@ -4,6 +4,7 @@ import { DEFAULT_MAX_LAYER_EXPORT_ELEMENTS, SEGMENTATION_PROTOCOL_CAPABILITIES, 
 export interface ModelOptionSource {
   id: string;
   name: string;
+  hasApiKey?: boolean;
   models: Array<{ id: string; supportsVision: boolean; imageApiKind?: string | null; segmentationProtocol?: string | null }>;
 }
 
@@ -30,7 +31,7 @@ export interface ModelPair {
  * 判定与 worker 同源（contracts 的 supportsTransparentBackground），不在这里另写一份正则。
  */
 export function modelOptions(providers: ModelOptionSource[], kind: "reasoning" | "image"): ModelOption[] {
-  return providers.flatMap((provider) =>
+  return providers.filter((provider) => provider.hasApiKey !== false).flatMap((provider) =>
     provider.models
       .filter((model) => (kind === "image" ? Boolean(model.imageApiKind) : !model.imageApiKind && !model.segmentationProtocol))
       .map((model) => ({
@@ -59,7 +60,7 @@ export interface SegmentationModelOption {
 
 /** 只列出声明了 segmentationProtocol 的模型；value 约定同 modelOptions。 */
 export function segmentationModelOptions(providers: ModelOptionSource[]): SegmentationModelOption[] {
-  return providers.flatMap((provider) =>
+  return providers.filter((provider) => provider.hasApiKey !== false).flatMap((provider) =>
     provider.models
       .filter((model): model is typeof model & { segmentationProtocol: SegmentationProtocolValue } =>
         isSegmentationProtocol(model.segmentationProtocol))

@@ -55,6 +55,8 @@ export const EcomSuiteOrigin = Type.Enum({ BUILTIN: "builtin", USER: "user" }, {
 export const CopywritingTarget = Type.Enum({ PRODUCT_DESCRIPTION: "PRODUCT_DESCRIPTION", PLANNING_INSTRUCTION: "PLANNING_INSTRUCTION", LISTING: "LISTING" }, { $id: "#/components/schemas/CopywritingTarget" });
 export const JobType = Type.Enum({ PLAN: "PLAN", COPYWRITE: "COPYWRITE", GENERATE: "GENERATE", EXPORT: "EXPORT", EDIT_PLAN: "EDIT_PLAN", EDIT_GENERATE: "EDIT_GENERATE", LAYER_PLAN: "LAYER_PLAN", LAYER_EXPORT: "LAYER_EXPORT", SUITE_FORGE: "SUITE_FORGE", MODEL_CAST: "MODEL_CAST", PATTERN_EXTRACT: "PATTERN_EXTRACT", PATTERN_FORGE: "PATTERN_FORGE", PATTERN_DERIVE: "PATTERN_DERIVE", PATTERN_VARIANT: "PATTERN_VARIANT", PATTERN_TILE_CHECK: "PATTERN_TILE_CHECK", PRINT_PACK: "PRINT_PACK", PATTERN_DRAFT_GENERATE: "PATTERN_DRAFT_GENERATE", PATTERN_DRAFT_EDIT: "PATTERN_DRAFT_EDIT", PATTERN_DRAFT_CUTOUT: "PATTERN_DRAFT_CUTOUT", PATTERN_DRAFT_PROCESS: "PATTERN_DRAFT_PROCESS" }, { $id: "#/components/schemas/JobType" });
 export const JobStatus = Type.Enum({ QUEUED: "QUEUED", RUNNING: "RUNNING", SUCCEEDED: "SUCCEEDED", FAILED: "FAILED", CANCELLED: "CANCELLED" }, { $id: "#/components/schemas/JobStatus" });
+/** Provider 的唯一请求地址，联网搜索源有独立的地址配置。 */
+export const PROVIDER_BASE_URL = "https://api.toumingren.xyz/v1";
 export const ReasoningProtocolProfile = Type.Enum({ OPENAI: "openai", DASHSCOPE_QWEN: "dashscope_qwen", OPENAI_RESPONSES: "openai_responses" }, { $id: "#/components/schemas/ReasoningProtocolProfile" });
 export const SearchSourceKind = Type.Enum({ BRAVE: "brave", TAVILY: "tavily", SEARXNG: "searxng" }, { $id: "#/components/schemas/SearchSourceKind" });
 /** 编辑操作的合法取值；能力元信息见 edit-operations.ts 的注册表。 */

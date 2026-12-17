@@ -131,6 +131,36 @@ describe("OpenAI-compatible image editing", () => {
     const provider = new OpenAiCompatibleImageProvider({ baseUrl: "https://example.test/v1", apiKey: "secret" });
     const result = await provider.generate({ model: "image-model", prompt: "cup", idempotencyKey: "key-1" });
     expect(result.mimeType).toBe("image/png");
+    expect(fetchMock.mock.calls.map(([, init]) => new Headers(init.headers).get("Idempotency-Key"))).toEqual(["key-1", "key-1"]);
+  });
+
+  it("Seedream 参考图请求已无可用上游时保留原始错误，手动重试用新任务的键", async () => {
+    const failure = JSON.stringify({ error: { code: "upstream_exhausted", message: "暂无可用的模型服务，请稍后重试" }, gateway_request_id: "request-1" });
+    const fetchMock = vi.fn(async (_url: URL, init: RequestInit) => {
+      const key = new Headers(init.headers).get("Idempotency-Key");
+      if (key === "job-2") return Response.json({ data: [{ b64_json: Buffer.from("generated").toString("base64") }] });
+      return new Response(failure, { status: 503 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new OpenAiCompatibleImageProvider({ baseUrl: "https://example.test/v1", apiKey: "secret" });
+    const input = { model: "seedream-5-5", prompt: "人台", images: [{ data: Buffer.from("product"), filename: "product.jpg", mimeType: "image/jpeg" }] };
+    await expect(provider.generate({ ...input, idempotencyKey: "job-1" })).rejects.toMatchObject({ status: 503, message: failure });
+    await expect(provider.generate({ ...input, idempotencyKey: "job-2" })).resolves.toMatchObject({ image: Buffer.from("generated") });
+    expect(fetchMock.mock.calls.map(([url, init]) => [url.pathname, new Headers(init.headers).get("Idempotency-Key")])).toEqual([
+      ["/v1/images/edits", "job-1"], ["/v1/images/edits", "job-2"],
+    ]);
+  });
+
+  it.each(["idempotent_terminal_state", "idempotent_request_mismatch"])("同键重试遇到 409 %s 时仅终态回放保留首次失败", async (code) => {
+    const conflict = JSON.stringify({ error: { code, message: "请求冲突" } });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("upstream unavailable", { status: 502 }))
+      .mockResolvedValueOnce(new Response(conflict, { status: 409 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new OpenAiCompatibleImageProvider({ baseUrl: "https://example.test/v1", apiKey: "secret" });
+    await expect(provider.generate({ model: "seedream-5-5", prompt: "cup", idempotencyKey: "job-1" })).rejects.toMatchObject(
+      code === "idempotent_terminal_state" ? { status: 502, message: "upstream unavailable" } : { status: 409, message: conflict },
+    );
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 

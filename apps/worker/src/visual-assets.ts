@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { MAX_GENERATION_REFERENCE_IMAGES, MAX_PRODUCT_IMAGE_ASSETS, MAX_REFERENCE_IMAGE_ASSETS } from "@ecomgen/contracts";
 
 export interface VisualAssetRecord {
@@ -13,6 +14,12 @@ export interface GenerationAssetSelection {
   referencedAssets: string[];
 }
 
+/** 限制商品图和参考图的合计数量，同一候选的重试沿用同一抽样种子。 */
+export interface GenerationAssetSampling {
+  maxImages: number;
+  seed: string;
+}
+
 /** 规划和文案共用的稳定视觉输入：商品真值优先，其次是参考素材。 */
 export function selectVisionAssets<T extends VisualAssetRecord>(assets: T[]): T[] {
   const images = assets
@@ -25,9 +32,10 @@ export function selectVisionAssets<T extends VisualAssetRecord>(assets: T[]): T[
   ];
 }
 
-/** 生图只使用分镜引用的素材；像素保护模式额外携带全部商品真值图。 */
-export function selectGenerationAssets<T extends VisualAssetRecord>(assets: T[], selection: GenerationAssetSelection): T[] {
+/** 按分镜取图；有抽样配置时从项目图片中随机选满容量，并保留商品与参考两类输入。 */
+export function selectGenerationAssets<T extends VisualAssetRecord>(assets: T[], selection: GenerationAssetSelection, sampling?: GenerationAssetSampling): T[] {
   const images = assets.filter((asset) => asset.mimeType.startsWith("image/"));
+  if (sampling) return sampleGenerationAssets(images, sampling);
   const byId = new Map(images.map((asset) => [asset.id, asset]));
   const selected: T[] = [];
   const seen = new Set<string>();
@@ -45,6 +53,26 @@ export function selectGenerationAssets<T extends VisualAssetRecord>(assets: T[],
     return [...allProducts, ...references];
   }
   return [...products, ...references];
+}
+
+function sampleGenerationAssets<T extends VisualAssetRecord>(images: T[], { maxImages, seed }: GenerationAssetSampling): T[] {
+  if (maxImages < 1) throw new Error("CAPABILITY_UNSUPPORTED: 所选生图模型不支持产品图输入");
+  // 用任务候选的稳定键打乱，防止重试在同一 Idempotency-Key 下提交另一组图片。
+  const ranked = [...new Map(images.map((asset) => [asset.id, asset])).values()]
+    .map((asset) => ({ asset, rank: createHash("sha256").update(JSON.stringify([seed, asset.id])).digest("hex") }))
+    .sort((left, right) => left.rank.localeCompare(right.rank) || left.asset.id.localeCompare(right.asset.id))
+    .map(({ asset }) => asset);
+  const product = ranked.find((asset) => asset.role === "PRODUCT_TRUTH");
+  if (!product) throw new Error("MISSING_REQUIRED_ASSET: 生图至少需要一张仍可用的产品图");
+  const reference = ranked.find((asset) => asset.role !== "PRODUCT_TRUTH");
+  const selected = new Set([product.id]);
+  if (reference && maxImages > 1) selected.add(reference.id);
+  for (const asset of ranked) {
+    if (selected.size >= maxImages) break;
+    selected.add(asset.id);
+  }
+  const inputs = ranked.filter((asset) => selected.has(asset.id));
+  return [...inputs.filter((asset) => asset.role === "PRODUCT_TRUTH"), ...inputs.filter((asset) => asset.role !== "PRODUCT_TRUTH")];
 }
 
 /** 像素保护必须有真实商品图作为图像模型输入，参考图不能替代商品真值。 */
@@ -86,17 +114,22 @@ export function imageHandle(handles: Map<string, string>, assetId: string): stri
 }
 
 /** 按 Provider 实际收到的顺序声明每张图的角色和指代，让提示词里的 P1/R1 引用可解析，避免参考素材被误认作商品。 */
-export function withGenerationAssetRoles<T extends VisualAssetRecord>(prompt: string, assets: T[], handles?: Map<string, string>): string {
+export function withGenerationAssetRoles<T extends VisualAssetRecord>(prompt: string, assets: T[], handles?: Map<string, string>, markUnavailableHandles = false): string {
   const finalPrompt = prompt.trim();
   if (assets.length === 0) return finalPrompt;
   const roles = assets.map((asset, index) => {
     const handle = handles?.get(asset.id);
     return `- Image ${index + 1}${handle ? ` (${handle})` : ""}: ${generationRoleInstruction(asset.role)}`;
   });
+  const attachedHandles = new Set(assets.map((asset) => handles?.get(asset.id)));
+  const unavailableHandles = markUnavailableHandles && handles
+    ? [...new Set(finalPrompt.match(/\b[PR]\d+\b/g) ?? [])].filter((handle) => !attachedHandles.has(handle))
+    : [];
   return [
     "Input image roles (follow strictly):",
     ...roles,
     "Never use a non-product reference as the product or merge it into the product identity.",
+    ...(unavailableHandles.length ? [`Image handles ${unavailableHandles.join(", ")} mentioned below are not attached. Ignore those unavailable image references. Use the attached PRODUCT TRUTH images for product identity and the attached reference images only for their stated roles.`] : []),
     "",
     finalPrompt,
   ].join("\n");

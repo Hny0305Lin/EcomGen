@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { API_SCHEMA_REGISTRY, ImageResolution, dispatchedReferenceOrdinals, findDraftPalettes, layerExportElementLimit, resolveImageSize, rewriteDraftPalettes, schemaRef, supportsTransparentBackground } from "./index.js";
+import { API_SCHEMA_REGISTRY, ImageResolution, dispatchedReferenceOrdinals, findDraftPalettes, imageModelInputLimit, layerExportElementLimit, resolveImageSize, rewriteDraftPalettes, schemaRef, seriesImageInputLimit, supportsTransparentBackground } from "./index.js";
 
 describe("参考图下发", () => {
   const availableOrdinals = [1, 3, 7];
@@ -55,6 +55,20 @@ describe("配色 token", () => {
 });
 
 describe("contracts", () => {
+  it("limits Seedream 5.5 series image inputs to four while respecting lower provider limits", () => {
+    expect(seriesImageInputLimit({ id: "doubao-seedream-5-5-261028", imageApiKind: "openai_images" })).toBe(4);
+    expect(seriesImageInputLimit({ id: "dola-seedream-5-5-261028", imageApiKind: "openai_images", maxInputImages: 2 })).toBe(2);
+    expect(seriesImageInputLimit({ id: "doubao-seedream-5-5-261028", imageApiKind: "openai_images", maxInputImages: 6 })).toBe(4);
+    expect(seriesImageInputLimit({ id: "gpt-image-1", imageApiKind: "openai_images" })).toBe(6);
+  });
+
+  it("uses Seedream 5.5's known input capacity when provider metadata omits it", () => {
+    expect(imageModelInputLimit({ id: "doubao-seedream-5-5-261028", imageApiKind: "openai_images" })).toBe(4);
+    expect(imageModelInputLimit({ id: "doubao-seedream-5-5-261028", imageApiKind: "openai_images", maxInputImages: 2 })).toBe(2);
+    expect(imageModelInputLimit({ id: "doubao-seedream-5-5-261028", imageApiKind: "openai_images", maxInputImages: 6 })).toBe(4);
+    expect(imageModelInputLimit({ id: "gpt-image-1", imageApiKind: "openai_images" })).toBeUndefined();
+  });
+
   it("maps project-level aspect ratios to the OpenAI-compatible size family", () => {
     expect(resolveImageSize("1K", "AUTO", "1024x1536")).toBe("1024x1536");
     expect(resolveImageSize("2K", "1:1", "1024x1536")).toBe("1024x1024");

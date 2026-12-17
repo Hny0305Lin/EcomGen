@@ -31,7 +31,7 @@ vi.mock("@ecomgen/jobs", async (importOriginal) => {
 
 import type { FastifyInstance } from "fastify";
 import { EcomRepository, LocalAssetStore, openDatabase } from "@ecomgen/core";
-import { defaultSeriesShotIds, MODEL_SPEC_DEFAULTS, POD_MOCKUP_SCENE_VERSION, TILEABILITY_ALGORITHM_VERSION } from "@ecomgen/contracts";
+import { defaultSeriesShotIds, MODEL_SPEC_DEFAULTS, POD_MOCKUP_SCENE_VERSION, PROVIDER_BASE_URL, TILEABILITY_ALGORITHM_VERSION } from "@ecomgen/contracts";
 import { buildApi, resolveCorsOrigins } from "./app.js";
 import { enqueue } from "@ecomgen/jobs";
 
@@ -84,7 +84,6 @@ const DEFAULT_MODELS: ProviderModels = [
 function saveProvider(models: ProviderModels = DEFAULT_MODELS) {
   return repository.saveProvider({
     name: "test",
-    baseUrl: "https://example.test/v1",
     encryptedApiKey: "encrypted",
     reasoningProtocol: "openai",
     models
@@ -800,17 +799,51 @@ describe("GET /api/v1/suites 分页与筛选", () => {
   });
 });
 
-describe("POST /api/v1/providers/discover-models", () => {
+describe("Provider 固定地址与模型发现", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("providerId 与 baseUrl+apiKey 都缺失时返回 400", async () => {
+  it("创建、编辑和拉取模型均拒绝其他地址，不发送请求或改写配置", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { id } = saveProvider();
+    const baseUrl = "https://other.test/v1";
+    const create = await app.inject({ method: "POST", url: "/api/v1/providers", payload: {
+      name: "other", baseUrl, reasoningProtocol: "openai", apiKey: "other-key", models: DEFAULT_MODELS,
+    } });
+    const update = await app.inject({ method: "PATCH", url: `/api/v1/providers/${id}`, payload: { baseUrl } });
+    const discover = await app.inject({ method: "POST", url: "/api/v1/providers/discover-models", payload: { baseUrl, providerId: id, apiKey: "other-key" } });
+    expect([create.statusCode, update.statusCode, discover.statusCode]).toEqual([400, 400, 400]);
+    expect(repository.listProviders()).toMatchObject([{ id, baseUrl: PROVIDER_BASE_URL }]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("其他地址的旧密钥不可复用，重新配置后可使用固定地址", async () => {
+    const { id } = saveProvider();
+    database.prepare("UPDATE providers SET base_url = ? WHERE id = ?").run("https://other.test/v1", id);
+    const fetchMock = vi.fn(async () => Response.json({ data: [{ id: "image" }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const url = `/api/v1/providers/${id}`;
+    const discover = () => app.inject({ method: "POST", url: "/api/v1/providers/discover-models", payload: { providerId: id } });
+    const list = await app.inject({ method: "GET", url: "/api/v1/providers" });
+    expect(list.json().items).toMatchObject([{ baseUrl: PROVIDER_BASE_URL, hasApiKey: false }]);
+    expect((await discover()).statusCode).toBe(422);
+    expect((await app.inject({ method: "POST", url: url + "/test", payload: { modelId: "image" } })).statusCode).toBe(422);
+    expect((await app.inject({ method: "PATCH", url, payload: { name: "test" } })).statusCode).toBe(422);
+    expect(fetchMock).not.toHaveBeenCalled();
+    const updated = await app.inject({ method: "PATCH", url, payload: { apiKey: "new-key" } });
+    expect(updated.json()).toMatchObject({ baseUrl: PROVIDER_BASE_URL, hasApiKey: true });
+    expect((await discover()).statusCode).toBe(200);
+  });
+
+  it("providerId 与 apiKey 都缺失时返回 400", async () => {
     const response = await app.inject({ method: "POST", url: "/api/v1/providers/discover-models", payload: {} });
     expect(response.statusCode).toBe(400);
   });
 
-  it("仅凭 providerId 时使用存储 baseUrl 与解密后的密钥", async () => {
+  it("仅凭 providerId 时使用固定地址与解密后的密钥", async () => {
     // 经 POST /providers 创建，密钥走真实加密；saveProvider 助手塞的占位密文无法解密
-    const created = await app.inject({ method: "POST", url: "/api/v1/providers", payload: { name: "gateway", baseUrl: "https://stored.test/v1", reasoningProtocol: "openai", apiKey: "stored-key", models: [{ id: "m", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: null }] } });
+    const created = await app.inject({ method: "POST", url: "/api/v1/providers", payload: { name: "gateway", baseUrl: PROVIDER_BASE_URL, reasoningProtocol: "openai", apiKey: "stored-key", models: DEFAULT_MODELS } });
+    expect(created.statusCode).toBe(201);
     const providerId = created.json<{ id: string }>().id;
     const fetchMock = vi.fn(async (_url: URL, _init?: RequestInit) => new Response(JSON.stringify({ data: [{ id: "stored-model" }] }), { status: 200, headers: { "content-type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
@@ -820,7 +853,7 @@ describe("POST /api/v1/providers/discover-models", () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toMatchObject({ models: ["stored-model"] });
     const [url, init] = fetchMock.mock.calls[0]!;
-    expect(String(url)).toBe("https://stored.test/v1/models");
+    expect(String(url)).toBe("https://api.toumingren.xyz/v1/models");
     expect(new Headers(init?.headers).get("authorization")).toBe("Bearer stored-key");
   });
 
@@ -843,7 +876,7 @@ describe("segmentation model declarations & refs", () => {
   it("同一模型不能同时声明生图与分割能力", async () => {
     const response = await app.inject({
       method: "POST", url: "/api/v1/providers",
-      payload: { name: "dup", baseUrl: "https://example.test/v1", reasoningProtocol: "openai", apiKey: "k", models: [{ id: "both", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: "openai_images", segmentationProtocol: "fal" }] }
+      payload: { name: "dup", baseUrl: PROVIDER_BASE_URL, reasoningProtocol: "openai", apiKey: "k", models: [{ id: "both", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: "openai_images", segmentationProtocol: "fal" }] }
     });
     expect(response.statusCode).toBe(400);
   });

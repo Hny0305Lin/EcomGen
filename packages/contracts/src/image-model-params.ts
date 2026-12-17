@@ -3,6 +3,9 @@ import { IMAGE_RESOLUTIONS, type ImageAspectRatio, type ImageResolution } from "
 export type ImageQualityTier = "auto" | "low" | "medium" | "high";
 export type ImageOutputFormatValue = "png" | "jpeg" | "webp";
 
+/** Seedream 5.5 单次图生图可接收的商品图和参考图总数。 */
+export const SEEDREAM_55_MAX_INPUT_IMAGES = 4;
+
 /**
  * 缺省值刻意与历史硬编码一致（quality=high、不指定格式）：新增参数不配置时，
  * 请求形状与存量行为逐字节相同，已有模型与产物不受影响。
@@ -133,6 +136,13 @@ export function isSeedreamImageModel(modelId: string): boolean {
 /** Seedream 5.5 家族判定：宽松匹配（与 profile 同源复用同一 pattern），供图层拆分的代际能力分支消费。 */
 export function isSeedream55Model(modelId: string): boolean {
   return SEEDREAM_55_PATTERN.test(modelId.trim());
+}
+
+/** 返回模型声明的总输入图上限，并为未声明能力的 Seedream 5.5 补上已知上限。 */
+export function imageModelInputLimit(model: { id: string; imageApiKind?: string | null; maxInputImages?: number }): number | undefined {
+  if (model.imageApiKind !== "gemini" && model.imageApiKind !== "openai_images") return model.maxInputImages;
+  if (isSeedream55Model(model.id)) return Math.min(model.maxInputImages ?? SEEDREAM_55_MAX_INPUT_IMAGES, SEEDREAM_55_MAX_INPUT_IMAGES);
+  return model.maxInputImages;
 }
 
 const GPT_IMAGE_FAMILY = /^gpt-image/i;

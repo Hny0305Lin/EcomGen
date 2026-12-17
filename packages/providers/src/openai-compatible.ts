@@ -148,10 +148,22 @@ function imageRequestTimeoutMs(): number {
  * 不含 AbortError：取消只可能来自调用方信号，重发一次就是再付一次费。
  */
 function isTransientImageRequestError(error: unknown): boolean {
-  if (error instanceof ProviderError) return RETRYABLE_IMAGE_STATUS.has(error.status);
+  if (error instanceof ProviderError) {
+    // 网关已用尽可用上游并结束请求，同键重发只会得到 409，自动换键又可能重复计费。
+    return RETRYABLE_IMAGE_STATUS.has(error.status) && imageErrorCode(error.message) !== "upstream_exhausted";
+  }
   const name = error instanceof Error ? error.name : "";
   // TimeoutError 来自 AbortSignal.timeout；TypeError 通常是底层网络失败。
   return name === "TimeoutError" || name === "TypeError";
+}
+
+function imageErrorCode(body: string): string | undefined {
+  try {
+    return (JSON.parse(body) as { error?: { code?: string } })?.error?.code;
+  } catch {
+    // 兼容渠道也可能直接返回文本或 HTML 错误页。
+    return undefined;
+  }
 }
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -243,9 +255,10 @@ export class OpenAiCompatibleImageProvider {
 
   /** 兼容渠道的常规请求可按原策略对瞬时故障重试，需由上游实现幂等键去重。 */
   private async postWithRetry(url: URL, headers: Record<string, string>, body: BodyInit, cancel?: AbortSignal, disableTransientRetry = false): Promise<Response> {
-    let lastError: unknown;
+    let previousError: unknown;
     const retries = disableTransientRetry ? 0 : IMAGE_REQUEST_RETRIES;
-    for (let attempt = 0; attempt <= retries; attempt += 1) {
+    for (let attempt = 0; ; attempt += 1) {
+      cancel?.throwIfAborted();
       try {
         const response = await fetch(url, {
           method: "POST",
@@ -253,20 +266,21 @@ export class OpenAiCompatibleImageProvider {
           body,
           signal: requestSignal(cancel, imageRequestTimeoutMs())
         });
-        if (response.ok || !RETRYABLE_IMAGE_STATUS.has(response.status) || attempt === retries) return response;
-        lastError = new ProviderError(await response.text(), response.status);
+        if (response.ok) return response;
+        throw new ProviderError(await response.text(), response.status);
       } catch (error) {
-        lastError = error;
         // 取消不是瞬时故障：重试会再发一次已计费的生成请求。
         if (cancel?.aborted) throw error;
-        if (!isTransientImageRequestError(error) || attempt === retries) throw error;
+        // 同键回放的终态冲突只说明上次请求已结束，保留第一次响应中的状态码和失败原因。
+        if (previousError instanceof ProviderError && headers["Idempotency-Key"] && error instanceof ProviderError
+          && error.status === 409 && imageErrorCode(error.message) === "idempotent_terminal_state") throw previousError;
+        if (attempt >= retries || !isTransientImageRequestError(error)) throw error;
+        previousError = error;
       }
     }
-    throw lastError instanceof Error ? lastError : new ProviderError(String(lastError), 502);
   }
 
   private async readImageResponse(response: Response, cancel?: AbortSignal): Promise<ImageGenerationResult> {
-    if (!response.ok) throw new ProviderError(await response.text(), response.status);
     const body = await response.json() as { data?: Array<{ b64_json?: string; url?: string }>; task_id?: string; id?: string };
     const result = body.data?.[0];
     if (result?.b64_json) {

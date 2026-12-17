@@ -92,7 +92,7 @@ describe("工作台 · 确认并生成", () => {
       status: "FAILED" as const,
       progress: 30,
       retryable: true,
-      error: { message: "生图失败", requestId: "gen-1" },
+      error: { message: JSON.stringify({ error: { code: "idempotent_terminal_state", message: "此请求已失败或已取消，请换一个新的 Idempotency-Key 重新发起" } }), requestId: "gen-1" },
     };
     const items = [
       { ...STORYBOARD_ITEM_FIXTURE, status: "GENERATED" as const },
@@ -130,12 +130,13 @@ describe("工作台 · 确认并生成", () => {
       </Routes>,
       { initialEntries: [`/projects/${PROJECT_ID}?view=results`] },
     );
-    expect(await screen.findByText("生图失败（请求 ID：gen-1）")).toBeInTheDocument();
+    const failureMessage = "上次请求已失败或取消。请稍后重试，系统会自动使用新的请求标识。（请求 ID：gen-1）";
+    expect(await screen.findByText(failureMessage)).toBeInTheDocument();
     expect(screen.queryByText("30%")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "重试生成" }));
     await waitFor(() => {
       expect(retried).toBe(true);
-      expect(screen.queryByText("生图失败（请求 ID：gen-1）")).not.toBeInTheDocument();
+      expect(screen.queryByText(failureMessage)).not.toBeInTheDocument();
     });
   });
 

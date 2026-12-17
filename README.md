@@ -114,10 +114,10 @@ pnpm dev:web       # Vite 开发服务器，通常为 http://127.0.0.1:5173
 
 ### Provider 配置要点
 
-进入工作台右上角设置抽屉即可配置模型与搜索源：
+在工作台右上角打开设置。Provider 的 Base URL 固定为 `https://api.toumingren.xyz/v1`。前往[透明人中转站](https://www.toumingren.xyz/home)添加密钥，然后粘贴连接信息或 API Key。原先使用其他地址的 Provider 需重新填写密钥。联网搜索源仍可单独设置地址。
 
-- **OpenAI-compatible Images**：填写兼容 `/images/generations` 与 `/images/edits` 的 Base URL 与模型 ID。
-- **Google Gemini 原生生图（Nano Banana）**：Base URL 填 `https://generativelanguage.googleapis.com/v1beta`（或透传该协议的中转地址），生图 API 类型选 `gemini`。模型 ID 如 `gemini-nano-banana-3`（支持 1K/2K/4K/8K 与原生透明底）、`gemini-nano-banana-2.1`、`gemini-3-pro-image`、`gemini-2.5-flash-image`。参考图以内联方式发送；NB3 起支持参数级透明底（`background: transparent` 自动输出 RGBA PNG），更早模型无 alpha。由于协议不支持 OpenAI 式蒙版，局部蒙版重绘与画布外扩会按能力检查显式拒绝。
+- **OpenAI-compatible Images** 请选择支持 `/images/generations` 和 `/images/edits` 的模型，生图 API 类型选 `openai_images`。
+- **Google Gemini 原生生图（Nano Banana）** 需中转站支持 Gemini 原生协议，生图 API 类型选 `gemini`。模型 ID 如 `gemini-nano-banana-3`（支持 1K/2K/4K/8K 与原生透明底）、`gemini-nano-banana-2.1`、`gemini-3-pro-image`、`gemini-2.5-flash-image`。参考图以内联方式发送；NB3 起支持参数级透明底（`background: transparent` 自动输出 RGBA PNG），更早模型无 alpha。由于协议不支持 OpenAI 式蒙版，局部蒙版重绘与画布外扩会按能力检查显式拒绝。
 - **Gemini 图层分解（Nano Banana 3）**：分割协议选 `gemini_layerize`，一次请求把整图拆成补绘背景 + 多张透明前景层（元素像素仍取自原图，模型只决定选区）。需上游透传多图输出：官方 API 可用；**部分中转只返回单图，不支持图层分解**（其透明底、8K 与生图编辑可能正常），接入前请先确认上游是否透传多 part 图像。
 - **图像分割与联网搜索**：按需配置分割 Provider（用于 AI 分层）与搜索源（按数值优先级串行回退）。
 

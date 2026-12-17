@@ -1,5 +1,6 @@
 import { Type, type Static } from "@sinclair/typebox";
 import type { ImageAspectRatio, StoryboardShotRole } from "./enums.js";
+import { imageModelInputLimit } from "./image-model-params.js";
 
 export const SERIES_SOURCE_LABELS = {
   PRODUCT: "商品照（角度未标注）", FRONT: "同款正面", BACK: "同款背面", DETAIL: "同款细节",
@@ -127,7 +128,8 @@ export function defaultSeriesShotIds(family: ReferenceSeriesInput["family"]): st
 /** 声明的能力优先；未知的兼容渠道保守使用单图。 */
 export function seriesImageInputLimit(model: { id: string; imageApiKind?: string | null; maxInputImages?: number }): number {
   if (model.imageApiKind !== "gemini" && model.imageApiKind !== "openai_images") return 0;
-  if (model.maxInputImages !== undefined) return model.maxInputImages;
+  const declaredLimit = imageModelInputLimit(model);
+  if (declaredLimit !== undefined) return declaredLimit;
   if (/^dall-e-3(?:$|[-_])/i.test(model.id)) return 0;
   if (model.imageApiKind === "gemini" || /^gpt-image(?:$|[-_])/i.test(model.id)) return 6;
   return 1;

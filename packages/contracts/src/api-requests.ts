@@ -1,5 +1,5 @@
 import { Type, type Static } from "@sinclair/typebox";
-import { AssetRole, EditTurnStatus, ImageAspectRatio, ImageOutputFormat, ImageQuality, ImageResolution, JobStatus, PlanningMode, PlatformTarget, ReferencePurpose, UserAssetKind } from "./enums.js";
+import { AssetRole, EditTurnStatus, ImageAspectRatio, ImageOutputFormat, ImageQuality, ImageResolution, JobStatus, PlanningMode, PlatformTarget, PROVIDER_BASE_URL, ReferencePurpose, UserAssetKind } from "./enums.js";
 import { EcomSuiteFile, EditReferenceAsset, EditTurn, Job, LayerBbox, LongImageExportConfig, ModelRef, PlanningConfigSnapshot, Project, ReferenceSelection } from "./api-schemas.js";
 import { MAX_SUITE_FORGE_INSTRUCTION_LENGTH, MAX_SUITE_FORGE_NAME_LENGTH, MAX_SUITE_FORGE_SHOTS, MAX_SUITE_FORGE_SOURCES, MIN_SUITE_FORGE_SHOTS } from "./limits.js";
 import { schemaRef } from "./ref.js";
@@ -8,12 +8,10 @@ import { MAX_FIXED_STORYBOARD_SHOTS } from "./reference-series.js";
 export const TestProviderInput = Type.Object({ modelId: Type.String({ minLength: 1 }), kind: Type.Optional(Type.Union([Type.Literal("reasoning"), Type.Literal("image"), Type.Literal("segmentation")], { description: "segmentation probes the declared segmentation API with zero cost." })) }, { $id: "#/components/schemas/TestProviderInput" });
 export type TestProviderInput = Static<typeof TestProviderInput>;
 
-// 保存前的模型列表发现：providerId 命中已保存 Provider 时，缺省的 baseUrl/apiKey 读取存储值
-// （编辑表单不必回显密钥即可拉取）；显式提供的 baseUrl/apiKey 覆盖存储值，用于未保存或已改动
-// 的连接信息。两种来源都没有完整凭据时拒绝请求。
+// 编辑时允许用新密钥试拉模型，省略时只复用固定地址下保存的密钥。
 export const DiscoverProviderModelsInput = Type.Object({
   providerId: Type.Optional(Type.String({ format: "uuid", description: "Saved provider whose stored credentials should be used." })),
-  baseUrl: Type.Optional(Type.String({ format: "uri", description: "Overrides the saved provider's base URL." })),
+  baseUrl: Type.Optional(Type.Literal(PROVIDER_BASE_URL)),
   apiKey: Type.Optional(Type.String({ minLength: 1, description: "Overrides the saved provider's key; never returned in responses." })),
 }, { $id: "#/components/schemas/DiscoverProviderModelsInput" });
 export type DiscoverProviderModelsInput = Static<typeof DiscoverProviderModelsInput>;

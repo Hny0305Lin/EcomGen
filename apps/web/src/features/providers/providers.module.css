@@ -106,6 +106,26 @@
 
 /* ---- 表单 ---- */
 
+.relayHint {
+  margin-top: 4px;
+  color: var(--text-2);
+}
+
+.relayHint a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.relayHint a:hover {
+  color: var(--accent-hover);
+}
+
+.relayHint strong {
+  color: var(--text-1);
+  white-space: nowrap;
+}
+
 .pasteTrigger {
   display: inline-flex;
   align-items: center;

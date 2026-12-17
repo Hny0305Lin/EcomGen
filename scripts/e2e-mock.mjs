@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { crc32, deflateSync, gzipSync } from "node:zlib";
 import { mockSeriesImages, mockSeriesPlan, testReferenceSeries } from "./e2e-reference-series.mjs";
+import { PROVIDER_BASE_URL } from "../packages/contracts/dist/index.js";
 
 const root = resolve(import.meta.dirname, "..");
 const dataDir = mkdtempSync(join(root, "data-e2e-mock-"));
@@ -217,7 +218,10 @@ try {
     }
     if (request.url === "/v1/models") {
       response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ data: [{ id: "mock-reasoner" }, { id: "mock-image" }] }));
+      const gemini = request.headers.authorization === "Bearer mock-gemini-key" || request.headers["x-goog-api-key"] === "mock-gemini-key";
+      response.end(JSON.stringify(gemini
+        ? { models: [{ name: "models/gemini-nano-banana-3" }, { name: "models/gemini-nano-banana-3-layerize" }] }
+        : { data: [{ id: "mock-reasoner" }, { id: "mock-image" }] }));
       return;
     }
     if (request.url === "/v1/images/edits" || request.url === "/v1/images/generations") {
@@ -311,7 +315,7 @@ try {
       return;
     }
     // Gemini 原生 generateContent：NB3 单图生图/编辑与多图图层分解共用端点，按 responseModalities 分流。
-    const geminiGenerate = /^\/v1beta\/models\/([^:]+):generateContent$/.exec(request.url ?? "");
+    const geminiGenerate = /^\/v1\/models\/([^:]+):generateContent$/.exec(request.url ?? "");
     if (geminiGenerate) {
       const geminiBody = JSON.parse(body.toString("utf8") || "{}");
       const modalities = geminiBody.generationConfig?.responseModalities ?? [];
@@ -336,17 +340,13 @@ try {
       ] } }] }));
       return;
     }
-    if (request.url === "/v1beta/models") {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ models: [{ name: "models/gemini-nano-banana-3" }, { name: "models/gemini-nano-banana-3-layerize" }] }));
-      return;
-    }
     response.writeHead(404).end();
   });
   const mockPort = await listen(mock);
   const apiPort = await freePort();
   const environment = {
     ...process.env,
+    ECOMGEN_MOCK_PORT: String(mockPort),
     ECOMGEN_MASTER_KEY: randomBytes(32).toString("base64"),
     ECOMGEN_DATA_DIR: dataDir,
     REDIS_URL: process.env.REDIS_URL ?? "redis://127.0.0.1:6379",
@@ -365,7 +365,7 @@ try {
   const base = `http://127.0.0.1:${apiPort}/api/v1`;
   const provider = await requestJson(`${base}/providers`, "POST", {
     name: "Mock OpenAI provider",
-    baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+    baseUrl: PROVIDER_BASE_URL,
     reasoningProtocol: "openai",
     apiKey: "mock-key",
     models: [
@@ -388,7 +388,7 @@ try {
   const segmentationProbe = await requestJson(`${base}/providers/${provider.id}/test`, "POST", { modelId: "sam-3", kind: "segmentation" });
   assert.equal(segmentationProbe.ok, true);
   // 模型发现：显式凭据与已保存 providerId 两种来源都必须命中 mock 的 /v1/models
-  const discovered = await requestJson(`${base}/providers/discover-models`, "POST", { baseUrl: `http://127.0.0.1:${mockPort}/v1`, apiKey: "mock-key" });
+  const discovered = await requestJson(`${base}/providers/discover-models`, "POST", { baseUrl: PROVIDER_BASE_URL, apiKey: "mock-key" });
   assert.deepEqual(discovered.models, ["mock-image", "mock-reasoner"]);
   const discoveredStored = await requestJson(`${base}/providers/discover-models`, "POST", { providerId: provider.id });
   assert.deepEqual(discoveredStored.models, ["mock-image", "mock-reasoner"]);
@@ -1132,7 +1132,7 @@ try {
   assert.equal((await requestJson(`${base}/projects/${cancelProject.id}/outputs`, "GET")).length, 0);
   // ===== Gemini Nano Banana 3 链路：provider 集成 + 原生透明底 + gemini_layerize 图层分解 =====
   const geminiProvider = await requestJson(`${base}/providers`, "POST", {
-    name: "Mock Gemini provider", baseUrl: `http://127.0.0.1:${mockPort}/v1beta`, reasoningProtocol: "openai", apiKey: "mock-key",
+    name: "Mock Gemini provider", baseUrl: PROVIDER_BASE_URL, reasoningProtocol: "openai", apiKey: "mock-gemini-key",
     models: [
       { id: "gemini-nano-banana-3", supportsVision: true, supportsThinking: true, supportsTools: false, supportsStructuredOutput: false, imageApiKind: "gemini" },
       { id: "gemini-nano-banana-3-layerize", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: null, segmentationProtocol: "gemini_layerize" }
@@ -1143,7 +1143,7 @@ try {
   const geminiSegProbe = await requestJson(`${base}/providers/${geminiProvider.id}/test`, "POST", { modelId: "gemini-nano-banana-3-layerize", kind: "segmentation" });
   assert.equal(geminiSegProbe.ok, true);
   // 模型发现：OpenAI 方言无 data 数组 → 回退 Gemini 原生 {models:[{name}]}，剥 models/ 前缀。
-  const geminiDiscovered = await requestJson(`${base}/providers/discover-models`, "POST", { baseUrl: `http://127.0.0.1:${mockPort}/v1beta`, apiKey: "mock-key" });
+  const geminiDiscovered = await requestJson(`${base}/providers/discover-models`, "POST", { baseUrl: PROVIDER_BASE_URL, apiKey: "mock-gemini-key" });
   assert.ok(geminiDiscovered.models.includes("gemini-nano-banana-3"));
   // 原生透明底：NB3 走参数级 background（门控按能力放行 gemini kind），产物必须真带 alpha。
   const geminiTransparentForm = new FormData();
@@ -1199,7 +1199,7 @@ try {
   try { rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* A prior crashed child can leave a Windows file handle briefly. */ }
 }
 
-function start(script, env) { const child = spawn(process.execPath, [script], { cwd: root, env, stdio: "pipe" }); child.stderr.on("data", (data) => process.stderr.write(`[${script}] ${data}`)); child.stdout.on("data", (data) => { if (data.toString("utf8").includes(WORKER_READY_LINE)) workerReady = true; }); return child; }
+function start(script, env) { const child = spawn(process.execPath, ["--import", "./scripts/e2e-provider-fetch.mjs", script], { cwd: root, env, stdio: "pipe" }); child.stderr.on("data", (data) => process.stderr.write(`[${script}] ${data}`)); child.stdout.on("data", (data) => { if (data.toString("utf8").includes(WORKER_READY_LINE)) workerReady = true; }); return child; }
 function pngChunk(type, data) { const length = Buffer.alloc(4); length.writeUInt32BE(data.length); const typeBuffer = Buffer.from(type, "ascii"); const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(Buffer.concat([typeBuffer, data])) >>> 0); return Buffer.concat([length, typeBuffer, data, crc]); }
 function solidPng(red, green, blue, alpha = 255) {
   const header = Buffer.alloc(13); header.writeUInt32BE(1, 0); header.writeUInt32BE(1, 4); header[8] = 8; header[9] = 6;

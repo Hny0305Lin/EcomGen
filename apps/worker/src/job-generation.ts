@@ -1,6 +1,6 @@
 import type { JobRecord } from "@ecomgen/core";
 import { EXTERNAL_REQUEST_STARTED } from "@ecomgen/core";
-import { DEFAULT_DRESS_FORM_COLOR_MATCH_PROP, DRESS_FORM_ASPECT_RATIO, DRESS_FORM_COLOR_MATCH_VIEW, dressFormColorMatchProp, dressFormShotFromAssetType, fixedShotFromAssetType, resolveOpenAiImageSize, supportsOpenAiImageOutputFormat, supportsOpenAiImageQuality, updateDressFormColorMatchTitle } from "@ecomgen/contracts";
+import { DEFAULT_DRESS_FORM_COLOR_MATCH_PROP, DRESS_FORM_ASPECT_RATIO, DRESS_FORM_COLOR_MATCH_VIEW, dressFormColorMatchProp, dressFormShotFromAssetType, fixedShotFromAssetType, imageModelInputLimit, isSeedream55Model, resolveOpenAiImageSize, supportsOpenAiImageOutputFormat, supportsOpenAiImageQuality, updateDressFormColorMatchTitle } from "@ecomgen/contracts";
 import type { ImageAspectRatio, ImageResolution } from "@ecomgen/contracts";
 import { dressFormGenerationDirection, getTemplate, updateDressFormColorMatchPrompt } from "@ecomgen/ecom-skill";
 import { highInputFidelityForOpenAiImageModel } from "@ecomgen/providers";
@@ -30,18 +30,23 @@ export async function executeGeneration(ctx: WorkerContext, job: JobRecord, sign
   const supportsImageReference = template ? template.supports_image_reference : suiteShot?.shot.supportsImageReference !== false;
   const fallbackDefaultSize = template ? template.defaultSize : "1024x1536";
   const projectAssets = repository.listAssets(project.id);
-  const inputs = selectGenerationAssets(projectAssets, item);
-  const generationInputs = supportsImageReference ? inputs : [];
+  const candidateIndex = typeof job.input.candidateIndex === "number" ? job.input.candidateIndex : 1;
+  const generationKey = generationKeyFor(job.id, candidateIndex);
+  // Seedream 5.5 的四图额度包含商品图；渠道声明更低容量时继续遵守该容量。
+  const inputLimit = isSeedream55Model(model.id) ? imageModelInputLimit(model) : undefined;
+  const samplingAssets = supportsImageReference ? projectAssets : projectAssets.filter((asset) => asset.role === "PRODUCT_TRUTH");
+  const generationInputs = isSeedream55Model(model.id)
+    ? selectGenerationAssets(samplingAssets, item, { maxImages: inputLimit ?? 0, seed: generationKey })
+    : supportsImageReference ? selectGenerationAssets(projectAssets, item) : [];
   const galleryModel = dressFormShot ? null : repository.resolveModelByReferenceHashes(generationInputs.filter((asset) => asset.role === "STYLE_REFERENCE").map((asset) => asset.hash));
   if (item.mode === "PIXEL_PROTECTED") assertPixelProtectedInputs(generationInputs);
   if (dressFormShot) {
     if (!generationInputs.some((asset) => asset.role === "PRODUCT_TRUTH")) throw new Error("MISSING_REQUIRED_ASSET: 人台镜头至少需要绑定一张仍可用的商品原图");
-    if (generationInputs.length > (model.maxInputImages ?? 0)) throw new Error(`CAPABILITY_UNSUPPORTED: 该人台镜头需要输入 ${generationInputs.length} 张已绑定图片，请调整素材或选择支持该输入数量的模型`);
+    if (generationInputs.length > (inputLimit ?? model.maxInputImages ?? 0)) throw new Error(`CAPABILITY_UNSUPPORTED: 该人台镜头需要输入 ${generationInputs.length} 张已绑定图片，请调整素材或选择支持该输入数量的模型`);
   }
   const revision = typeof job.input.revision === "string" ? job.input.revision.trim() : "";
   const isRetry = revision === "retry";
   const generationBatchId = typeof job.input.generationBatchId === "string" ? job.input.generationBatchId : job.id;
-  const candidateIndex = typeof job.input.candidateIndex === "number" ? job.input.candidateIndex : 1;
   const resolution = resolutionFromSnapshot(typeof job.input.imageResolution === "string" ? job.input.imageResolution : item.imageResolution);
   const aspectRatio = (typeof job.input.imageAspectRatio === "string" ? job.input.imageAspectRatio : item.imageAspectRatio) as ImageAspectRatio;
   const defaultAspectRatio = dressFormShot ? DRESS_FORM_ASPECT_RATIO : suiteShot?.shot.aspectRatio as ImageAspectRatio | undefined;
@@ -61,8 +66,7 @@ export async function executeGeneration(ctx: WorkerContext, job: JobRecord, sign
     ? await reviseGenerationPrompt(project, basePrompt, revision)
     : basePrompt;
   const shotPrompt = dressFormShot ? `${dressFormGenerationDirection(dressFormShot, project.promptLanguage, colorMatchProp)}\n\n${prompt}` : prompt;
-  const compiledPrompt = withGenerationAssetRoles(shotPrompt, generationInputs, assignImageHandles(projectAssets));
-  const generationKey = generationKeyFor(job.id, candidateIndex);
+  const compiledPrompt = withGenerationAssetRoles(shotPrompt, generationInputs, assignImageHandles(projectAssets), isSeedream55Model(model.id));
   const existingOutput = repository.getOutputByGenerationKey(generationKey);
   if (existingOutput) {
     repository.updateStoryboardItem(item.id, { status: "GENERATED" });

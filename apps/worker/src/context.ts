@@ -84,6 +84,7 @@ export function createWorkerContext(infra: WorkerContextInfra): WorkerContext {
     if (!id) throw new Error("该项目尚未选择 Provider（可能已被删除），请在项目设置中重新选择");
     const provider = repository.getProvider(id);
     if (!provider) throw new Error(`Configured provider not found: ${id}`);
+    if (!provider.encryptedApiKey) throw new Error("请先在 Provider 设置中填写透明人中转站的 API Key");
     return provider;
   }
   function imageModelForJob(job: JobRecord): { provider: ProviderRecord; model: ModelDefinition } {

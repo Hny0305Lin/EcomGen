@@ -1,5 +1,6 @@
+import { PROVIDER_BASE_URL } from "@ecomgen/contracts";
 import { App, Button, Form, Input, InputNumber, Select, Switch, Tooltip } from "antd";
-import { CircleCheck, CircleX, ClipboardPaste, ListPlus, PlugZap, Plus, Trash2 } from "lucide-react";
+import { CircleCheck, CircleX, ClipboardPaste, ListPlus, LockKeyhole, PlugZap, Plus, Trash2 } from "lucide-react";
 import { useState, type ClipboardEvent } from "react";
 
 import {
@@ -33,7 +34,6 @@ interface ModelFormRow {
 
 interface ProviderFormValues {
   name: string;
-  baseUrl: string;
   reasoningProtocol: "openai" | "dashscope_qwen" | "openai_responses";
   apiKey: string;
   models: ModelFormRow[];
@@ -64,12 +64,6 @@ function isSegmentationKind(kind: ModelFormRow["kind"]): kind is SegmentationKin
   return Object.hasOwn(SEGMENTATION_PROTOCOL_LABELS, kind);
 }
 
-function connectionAppliedTitle(draft: ProviderConnectionDraft): string {
-  if (draft.baseUrl && draft.apiKey) return "已识别连接信息，地址与密钥已填入";
-  if (draft.apiKey) return "识别到密钥，已填入 API Key";
-  return "识别到地址，已填入 Base URL";
-}
-
 function toModelCapability(row: ModelFormRow): ModelCapability {
   return {
     id: row.id.trim(),
@@ -94,9 +88,9 @@ interface Props {
 
 export function ProviderFormView({ view, onDone }: Props) {
   const editing = view.kind === "edit" ? view.provider : null;
+  const hasSavedKey = editing?.hasApiKey === true;
   const [form] = Form.useForm<ProviderFormValues>();
   const models = Form.useWatch("models", form);
-  const baseUrlValue = Form.useWatch("baseUrl", form);
   const apiKeyValue = Form.useWatch("apiKey", form);
   const createProvider = useCreateProvider();
   const updateProvider = useUpdateProvider();
@@ -111,7 +105,6 @@ export function ProviderFormView({ view, onDone }: Props) {
   const initialValues: ProviderFormValues = editing
     ? {
       name: editing.name,
-      baseUrl: editing.baseUrl,
       reasoningProtocol: editing.reasoningProtocol,
       apiKey: "",
       models: editing.models.map((m) => ({
@@ -124,16 +117,15 @@ export function ProviderFormView({ view, onDone }: Props) {
         kind: m.segmentationProtocol ?? m.imageApiKind ?? "",
       })),
     }
-    : { name: "", baseUrl: "", reasoningProtocol: "openai", apiKey: "", models: [EMPTY_MODEL_ROW] };
+    : { name: "", reasoningProtocol: "openai", apiKey: "", models: [EMPTY_MODEL_ROW] };
 
   const handleFinish = async (values: ProviderFormValues) => {
-    // 编辑时密钥可留空：契约中 apiKey 可选，省略表示保留原密钥
     const shared = {
       name: values.name.trim(),
-      baseUrl: values.baseUrl.trim(),
+      baseUrl: PROVIDER_BASE_URL,
       reasoningProtocol: values.reasoningProtocol,
       models: values.models.map(toModelCapability),
-    };
+    } satisfies UpdateProviderInput;
     try {
       if (editing) {
         const body: UpdateProviderInput = {
@@ -161,7 +153,7 @@ export function ProviderFormView({ view, onDone }: Props) {
   };
 
   const runTest = async (index: number) => {
-    if (!editing) return;
+    if (!editing || !hasSavedKey) return;
     const rows = form.getFieldValue("models") as ModelFormRow[] | undefined;
     const row = rows?.[index];
     if (!row || row.id.trim() === "") {
@@ -194,24 +186,19 @@ export function ProviderFormView({ view, onDone }: Props) {
     }
   };
 
-  const baseUrlFilled = (baseUrlValue ?? "").trim() !== "";
   const apiKeyFilled = (apiKeyValue ?? "").trim() !== "";
-  // 编辑态留空密钥时后端回退到已保存密钥，因此只要有 baseUrl 就能拉取
-  const discoverReady = baseUrlFilled && (Boolean(editing) || apiKeyFilled);
-  const discoverHint = !baseUrlFilled
-    ? "填写 Base URL 后可获取"
-    : !apiKeyFilled && !editing
-      ? "填写 API Key 后可获取"
-      : "从 Provider 的模型列表端点拉取，不消耗生图额度";
+  const discoverReady = hasSavedKey || apiKeyFilled;
+  const discoverHint = discoverReady
+    ? "从 Provider 的模型列表端点拉取，不消耗生图额度"
+    : "填写 API Key 后可获取";
 
   const runDiscoverModels = async () => {
-    const baseUrl = (form.getFieldValue("baseUrl") as string | undefined)?.trim() ?? "";
     const apiKey = (form.getFieldValue("apiKey") as string | undefined)?.trim() ?? "";
-    if (baseUrl === "" || (!editing && apiKey === "")) return;
+    if (!hasSavedKey && apiKey === "") return;
     setDiscovery({ state: "loading" });
     try {
       const result = await discoverModels.mutateAsync({
-        baseUrl,
+        baseUrl: PROVIDER_BASE_URL,
         // 编辑态留空密钥：后端读取已保存密钥，密钥从不回显到前端
         ...(apiKey === "" ? {} : { apiKey }),
         ...(editing ? { providerId: editing.id } : {}),
@@ -237,18 +224,17 @@ export function ProviderFormView({ view, onDone }: Props) {
   const canReadClipboard = typeof navigator.clipboard?.readText === "function";
 
   const applyConnectionDraft = (draft: ProviderConnectionDraft) => {
-    const updates: Partial<ProviderFormValues> = {};
-    if (draft.baseUrl) updates.baseUrl = draft.baseUrl;
-    if (draft.apiKey) updates.apiKey = draft.apiKey;
-    // 名称仍为空时用主机名预填：粘贴后通常只剩选模型这一步
-    if (draft.baseUrl && (form.getFieldValue("name") ?? "").trim() === "") {
-      try {
-        updates.name = new URL(draft.baseUrl).hostname;
-      } catch {
-        // 走到这里的地址都经过规范化，仅防御
-      }
+    if (!draft.apiKey) {
+      notification.info({ title: "Base URL 已固定，请粘贴包含密钥的连接信息" });
+      return;
     }
-    form.setFieldsValue(updates);
+    const name = form.getFieldValue("name")?.trim();
+    form.setFieldsValue(name ? { apiKey: draft.apiKey } : { apiKey: draft.apiKey, name: "透明人中转站" });
+    if (draft.baseUrl && draft.baseUrl !== PROVIDER_BASE_URL) {
+      notification.warning({ title: "已忽略其他地址，请确认填入的密钥适用于透明人中转站" });
+    } else {
+      notification.success({ title: "识别到密钥，已填入 API Key" });
+    }
   };
 
   const handleConnectionPaste = (target: "baseUrl" | "apiKey") => (event: ClipboardEvent<HTMLInputElement>) => {
@@ -256,34 +242,23 @@ export function ProviderFormView({ view, onDone }: Props) {
     if (text === "") return;
     const draft = parseConnectionText(text);
     if (!draft) return;
-    const ownValue = target === "baseUrl" ? draft.baseUrl : draft.apiKey;
-    const hasOther = target === "baseUrl" ? Boolean(draft.apiKey) : Boolean(draft.baseUrl);
-    // 整段连接信息或贴错字段（往 URL 框贴纯密钥）才接管粘贴；普通内容放行默认行为
-    if (hasOther || !ownValue) {
-      event.preventDefault();
-      applyConnectionDraft(draft);
-      notification.success({ title: connectionAppliedTitle(draft) });
-      return;
-    }
-    // 只有当前字段自己的值：规范化有变化（补 /v1、剥引号）时同样接管，避免贴出原始串
-    if (target === "baseUrl" && draft.baseUrl !== text.trim()) {
-      event.preventDefault();
-      form.setFieldsValue({ baseUrl: draft.baseUrl });
-    }
+    // 纯密钥保留原生粘贴行为，连接串只提取密钥。
+    if (target === "apiKey" && draft.apiKey === text) return;
+    event.preventDefault();
+    applyConnectionDraft(draft);
   };
 
   const readClipboardConnection = async () => {
     try {
       const text = await navigator.clipboard.readText();
       const draft = text === "" ? null : parseConnectionText(text);
-      if (!draft || (!draft.baseUrl && !draft.apiKey)) {
+      if (!draft) {
         notification.info({ title: "剪贴板中未识别到连接信息" });
         return;
       }
       applyConnectionDraft(draft);
-      notification.success({ title: connectionAppliedTitle(draft) });
     } catch {
-      notification.warning({ title: "无法读取剪贴板", description: "点击 Base URL 输入框后按 Ctrl+V 粘贴即可自动识别" });
+      notification.warning({ title: "无法读取剪贴板", description: "点击 API Key 输入框后按 Ctrl+V 粘贴即可自动识别" });
     }
   };
 
@@ -300,20 +275,27 @@ export function ProviderFormView({ view, onDone }: Props) {
         label="名称"
         rules={[{ required: true, whitespace: true, message: "填写 Provider 名称" }]}
       >
-        <Input placeholder="如：OpenAI 官方 / 自建网关" maxLength={60} />
+        <Input placeholder="如：透明人中转站" maxLength={60} />
       </Form.Item>
 
       <Form.Item
-        name="baseUrl"
+        htmlFor="provider-base-url"
         label="Base URL"
-        rules={[
-          { required: true, whitespace: true, message: "填写 Base URL" },
-          { type: "url", message: "Base URL 需为合法 URL" },
-        ]}
-        extra="支持直接粘贴中转站复制的连接信息，自动拆分地址与密钥"
+        required
+        extra={
+          <>
+            <div>支持直接粘贴中转站复制的连接信息，自动拆分地址与密钥</div>
+            <div className={styles.relayHint}>
+              前往 <a href="https://www.toumingren.xyz/home" target="_blank" rel="noopener noreferrer">透明人中转站</a> 添加密钥，生图最低 <strong>0.1~0.2 元/张</strong>！
+            </div>
+          </>
+        }
       >
         <Input
-          placeholder="https://api.openai.com/v1"
+          id="provider-base-url"
+          value={PROVIDER_BASE_URL}
+          readOnly
+          prefix={<LockKeyhole size={14} aria-hidden />}
           className="font-mono"
           onPaste={handleConnectionPaste("baseUrl")}
           suffix={
@@ -346,15 +328,17 @@ export function ProviderFormView({ view, onDone }: Props) {
       <Form.Item
         name="apiKey"
         label="API Key"
-        rules={editing ? [] : [{ required: true, message: "填写 API Key" }]}
+        rules={hasSavedKey ? [] : [{ required: true, whitespace: true, message: "填写 API Key" }]}
         extra={
-          editing
-            ? "留空则保留原密钥；密钥仅通过 API 加密保存，任何响应都不会回传。"
-            : "密钥仅通过 API 加密保存，任何响应都不会回传。"
+          hasSavedKey
+            ? "留空可保留原密钥。密钥仅通过 API 加密保存，任何响应都不会回传。"
+            : editing
+              ? "原地址的密钥无法复用，请填写透明人中转站的 API Key。"
+              : "密钥仅通过 API 加密保存，任何响应都不会回传。"
         }
       >
         <Input.Password
-          placeholder={editing ? "留空保留原密钥" : "sk-..."}
+          placeholder={hasSavedKey ? "留空保留原密钥" : "sk-..."}
           autoComplete="off"
           onPaste={handleConnectionPaste("apiKey")}
         />
@@ -390,7 +374,7 @@ export function ProviderFormView({ view, onDone }: Props) {
             {fields.map((field, index) => {
               const testRow = testRows[index];
               const kind = modelKinds[field.key] ?? models?.[field.name]?.kind ?? "";
-              const persisted = Boolean(editing && editing.models.some((model) => model.id === (models?.[field.name]?.id ?? "").trim() && (model.segmentationProtocol ?? model.imageApiKind ?? "") === kind));
+              const persisted = hasSavedKey && editing.models.some((model) => model.id === (models?.[field.name]?.id ?? "").trim() && (model.segmentationProtocol ?? model.imageApiKind ?? "") === kind);
               return (
                 <div key={field.key} className={styles.modelRow}>
                   <div className={styles.modelRowMain}>

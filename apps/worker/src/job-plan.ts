@@ -1,5 +1,5 @@
 import type { JobRecord } from "@ecomgen/core";
-import { DRESS_FORM_ASPECT_RATIO, DRESS_FORM_RECIPE_ID, dressFormShotFromAssetType, fixedShotFromAssetType, userAssetKindForRole } from "@ecomgen/contracts";
+import { DRESS_FORM_ASPECT_RATIO, DRESS_FORM_RECIPE_ID, dressFormShotFromAssetType, fixedShotFromAssetType, imageModelInputLimit, userAssetKindForRole } from "@ecomgen/contracts";
 import type { CreatePlanningJobInput } from "@ecomgen/contracts";
 import { planStoryboard } from "@ecomgen/agent";
 import { buildReasoningModel } from "@ecomgen/providers";
@@ -28,10 +28,10 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
     }
     const imageProvider = project.imageProviderId ? providerFor(project.imageProviderId) : undefined;
     const imageModel = imageProvider?.models.find((candidate) => candidate.id === project.imageModelId);
-    if (!imageModel || (imageModel.imageApiKind !== "openai_images" && imageModel.imageApiKind !== "gemini") || (imageModel.maxInputImages ?? 0) < requiredImageCount) {
+    if (!imageModel || (imageModel.imageApiKind !== "openai_images" && imageModel.imageApiKind !== "gemini") || (imageModelInputLimit(imageModel) ?? 0) < requiredImageCount) {
       throw new Error(`CAPABILITY_UNSUPPORTED: 所选生图模型需支持本次配方要求的 ${requiredImageCount} 张输入图和可执行的图像 API`);
     }
-    if (ecommerceRecipes.some((recipe) => recipe.id === DRESS_FORM_RECIPE_ID)) dressFormMaxInputImages = imageModel.maxInputImages;
+    if (ecommerceRecipes.some((recipe) => recipe.id === DRESS_FORM_RECIPE_ID)) dressFormMaxInputImages = imageModelInputLimit(imageModel);
     const selected = new Set<string>();
     for (const requirement of requiredAssets) {
       const matches = requirement.role === "PRODUCT_TRUTH"

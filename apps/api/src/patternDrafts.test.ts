@@ -56,7 +56,7 @@ async function samplePng(): Promise<Buffer> {
 
 function saveImageProvider() {
   return repository.saveProvider({
-    name: "test", baseUrl: "https://example.test/v1", encryptedApiKey: "encrypted", reasoningProtocol: "openai",
+    name: "test", encryptedApiKey: "encrypted", reasoningProtocol: "openai",
     models: [{ id: "image", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: "openai_images" }],
   });
 }

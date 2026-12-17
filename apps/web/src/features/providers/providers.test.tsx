@@ -1,3 +1,4 @@
+import { PROVIDER_BASE_URL } from "@ecomgen/contracts";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -12,11 +13,10 @@ function openDrawer() {
   renderWithProviders(<SettingsDrawer open onClose={() => {}} />);
 }
 
-/** 创建/校验失败两个用例共用的表单填写：进入添加表单并填入四个必填字段。 */
+/** 创建与校验失败用例共用的必填字段。 */
 async function fillProviderForm(user: ReturnType<typeof userEvent.setup>, values: { name: string; modelId: string }) {
   await user.click(await screen.findByRole("button", { name: /添加 Provider/ }));
   await user.type(screen.getByLabelText(/名称/), values.name);
-  await user.type(screen.getByLabelText("Base URL"), "https://api.test.local/v1");
   await user.type(screen.getByLabelText("API Key"), "sk-test");
   await user.type(screen.getByPlaceholderText("模型 ID，如 gpt-image-1"), values.modelId);
   await user.click(screen.getByRole("button", { name: /^添加$/ }));
@@ -52,7 +52,7 @@ describe("设置抽屉 · Provider", () => {
     expect(await screen.findByText("编辑 Provider")).toBeInTheDocument();
     expect(captured).toMatchObject({
       name: "测试 Provider",
-      baseUrl: "https://api.test.local/v1",
+      baseUrl: PROVIDER_BASE_URL,
       apiKey: "sk-test",
       models: [
         {
@@ -82,7 +82,6 @@ describe("设置抽屉 · Provider", () => {
     openDrawer();
     await user.click(await screen.findByRole("button", { name: /添加 Provider/ }));
     await user.type(screen.getByLabelText(/名称/), "视觉推理 Provider");
-    await user.type(screen.getByLabelText("Base URL"), "https://api.test.local/v1");
     await user.type(screen.getByLabelText("API Key"), "sk-test");
     await user.type(screen.getByPlaceholderText("模型 ID，如 gpt-image-1"), "vision-reasoner");
     await user.click(screen.getAllByRole("switch")[0]!);
@@ -148,13 +147,12 @@ describe("设置抽屉 · Provider", () => {
     openDrawer();
     await user.click(await screen.findByRole("button", { name: /添加 Provider/ }));
     await user.type(screen.getByLabelText(/名称/), "测试 Provider");
-    await user.type(screen.getByLabelText("Base URL"), "https://api.test.local/v1");
     await user.type(screen.getByLabelText("API Key"), "sk-test");
     await user.click(screen.getByRole("button", { name: "获取模型列表" }));
 
     expect(await screen.findByText("选择要添加的模型")).toBeInTheDocument();
     expect(screen.getByText(/共 4 个模型/)).toBeInTheDocument();
-    expect(captured).toEqual({ baseUrl: "https://api.test.local/v1", apiKey: "sk-test" });
+    expect(captured).toEqual({ baseUrl: PROVIDER_BASE_URL, apiKey: "sk-test" });
 
     await user.click(screen.getByRole("checkbox", { name: /claude-sonnet-4/ }));
     await user.click(screen.getByRole("checkbox", { name: /gemini-2\.5-flash-image/ }));
@@ -189,26 +187,55 @@ describe("设置抽屉 · Provider", () => {
     await user.click(screen.getByRole("button", { name: "获取模型列表" }));
 
     expect(await screen.findByText("选择要添加的模型")).toBeInTheDocument();
-    expect(captured).toEqual({ baseUrl: "https://api.openai.com/v1", providerId: PROVIDER_FIXTURE.id });
+    expect(captured).toEqual({ baseUrl: PROVIDER_BASE_URL, providerId: PROVIDER_FIXTURE.id });
     expect(screen.getAllByText("已添加")).toHaveLength(2);
   });
 
-  it("粘贴 New API 连接串：地址密钥自动拆分并预填名称", async () => {
+  it("粘贴 New API 连接串只填密钥和名称，不能覆盖固定地址", async () => {
     const user = userEvent.setup();
     openDrawer();
     await user.click(await screen.findByRole("button", { name: /添加 Provider/ }));
 
-    fireEvent.paste(screen.getByLabelText("Base URL"), {
+    const baseUrl = screen.getByLabelText("Base URL");
+    expect(baseUrl).toHaveAttribute("readonly");
+    expect(baseUrl).toHaveValue("https://api.toumingren.xyz/v1");
+    expect(screen.getByRole("link", { name: "透明人中转站" })).toHaveAttribute("href", "https://www.toumingren.xyz/home");
+    expect(screen.getByText(/生图最低/)).toHaveTextContent("0.1~0.2 元/张");
+    fireEvent.paste(baseUrl, {
       clipboardData: {
         getData: () =>
           '{"_type":"newapi_channel_conn","key":"sk-abc123def45678","url":"https://api.relay.site"}',
       },
     });
 
-    expect(await screen.findByText("已识别连接信息，地址与密钥已填入")).toBeInTheDocument();
-    expect(screen.getByLabelText("Base URL")).toHaveValue("https://api.relay.site/v1");
+    expect(await screen.findByText(/已忽略其他地址/)).toBeInTheDocument();
+    expect(baseUrl).toHaveValue(PROVIDER_BASE_URL);
     expect(screen.getByLabelText("API Key")).toHaveValue("sk-abc123def45678");
-    expect(screen.getByLabelText(/名称/)).toHaveValue("api.relay.site");
+    expect(screen.getByLabelText(/名称/)).toHaveValue("透明人中转站");
+  });
+
+  it("编辑旧配置时要求新密钥，粘贴连接串并保存仍使用固定地址", async () => {
+    const user = userEvent.setup();
+    let captured: unknown;
+    server.use(
+      http.get(`${BASE}/providers`, () => HttpResponse.json({ items: [{ ...PROVIDER_FIXTURE, hasApiKey: false }], nextCursor: null })),
+      http.patch(`${BASE}/providers/:providerId`, async ({ request }) => {
+        captured = await request.json();
+        return HttpResponse.json(PROVIDER_FIXTURE);
+      }),
+    );
+    openDrawer();
+    await user.click(await screen.findByRole("button", { name: "编辑 OpenAI 官方" }));
+    expect(screen.getByLabelText("Base URL")).toHaveAttribute("readonly");
+    expect(screen.getByRole("button", { name: "获取模型列表" })).toBeDisabled();
+    expect(screen.getAllByRole("button", { name: "测试" })[0]).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByText("填写 API Key")).toBeInTheDocument();
+    fireEvent.paste(screen.getByLabelText("API Key"), {
+      clipboardData: { getData: () => JSON.stringify({ url: PROVIDER_BASE_URL, key: "new-key" }) },
+    });
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(captured).toMatchObject({ name: PROVIDER_FIXTURE.name, baseUrl: PROVIDER_BASE_URL, apiKey: "new-key" }));
   });
 
   it("把纯密钥贴进 Base URL 框时纠偏到 API Key 字段", async () => {
@@ -221,7 +248,7 @@ describe("设置抽屉 · Provider", () => {
     });
 
     expect(await screen.findByText("识别到密钥，已填入 API Key")).toBeInTheDocument();
-    expect(screen.getByLabelText("Base URL")).toHaveValue("");
+    expect(screen.getByLabelText("Base URL")).toHaveValue(PROVIDER_BASE_URL);
     expect(screen.getByLabelText("API Key")).toHaveValue("sk-abc123def45678");
   });
 

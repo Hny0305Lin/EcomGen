@@ -45,7 +45,8 @@ export function translateErrorMessage(message: string): string {
   const trimmed = message.trim();
   if (trimmed.startsWith("{")) {
     try {
-      const parsed = JSON.parse(trimmed) as { error?: { message?: unknown } };
+      const parsed = JSON.parse(trimmed) as { error?: { code?: unknown; message?: unknown } };
+      if (parsed.error?.code === "idempotent_terminal_state") return "上次请求已失败或取消。请稍后重试，系统会自动使用新的请求标识。";
       if (typeof parsed.error?.message === "string") return translateErrorMessage(parsed.error.message);
     } catch {
       // 非 JSON 错误文本继续按普通消息处理。

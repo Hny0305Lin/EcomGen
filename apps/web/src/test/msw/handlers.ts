@@ -1,3 +1,4 @@
+import { PROVIDER_BASE_URL } from "@ecomgen/contracts";
 import { http, HttpResponse } from "msw";
 
 import {
@@ -78,7 +79,7 @@ export function suitesResponse(query: URLSearchParams) {
 export const PROVIDER_FIXTURE = {
   id: "7d0b0d1e-4b1c-4c2d-9a3e-2f5b6c7d8e9f",
   name: "OpenAI 官方",
-  baseUrl: "https://api.openai.com/v1",
+  baseUrl: PROVIDER_BASE_URL,
   hasApiKey: true,
   models: [
     {
