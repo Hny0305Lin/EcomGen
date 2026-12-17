@@ -211,6 +211,6 @@ export function startJobCancellation(repository: EcomRepository, job: JobRecord)
     if (current?.cancelRequested || current?.status === "CANCELLED") controller.abort(new JobCancelled(`Job ${job.id} was cancelled`));
   }, CANCEL_POLL_INTERVAL_MS);
   // 轮询不应阻止进程退出；dispose 仍负责在任务结束后清掉定时器。
-  timer.unref();
+  timer.unref?.();
   return { signal: controller.signal, dispose: () => clearInterval(timer) };
 }

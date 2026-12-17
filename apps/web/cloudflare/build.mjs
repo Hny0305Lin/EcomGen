@@ -1,26 +1,41 @@
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { transformWithEsbuild } from 'vite';
-import { PROVIDER_BASE_URL } from '@ecomgen/contracts';
-import { ECOM_TEMPLATES, templateGuidance } from '@ecomgen/ecom-skill';
-
-// 只嵌入公开模板与静态页面。构建不读取本机配置和数据目录。
-const load = path => readFile(new URL(path, import.meta.url), 'utf8');
-const templates = ECOM_TEMPLATES.map(t => {
-  const guidance = templateGuidance(t);
-  const description = Object.values(guidance.visualFields).filter(x => !x.includes('{')).join(', ');
-  return { id: t.id, name: t.name, style: description + '. Camera: ' + guidance.camera };
-});
-const parser = await load('../src/features/providers/parseConnectionText.ts');
-const client = await transformWithEsbuild(parser + '\n' + await load('client.js'), 'client.ts', {
-  loader: 'ts', format: 'iife', minify: true, sourcemap: false,
-  define: { PROVIDER_BASE_URL: JSON.stringify(PROVIDER_BASE_URL), TEMPLATES: JSON.stringify(templates.map(({id, name}) => ({id, name}))) }
-});
-const index = (await load('index.html')).replace('@@BASE@@', PROVIDER_BASE_URL);
+import {build} from 'esbuild';
+import {gzipSync} from 'node:zlib';
+import {DatabaseSync} from 'node:sqlite';
+import {fileURLToPath} from 'node:url';
+import {readFile,writeFile,cp,rm,mkdir} from 'node:fs/promises';
+import {PROVIDER_BASE_URL} from '@ecomgen/contracts';
+const path = p => fileURLToPath(new URL(p,import.meta.url));
+const load = p => readFile(path(p),'utf8');
 const inviteHash = process.env.ECOMGEN_INVITE_HASH;
-if (!/^[a-f0-9]{64}$/.test(inviteHash ?? '')) throw new Error('请先设置 ECOMGEN_INVITE_HASH（随机邀请码的 SHA-256 十六进制摘要）');
-const constants = { index, gate: await load('gate.html'), inviteHash, stylesheet: await load('style.css'), script: client.code, templates, upstream: PROVIDER_BASE_URL };
-const bundle = Object.entries(constants).map(([name, value]) => 'const ' + name + '=' + JSON.stringify(value) + ';').join('\n') + '\n' + await load('worker.mjs');
-const directory = new URL('dist/', import.meta.url);
-await mkdir(directory, { recursive: true });
-await writeFile(new URL('worker.mjs', directory), bundle);
-console.log(templates.length + ' templates', Buffer.byteLength(bundle) + ' bytes');
+if (!/^[a-f0-9]{64}$/.test(inviteHash ?? '')) throw Error('请设置 ECOMGEN_INVITE_HASH');
+const out = path('dist/assets');
+await rm(out,{recursive:true,force:true});
+await mkdir(out,{recursive:true});
+await cp(path('../dist/'),out,{recursive:true,filter:f=>!f.endsWith('.map')});
+const html = await load('../dist/index.html');
+const entry = html.match(/<script type="module"[^>]* src="([^"]+)"/)[1];
+await writeFile(out+'/index.html',html.replace(entry,'/bootstrap.js'));
+await writeFile(out+'/bootstrap.js',(await load('bootstrap.js')).replace('@@ENTRY@@',entry));
+await cp(path('bridge.js'),out+'/bridge.js');
+await cp(fileURLToPath(import.meta.resolve('@sqlite.org/sqlite-wasm/sqlite3.wasm')),out+'/sqlite3.wasm');
+await cp(fileURLToPath(import.meta.resolve('@resvg/resvg-wasm/index_bg.wasm')),out+'/resvg.wasm');
+const files = path('runtime/files.ts');
+const alias = {'node:fs/promises':files,'node:fs':files,'node:os':files,'node:zlib':files,'node:url':files,
+  'node:events':'events','node:path':'path-browserify','node:crypto':path('runtime/crypto.ts'),
+  'better-sqlite3':path('runtime/database.ts'),archiver:files,sharp:path('runtime/images.ts'),
+  bullmq:path('runtime/queue.ts'),ioredis:path('runtime/queue.ts')};
+for (const p of ['agent','providers','core','jobs','ecom-suite','contracts','ecom-suite-forge','ecom-skill']) alias['@ecomgen/'+p]=path('../../../packages/'+p+'/src/index.ts');
+await build({entryPoints:[path('runtime/server.ts')], outfile:out+'/runtime.js',format:'esm',bundle:true,
+  absWorkingDir:path('./'),minify:true, target:'es2022',platform:'browser',alias,inject:[path('runtime/globals.ts')],
+  define:{'process.env.NODE_ENV':'"production"'},logLimit:8});
+const db = new DatabaseSync(path('../../../packages/ecom-suite/dist/builtin-suites.db'),{readOnly:true});
+const rows = db.prepare('SELECT id,name,l1,l2,leaf,description,hash,data FROM suites ORDER BY file').all();
+const hash = db.prepare("SELECT value FROM meta WHERE key='totalHash'").get().value;
+const index = rows.map(({data,...entry})=>entry);
+const catalog = gzipSync(JSON.stringify({index,hash,data:rows.map(r=>r.data)}));
+await writeFile(out+'/suites.bin',catalog);
+db.close();
+const constants = { gate: await load('gate.html'), inviteHash, stylesheet:await load('style.css'), upstream:PROVIDER_BASE_URL, suiteCount:rows.length };
+const bundle = Object.entries(constants).map(([name,value])=>'const '+name+'='+JSON.stringify(value)+';').join('\n')+'\n'+await load('worker.mjs');
+await writeFile(path('dist/worker.mjs'),bundle);
+console.log('EcomGen',entry,rows.length,'suites',catalog.length,'bytes');

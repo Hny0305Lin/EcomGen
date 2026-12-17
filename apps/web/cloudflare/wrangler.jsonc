@@ -1,7 +1,13 @@
 {
-  "name": "ecomgen-studio",
-  "main": "dist/worker.mjs",
-  "compatibility_date": "2026-01-15",
-  "workers_dev": true,
-  "observability": { "enabled": false }
+  "name":"ecomgen-studio",
+  "main":"dist/worker.mjs",
+  "compatibility_date":"2026-01-15",
+  "workers_dev":true,
+  "observability":{"enabled":false},
+  "assets":{
+    "directory":"./dist/assets",
+    "binding":"ASSETS",
+    "not_found_handling":"single-page-application",
+    "run_worker_first":true
+  }
 }

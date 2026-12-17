@@ -11,23 +11,7 @@ import { MAX_SUITE_FORGE_SOURCES, MAX_UPLOAD_FILE_BYTES } from "@ecomgen/contrac
 import { ApiError } from "./errors.js";
 import type { ApiContext } from "./context.js";
 import { missing } from "./helpers.js";
-import { registerEditSessionRoutes } from "./routes/editSessions.js";
-import { registerFileRoutes } from "./routes/files.js";
-import { registerGalleryRoutes } from "./routes/gallery.js";
-import { registerJobRoutes } from "./routes/jobs.js";
-import { registerMetaRoutes } from "./routes/meta.js";
-import { registerModelRoutes } from "./routes/models.js";
-import { registerOutputRoutes } from "./routes/outputs.js";
-import { registerPatternDraftRoutes } from "./routes/patternDrafts.js";
-import { registerPatternPipelineRoutes } from "./routes/patternPipelines.js";
-import { registerPatternRoutes } from "./routes/patterns.js";
-import { registerProjectRoutes } from "./routes/projects.js";
-import { registerProviderRoutes } from "./routes/providers.js";
-import { registerSearchSourceRoutes } from "./routes/searchSources.js";
-import { registerSuiteForgeRoutes } from "./routes/suiteForge.js";
-import { registerSuiteRoutes } from "./routes/suites.js";
-import { registerStoryboardRoutes } from "./routes/storyboard.js";
-import { registerUserTemplateRoutes } from "./routes/userTemplates.js";
+import { registerApiRoutes } from "./register.js";
 import { registerWebStatic } from "./web-static.js";
 
 export interface ApiOptions { dataDir: string; redisUrl: string; masterKey: string; corsOrigins?: string[]; }
@@ -126,23 +110,7 @@ export async function buildApi(options: ApiOptions): Promise<FastifyInstance> {
 
   // 领域路由只经 ctx 触达基础设施；入队/取消闭包保证失败回滚顺序只有一份实现。
   const ctx: ApiContext = { database, repository, storage, suiteCatalog, secrets, events, enqueueOrMarkFailed, requestJobCancellation };
-  registerMetaRoutes(app, ctx);
-  registerUserTemplateRoutes(app, ctx);
-  registerSuiteRoutes(app, ctx);
-  registerSuiteForgeRoutes(app, ctx);
-  registerModelRoutes(app, ctx);
-  registerGalleryRoutes(app, ctx);
-  registerPatternRoutes(app, ctx);
-  registerPatternDraftRoutes(app, ctx);
-  registerPatternPipelineRoutes(app, ctx);
-  registerProviderRoutes(app, ctx);
-  registerSearchSourceRoutes(app, ctx);
-  registerProjectRoutes(app, ctx);
-  registerStoryboardRoutes(app, ctx);
-  registerEditSessionRoutes(app, ctx);
-  registerJobRoutes(app, ctx);
-  registerOutputRoutes(app, ctx);
-  registerFileRoutes(app, ctx);
+  registerApiRoutes(app, ctx);
   await registerWebStatic(app);
   return app;
 }

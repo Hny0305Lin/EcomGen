@@ -1,15 +1,25 @@
-# EcomGen 邀请试用版
+# EcomGen 的 Cloudflare Workers 部署
 
-这是独立的 Cloudflare Worker。复用 EcomGen 的摄影模板、连接信息解析和固定 Provider 配置，支持 OpenAI Images 兼容的文生图、图生图和模型列表。批量分镜、分层和项目存档请使用本地工作台。
+此构建使用 apps/web 的 React 工作台。Cloudflare 免费 Worker 提供邀请码校验、静态资源和固定透明人接口的流式转发。部署不需要本机 API、Redis、隧道、R2 或 Containers。模型仍由中转站按用户自己的密钥计费。
 
-访客共用一个邀请码，每人自行填写透明人密钥。页面仅在当前标签页内存中保留密钥与最近八张生成结果。请求经 Worker 发往透明人，Worker 不存储模型密钥、图片或历史记录。邀请码通过 HTTPS 表单提交，以 HttpOnly 会话 Cookie 保存。邀请码持有者都可进入，更换需重新生成随机值、更新摘要并部署。
+## 访客使用
 
-在仓库根目录安装依赖并构建 contracts 和 ecom-skill。用安全随机数生成器生成至少 128 位随机邀请码，编码为 16 到 64 位字母、数字、下划线或短横线，把邀请码的 SHA-256 小写十六进制摘要放入环境变量 `ECOMGEN_INVITE_HASH`。请勿把明文放入仓库或构建产物。
+在新版桌面 Chrome 或 Edge 的普通窗口中打开工作台，输入邀请码。进入「设置」添加 Provider，填写透明人密钥，获取并选择推理及生图模型。保存后从首页新建项目。每个浏览器配置文件同时只打开一个工作台标签页，任务完成前请保持打开。
+
+- 邀请码只控制站点访问。数据按域名和浏览器配置文件隔离，同一浏览器配置文件的使用者会共享数据。项目数据库保存在 OPFS，文件和本机生成的加密材料保存在 IndexedDB。清除站点数据或更换浏览器无法继续访问原项目。不要在公用设备上保存密钥。
+- 页面通过 Service Worker 将原有 API 请求传给专用 Web Worker。它使用原版路由、数据库迁移、仓库及任务执行器。事件在页面内传递，执行队列刷新后从 SQLite 恢复。已标记外部结果未知的任务不会自动重发。关闭页面期间任务不会继续运行。
+- 远程调用只允许 https://api.toumingren.xyz/v1 下的指定模型路径。站点不会保存上游密钥或转发邀请码。自定义搜索服务、其他域名的分割接口和仅返回外链图片的模型不适用。请选择返回图片数据的模型。
+- 浏览器图像处理使用 OffscreenCanvas 和 resvg，输出与原生 sharp 在字体、缩放、色彩、透明像素等方面可能有差异。大图、长图与 ZIP 导出受浏览器可用内存、画布尺寸和存储配额限制。超出 Workers 免费配额时请求会失败。
+
+## 发布
+
+在仓库根目录使用 Node 24 和 pnpm 11，安装工作区依赖。将至少 128 位安全随机邀请码编码成 16 到 64 位字母、数字、下划线或短横线。仅把邀请码的 SHA-256 小写十六进制摘要设置到 ECOMGEN_INVITE_HASH 环境变量中。不要提交邀请码、部署凭据或 dist 文件。用同源 API 路径构建前端。
 
 ~~~sh
+VITE_API_BASE_URL=/api/v1 pnpm --filter '@ecomgen/web...' --filter '@ecomgen/api...' --filter '@ecomgen/worker...' run build
 node apps/web/cloudflare/build.mjs
 node apps/web/cloudflare/check.mjs
-npx wrangler@4 deploy --config apps/web/cloudflare/wrangler.jsonc
+npx wrangler@4 deploy --config apps/web/cloudflare/wrangler.jsonc --keep-vars
 ~~~
 
-构建结果为 dist/worker.mjs，亦可直接在 Cloudflare 的 Worker 编辑器中部署。自定义域名在 Worker 设置中绑定。检查脚本使用随机测试码和模拟上游，不消耗余额。
+构建产物包括 Worker 和 Static Assets 两部分，需要一起上传。自定义域名由 Cloudflare 控制台管理。检查脚本使用随机测试码和模拟上游，覆盖邀请、静态资源保护及模型路由。浏览器验收应另外检查项目刷新恢复、素材读写、分镜确认、生成和导出。

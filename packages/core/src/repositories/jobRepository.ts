@@ -126,6 +126,11 @@ export class JobRepository {
     write();
     return recovered.map((row) => mapJob({ ...row, status: "QUEUED", progress: 0, cancel_requested: 0 }));
   }
+  /** 浏览器关闭会清空内存队列。重建时排除取消项和已有外部请求标记的任务。 */
+  public listWaitingJobs(): JobRecord[] {
+    const rows = this.db.prepare("SELECT * FROM jobs WHERE status='QUEUED' AND cancel_requested=0 AND provider_task_id IS NULL ORDER BY created_at, rowid").all() as Row[];
+    return rows.map(mapJob);
+  }
   public listPendingSeriesJobs(): JobRecord[] {
     const rows = this.db.prepare("SELECT * FROM jobs WHERE status='QUEUED' AND ((type='PLAN' AND json_type(input_json, '$.referenceSeries')='object') OR (type='GENERATE' AND json_type(input_json, '$.series')='object'))").all() as Row[];
     return rows.map(mapJob);

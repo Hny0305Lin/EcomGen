@@ -359,7 +359,10 @@ describe("EcomRepository", () => {
     const uncertain = repository.createJob({ id: "recover-uncertain", projectId: project.id, storyboardItemId: null, type: "GENERATE", input: {} });
     database.prepare("UPDATE jobs SET status='RUNNING' WHERE id IN (?, ?)").run(safe.id, uncertain.id);
     database.prepare("UPDATE jobs SET provider_task_id=? WHERE id=?").run(EXTERNAL_REQUEST_STARTED, uncertain.id);
+    const waiting = repository.createJob({ id: "still-waiting", projectId: project.id, storyboardItemId: null, type: "EXPORT", input: {} });
+    expect(repository.listWaitingJobs().map((job) => job.id)).toEqual([waiting.id]);
     expect(repository.recoverInterruptedJobs().map((job) => job.id)).toEqual([safe.id]);
+    expect(repository.listWaitingJobs().map((job) => job.id)).toEqual([safe.id, waiting.id]);
     expect(repository.getJob(safe.id)?.status).toBe("QUEUED");
     expect(repository.getJob(uncertain.id)).toMatchObject({ status: "FAILED", retryable: false, error: { message: "外部图像请求结果未知，已停止自动重试以避免重复计费" } });
     database.close();

@@ -289,6 +289,7 @@ export class EcomRepository {
   public updateJob(id: string, patch: Parameters<JobRepository["updateJob"]>[1]): JobRecord | undefined { return this.jobs.updateJob(id, patch); }
   public findJobByFingerprint(projectId: string | null, fingerprint: string): JobRecord | undefined { return this.jobs.findJobByFingerprint(projectId, fingerprint); }
   public recoverInterruptedJobs(): JobRecord[] { return this.jobs.recoverInterruptedJobs(); }
+  public listWaitingJobs(): JobRecord[] { return this.jobs.listWaitingJobs(); }
   public listPendingSeriesJobs(): JobRecord[] { return this.jobs.listPendingSeriesJobs(); }
   public listJobs(projectId: string): JobRecord[] { return this.jobs.listJobs(projectId); }
   public listJobsByType(type: Parameters<JobRepository["listJobsByType"]>[0], limit: number): JobRecord[] { return this.jobs.listJobsByType(type, limit); }
