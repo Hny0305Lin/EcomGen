@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EcomGen · 商品图工作台</title>
+<meta name="description" content="用 EcomGen 的 25 种电商摄影模板制作商品主图、场景图和细节图。">
+<link rel="stylesheet" href="/studio.css"><script defer src="/studio.js"></script></head>
+<body>
+<header><div class="brand"><svg viewBox="0 0 32 32" width="29" height="29" fill="none" stroke="currentColor" stroke-width="2"><circle cx="16" cy="16" r="14"/><path d="M10 3.4l8 13.9M22 3.4l-8 13.9M30 16H14M22 28.6l-8-13.9M10 28.6l8-13.9M2 16h16"/></svg>EcomGen</div>
+<span class="version">邀请试用</span><a class="source" href="https://github.com/Hny0305Lin/EcomGen" target="_blank" rel="noopener noreferrer">GitHub 完整版 ↗</a><form action="/leave" method="post"><button>退出</button></form></header>
+<main><section class="controls">
+<h1>商品图工作台</h1><p class="intro">用商品照片或文字描述，制作一张电商图片。</p>
+<label class="drop" for="file" id="drop"><input type="file" id="file" accept="image/png,image/jpeg,image/webp"><b id="upload">＋　选择商品图，或拖到这里</b><small>可选 · JPG、PNG、WebP，最大 8 MB</small></label>
+<button id="remove" hidden>移除图片</button>
+<label for="text">商品描述与画面要求</label><textarea rows="3" maxlength="2000" id="text" placeholder="例如，米白色磨砂陶瓷杯，置于暖灰色桌面，晨光从左侧照进来。"></textarea>
+<div class="pair"><div><label for="template">摄影模板</label><select id="template"></select></div><div><label for="size">画幅</label><select id="size"><option value="1024x1024">1:1　方图</option><option value="1024x1536">2:3　竖图</option><option value="1536x1024">3:2　横图</option></select></div></div>
+<hr><div class="line"><h2>透明人中转站</h2><span class="base">@@BASE@@</span></div>
+<div class="line"><label for="key">API Key</label><button id="clear">清空密钥</button></div>
+<input id="key" type="password" placeholder="粘贴你的密钥或连接信息" autocomplete="off" spellcheck="false" maxlength="512">
+<small>支持直接粘贴中转站复制的连接信息，自动拆分地址与密钥</small>
+<small>前往 <a href="https://www.toumingren.xyz/home" target="_blank" rel="noopener noreferrer">透明人中转站 ↗</a> 添加密钥，生图最低 <strong>0.1~0.2 元/张</strong>！实际价格以中转站为准。</small>
+<label for="model">生图模型 · OpenAI Images 兼容</label><div class="models"><input id="model" list="choices" value="gpt-image-1" maxlength="100" spellcheck="false"><datalist id="choices"></datalist><button id="discover">读取模型</button></div>
+<small>密钥仅在当前页使用。提交的内容经本站 Worker 转发至透明人中转站处理，按你的账户计费。</small>
+<p id="notice" role="status"></p><button id="generate">生成 1 张图片　 ↗</button>
+</section>
+<section class="canvas"><div class="line"><h2 id="caption">画面预览</h2><a id="download" hidden>下载原图 ↓</a><a id="remote" target="_blank" rel="noopener noreferrer" hidden>打开中转站图片 ↗</a></div>
+<div class="stage" id="stage">
+<div id="blank"><div class="art" aria-hidden="true"><i class="orb"></i><i class="plinth"></i><i class="cap"></i><i class="bottle">EG<em>STUDIO</em></i></div>
+<h3>从一件商品开始</h3><p>选择商品图即可预览，也可以直接填写描述。</p></div>
+<img id="preview" hidden alt="当前图片预览"><p id="linkNotice" hidden>图片已生成，请点击上方链接查看。</p><span id="waiting" hidden role="status">正在生成，请保留此页面…</span></div>
+<div class="line"><h2>本次生成 <span id="count">0</span></h2><small>仅保留最近 8 张，刷新前请下载</small></div>
+<div id="history"></div><footer>批量分镜、AI 分层和 ZIP / PSD 导出可在 <a href="https://github.com/Hny0305Lin/EcomGen#快速开始" target="_blank" rel="noopener noreferrer">本地完整版 ↗</a> 使用。</footer>
+</section></main></body></html>
