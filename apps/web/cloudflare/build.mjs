@@ -14,7 +14,12 @@ await mkdir(out,{recursive:true});
 await cp(path('../dist/'),out,{recursive:true,filter:f=>!f.endsWith('.map')});
 const html = await load('../dist/index.html');
 const entry = html.match(/<script type="module"[^>]* src="([^"]+)"/)[1];
-await writeFile(out+'/index.html',html.replace(entry,'/bootstrap.js'));
+// 即使启动模块未能下载，浏览器也能直接显示重试入口，无需放宽脚本策略。
+const fallback = '<main style="max-width:32rem;margin:15vh auto;padding:24px;font:16px/1.7 system-ui,sans-serif">'+
+  '正在启动 EcomGen…<p>若长时间没有响应，请检查网络后 <a href="/" style="color:inherit">重新加载</a>。请勿清除网站数据。</p></main>';
+const page = html.replace(entry,'/bootstrap.js').replace('<div id="root"></div>', '<div id="root">'+fallback+'</div>');
+if (!page.includes(fallback)) throw Error('无法添加工作台启动提示，请检查页面挂载点');
+await writeFile(out+'/index.html',page);
 await writeFile(out+'/bootstrap.js',(await load('bootstrap.js')).replace('@@ENTRY@@',entry));
 await cp(path('bridge.js'),out+'/bridge.js');
 await cp(fileURLToPath(import.meta.resolve('@sqlite.org/sqlite-wasm/sqlite3.wasm')),out+'/sqlite3.wasm');

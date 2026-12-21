@@ -2,7 +2,8 @@ import { executeJob } from '../../../worker/src/execute.ts';
 import { createWorkerContext } from '../../../worker/src/context.ts';
 import { VisionDerivativeCache } from '../../../worker/src/vision-cache.ts';
 import { missing } from '../../../api/src/helpers.ts';
-import { initializeDatabase } from './database.ts';
+import { parseSuiteAssetType } from '@ecomgen/ecom-suite';
+import { createSuiteLoader, initializeDatabase } from './database.ts';
 import { createRouter } from './router.ts';
 import { EcomRepository,LocalAssetStore,SuiteCatalog,SecretBox,openDatabase } from '@ecomgen/core';
 import { queueKindForJobType } from '@ecomgen/jobs';
@@ -20,11 +21,13 @@ self.fetch = async (input, init) => {
 };
 
 async function start() {
-  await initializeDatabase();
+  postMessage({stage:'database'});
+  await initializeDatabase(() => postMessage({stage:'storage'}));
   const database=openDatabase('/studio.sqlite'), repository=new EcomRepository(database);
   const dataDir='/studio', storage=new LocalAssetStore(dataDir), suiteCatalog=new SuiteCatalog({dataDir,repository});
   const visionCache=new VisionDerivativeCache(dataDir);
-  await Promise.all([storage.initialize(),suiteCatalog.refresh(),visionCache.initialize()]);
+  const ensureSuites=createSuiteLoader(suiteCatalog);
+  await Promise.all([storage.initialize(),visionCache.initialize()]);
   let key=await get('studio-master');
   if (!key) {
     key=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64');
@@ -42,15 +45,33 @@ async function start() {
   }};
   const infra={database,repository,storage,suiteCatalog,secrets,events,executionQueue,visionCache};
   const ctx=createWorkerContext({...infra,preferInlineImages:true});
+  async function run(job,data) {
+    // 刷新后恢复的任务可能没有经过当前页面的套图接口。
+    const shot = data.kind==='generate' && !job.input.series && job.storyboardItemId &&
+      repository.getStoryboardItem(job.storyboardItemId)?.assetType;
+    if ((data.kind==='plan' && !job.input.referenceSeries) || data.kind==='suite_forge' || (shot && parseSuiteAssetType(shot))) {
+      try { await ensureSuites(); }
+      catch (error) {
+        const current=repository.getJob(job.id);
+        if (current?.status==='QUEUED' && !current.cancelRequested) {
+          await ctx.updateJob(current,{status:'FAILED',progress:100,error:{message:error.message}});
+        }
+        return;
+      }
+    }
+    // executeJob 复查取消状态并记录执行失败，不能在通信失败后重发计费请求。
+    await executeJob(ctx,{data});
+  }
+  let active=false;
   function drain() {
+    if (!active) return;
     while (running.size<2 && waiting.size) {
       const data=waiting.values().next().value;
       waiting.delete(data.jobId);
       const job=repository.getJob(data.jobId);
       if (job?.status!=='QUEUED') continue;
       running.add(data.jobId);
-      // executeJob records failures itself. Do not retry a billed operation on a transport error.
-      executeJob(ctx,{data}).catch(()=>{}).finally(()=>{running.delete(data.jobId);drain();});
+      run(job,data).catch(()=>{}).finally(()=>{running.delete(data.jobId);drain();});
     }
   }
   async function enqueueOrMarkFailed(pending,kind) {
@@ -64,14 +85,21 @@ async function start() {
   }
   repository.recoverInterruptedJobs();
   for (const job of repository.listWaitingJobs()) await enqueueOrMarkFailed(job,queueKindForJobType(job.type));
-  setInterval(()=>{for (const job of repository.listPendingSeriesJobs()) void enqueueOrMarkFailed(job,queueKindForJobType(job.type));},10000);
   for (const asset of repository.listExpiredEditReferenceAssets()) {await storage.delete(asset.storagePath);repository.deleteEditReferenceAsset(asset.id);}
-  const handle=createRouter({...infra,enqueueOrMarkFailed,requestJobCancellation});
-  self.onmessage=async ({data,ports})=>ports[0].postMessage(await handle(data));
+  const handle=createRouter({...infra,ensureSuites,enqueueOrMarkFailed,requestJobCancellation});
+  self.onmessage=async ({data,ports})=>{
+    if (ports[0]) return ports[0].postMessage(await handle(data));
+    // 页面和浏览器服务都就绪后才执行队列，避免在启动报错页发起模型调用。
+    if (data.activate && !active) {
+      active=true;
+      setInterval(()=>{for (const job of repository.listPendingSeriesJobs()) void enqueueOrMarkFailed(job,queueKindForJobType(job.type));},10000);
+      drain();
+    }
+  };
   postMessage({ready:true});
 }
-await navigator.locks.request('studio-database',{ifAvailable:true},async lock=>{
-  if (!lock) throw Error('工作台已在其他标签打开，请先关闭另一个工作台再刷新。');
+void navigator.locks.request('studio-database',{ifAvailable:true},async lock=>{
+  if (!lock) return postMessage({failure:'locked'});
   await start();
   await new Promise(()=>{});
-}).catch(e=>postMessage({failure:String(e.message)}));
+}).catch(()=>postMessage({failure:'startup'}));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-
+import Database, { createSuiteLoader } from './runtime/database.ts';
 
 // 在内存中替换邀请码摘要，验证时既不读取试用码，也不访问真实 Provider。
 const token = randomBytes(18).toString('base64url');
@@ -46,3 +46,28 @@ for (const path of ['models','images/generations','images/edits','chat/completio
 }
 assert.match((await request('/leave',{method:'POST',headers})).headers.get('Set-Cookie'),/Max-Age=0/);
 console.log('PASS invite, protected assets, origin, fixed relay, models, images, agent, logout');
+
+
+// 首次访问可以失败。后续并发重试必须共享下载，且只在真实索引可读后才算成功。
+let suiteDownloads=0, index;
+const ensureSuites=createSuiteLoader({refresh(){
+  const db=new Database('suites',{readonly:true});
+  index=db.prepare('SELECT id, name FROM suites').all();
+  const row=db.prepare('SELECT data FROM suites WHERE id = ?').get(index[0].id);
+  assert.equal(JSON.parse(row.data).id,index[0].id);
+}});
+globalThis.fetch=async (path,{signal})=>{
+  assert.equal(path,'/suites.bin');
+  assert.ok(signal instanceof AbortSignal);
+  if (++suiteDownloads===1) return new Response(null,{status:503});
+  if (suiteDownloads===2) return new Response(null,{status:403});
+  return new Response(await readFile(new URL('dist/assets/suites.bin',import.meta.url)));
+};
+assert.equal(suiteDownloads,0);
+await assert.rejects(ensureSuites(),/套图库加载失败/);
+await assert.rejects(ensureSuites(),/邀请码/);
+await Promise.all([ensureSuites(),ensureSuites()]);
+await ensureSuites();
+assert.equal(suiteDownloads,3);
+assert.ok(index.length>0);
+console.log('PASS suite catalog retry, concurrent loading and lookup:',index.length);

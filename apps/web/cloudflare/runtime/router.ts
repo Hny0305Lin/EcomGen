@@ -28,7 +28,7 @@ export function createRouter(context) {
   const routes=[];
   const app = Object.fromEntries(['get','post','patch','delete'].map(method => [method,(path,...args)=>{
     const parts = path.split('/');
-    routes.push({method:method.toUpperCase(),parts,handler:args.at(-1),rank:parts.filter(p=>p.startsWith(':')).length});
+    routes.push({path,method:method.toUpperCase(),parts,handler:args.at(-1),rank:parts.filter(p=>p.startsWith(':')).length});
   }]));
   registerApiRoutes(app,context);
   routes.sort((a,b)=>a.rank-b.rank);
@@ -39,6 +39,12 @@ export function createRouter(context) {
       if (!route || url.pathname==='/api/v1/events') return json({error:{message:'找不到接口'}},404);
       const params = Object.fromEntries(route.parts.flatMap((p,i)=>p.startsWith(':')?[[p.slice(1),parts[i]]]:[]));
       const request=await parse(message,params,url);
+      // 只在需要查阅套图的路由等待索引，参考系列规划走独立流程。
+      if (route.parts[3]==='suites' || route.path==='/api/v1/suite-forge-jobs/:jobId/commit' ||
+          (route.path==='/api/v1/projects/:projectId/planning-jobs' && !request.body?.referenceSeries)) {
+        try { await context.ensureSuites(); }
+        catch (error) { throw new ApiError(503,'INTERNAL_ERROR',error.message); }
+      }
       let status=200, sent=false, payload;
       const headers={};
       const reply = {code(n){status=n;return this;},header(k,v){headers[k]=String(v);return this;},
