@@ -318,6 +318,21 @@ function migrate(database: SqliteDatabase): void {
       created_at TEXT NOT NULL,
       FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS sku_batches (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL, category TEXT NOT NULL, composition TEXT NOT NULL,
+      status TEXT NOT NULL, scene_description TEXT NOT NULL, scene_reference_asset_ids_json TEXT NOT NULL DEFAULT '[]',
+      preflight_json TEXT NOT NULL, preview_sku_id TEXT, preview_confirmed INTEGER NOT NULL DEFAULT 0, image_resolution TEXT NOT NULL DEFAULT '1K',
+      image_aspect_ratio TEXT NOT NULL DEFAULT 'AUTO', estimated_cost_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS sku_batch_skus (
+      id TEXT PRIMARY KEY, batch_id TEXT NOT NULL, sku_code TEXT NOT NULL, name TEXT NOT NULL, variant TEXT,
+      asset_ids_json TEXT NOT NULL, storyboard_item_id TEXT, job_id TEXT, status TEXT NOT NULL, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      FOREIGN KEY (batch_id) REFERENCES sku_batches(id) ON DELETE CASCADE,
+      FOREIGN KEY (storyboard_item_id) REFERENCES storyboard_items(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sku_batches_project_created ON sku_batches(project_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_sku_batch_skus_batch ON sku_batch_skus(batch_id, created_at);
     CREATE TABLE IF NOT EXISTS storyboards (
       project_id TEXT PRIMARY KEY,
       version INTEGER NOT NULL,
@@ -899,6 +914,11 @@ function migrate(database: SqliteDatabase): void {
   if (!columnNames(database, "storyboard_items").has("series_json")) {
     database.exec("ALTER TABLE storyboard_items ADD COLUMN series_json TEXT");
   }
+  if (!columnNames(database, "sku_batches").has("preflight_json")) {
+    database.exec(`ALTER TABLE sku_batches ADD COLUMN preflight_json TEXT NOT NULL DEFAULT '{"modelId":null,"providerId":null,"imageApiKind":null,"limit":0,"assets":[]}';
+      UPDATE sku_batches SET status='DRAFT';`);
+  }
+  if (!columnNames(database, "sku_batch_skus").has("job_id")) database.exec("ALTER TABLE sku_batch_skus ADD COLUMN job_id TEXT");
   backfillModelSpecDimensions(database);
 }
 

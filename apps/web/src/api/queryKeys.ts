@@ -47,4 +47,5 @@ export const qk = {
   editTurn: (id: string) => ["edit-turns", id] as const,
   export: (id: string) => ["exports", id] as const,
   exports: (id: string) => ["projects", id, "exports"] as const,
+  skuBatches: (id: string) => ["projects", id, "sku-batches"] as const,
 };

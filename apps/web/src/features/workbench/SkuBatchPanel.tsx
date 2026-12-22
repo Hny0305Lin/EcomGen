@@ -1,0 +1,667 @@
+import { App, Button, Image, Input, Select, Tag } from "antd";
+import { ArrowDownToLine, Plus, Trash2 } from "lucide-react";
+import { resolveSkuCodes, skuSubjectInstruction } from "@ecomgen/contracts";
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  exportDownloadUrl,
+  type Asset,
+  type Output,
+  type ProjectDetail,
+  type SkuBatch,
+} from "../../api/adapters/projectDetail";
+import { useUploadAsset } from "../../api/hooks/useAssets";
+import { useCreateExportJob, useExport } from "../../api/hooks/useExport";
+import { api, unwrap } from "../../api/client";
+import type { components } from "../../api/schema";
+import { qk } from "../../api/queryKeys";
+import { assetPreviewUrl, outputPreviewUrl, outputThumbnailUrl } from "../../lib/assetUrl";
+import { downloadOriginal, outputFileName } from "../../lib/downloadImage";
+import { errorText } from "../../lib/errorText";
+import styles from "./workbench.module.css";
+
+type Row = { skuCode: string; name: string; variant: string; assetIds: string[] };
+type Sku = SkuBatch["skus"][number];
+type Create = components["schemas"]["CreateSkuBatchInput"];
+type Confirm = components["schemas"]["ConfirmSkuBatchInput"];
+const empty = (): Row => ({ skuCode: "", name: "", variant: "", assetIds: [] });
+const status: Record<Sku["status"] | SkuBatch["status"], string> = {
+  READY: "待生成",
+  BLOCKED: "预检阻断",
+  QUEUED: "排队中",
+  RUNNING: "生成中",
+  SUCCEEDED: "已完成",
+  FAILED: "失败",
+  CANCELLED: "已取消",
+  DRAFT: "未通过预检",
+  PRECHECKED: "待授权",
+  PARTIAL: "部分成功",
+  AWAITING_CONFIRMATION: "待确认样图",
+};
+const roles: Record<string, string> = {
+  PRODUCT_TRUTH: "商品真值",
+  STYLE_REFERENCE: "风格参考",
+  LAYOUT_REFERENCE: "版式参考",
+};
+const category = { PHONE: "手机及配件", APPAREL: "服装" };
+const composition = { PRESERVE_COMPOSITION: "保持商品主体不变，只换场景", RECOMPOSE_SCENE: "按共同场景重新构图" };
+const charge = "供应商未提供单价，费用未知。每张单独请求，按供应商实际用量计费。";
+function options(values: Record<string, string>) {
+  return Object.entries(values).map(([value, label]) => ({ value, label }));
+}
+
+/** 选图顺序与请求中的附件顺序一致。 */
+function Inputs({ ids, assets, current }: { ids: string[]; assets: SkuBatch["preflight"]["assets"]; current: Asset[] }) {
+  return (
+    <div className={styles.skuThumbs}>
+      {ids.map((id, index) => {
+        const saved = assets.find((a) => a.id === id);
+        const asset = current.find((a) => a.id === id && a.role === saved?.role && a.hash === saved.hash);
+        return (
+          <span key={id}>
+            {asset && (
+              <Image
+                width={44}
+                height={44}
+                style={{ objectFit: "contain" }}
+                src={assetPreviewUrl(asset)}
+                alt={saved?.name}
+              />
+            )}
+            <span>
+              {index + 1} · {roles[saved?.role ?? ""]} {!asset && "已失效"}
+              <small>{saved?.name ?? id}</small>
+            </span>
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+function Editor({
+  detail,
+  initial,
+  onCreated,
+}: {
+  detail: ProjectDetail;
+  initial?: SkuBatch;
+  onCreated: (batch: SkuBatch) => void;
+}) {
+  const { notification } = App.useApp();
+  const upload = useUploadAsset();
+  const [uploading, setUploading] = useState(false);
+  const [kind, setKind] = useState<SkuBatch["category"]>(
+    initial?.category ?? (/服|衣/.test(detail.category ?? "") ? "APPAREL" : "PHONE"),
+  );
+  const [mode, setMode] = useState<SkuBatch["composition"]>(initial?.composition ?? "PRESERVE_COMPOSITION");
+  const [scene, setScene] = useState(initial?.sceneDescription ?? "");
+  const [refs, setRefs] = useState(initial?.sceneReferenceAssetIds ?? []);
+  const [rows, setRows] = useState<Row[]>(
+    () =>
+      initial?.skus.map(({ skuCode, name, variant, assetIds }) => ({ skuCode, name, variant: variant ?? "", assetIds })) ?? [
+        empty(),
+      ],
+  );
+  const [preview, setPreview] = useState(
+    initial?.previewSkuId ? initial.skus.findIndex((s) => s.id === initial.previewSkuId) : initial ? -1 : 0,
+  );
+  const assets = detail.assets.filter((a) => a.mimeType.startsWith("image/") && roles[a.role]);
+  const saved = assets.map((a) => ({ id: a.id, role: a.role, name: a.originalName ?? a.id, hash: a.hash ?? "" }));
+  const patch = (i: number, change: Partial<Row>) =>
+    setRows((list) => list.map((row, index) => (i === index ? { ...row, ...change } : row)));
+  const create = useMutation({
+    mutationFn: (body: Create) =>
+      unwrap(api.POST("/projects/{projectId}/sku-batches", { params: { path: { projectId: detail.id } }, body })),
+    onSuccess: ({ batch }) => onCreated(batch),
+  });
+  const codes = resolveSkuCodes(rows);
+  const firstName = rows[0]?.name.trim() ?? "";
+  const preserve = mode === "PRESERVE_COMPOSITION";
+  const fillNames = () => setRows((list) => list.map((row, i) =>
+    i > 0 && !row.name.trim() ? { ...row, name: firstName } : row,
+  ));
+  const all = rows.flatMap((row) => row.assetIds);
+  const incomplete = rows.some((row) => !row.name.trim() || !row.assetIds.length);
+  const reason = incomplete
+    ? "请为每行填写商品名称，并至少选择一张商品图。"
+    : new Set(codes).size !== rows.length
+      ? "批次内的编号不能重复。"
+      : [...all, ...refs].some((id) => !assets.some((a) => a.id === id))
+        ? "请移除失效素材并补图。"
+        : !scene.trim() && !refs.length
+          ? "请填写共同场景或选择参考图。"
+          : "";
+  function submit() {
+    create.mutate({
+      category: kind,
+      composition: mode,
+      sceneDescription: scene,
+      sceneReferenceAssetIds: refs,
+      ...(preview >= 0 && rows.length > 1 ? { previewSkuCode: codes[preview] } : {}),
+      skus: rows,
+    });
+  }
+  function picker(ids: string[], index?: number) {
+    const product = index !== undefined;
+    const change = (next: string[]) => (product ? patch(index, { assetIds: next }) : setRefs(next));
+    const add = async (files: File[], layout: boolean) => {
+      setUploading(true);
+      let next = ids;
+      try {
+        for (const file of files) {
+          const asset = await upload.mutateAsync({
+            projectId: detail.id,
+            file,
+            kind: product ? "PRODUCT" : "REFERENCE",
+            layout,
+          });
+          const role = product ? "PRODUCT_TRUTH" : layout ? "LAYOUT_REFERENCE" : "STYLE_REFERENCE";
+          if (asset.role !== role)
+            throw new Error("项目已有相同图片，角色为" + roles[asset.role] + "，请使用对应角色或更换图片");
+          next = [...new Set([...next, asset.id])];
+          change(next);
+        }
+      } catch (error) {
+        notification.error({ title: "上传失败", description: errorText(error) });
+      } finally {
+        setUploading(false);
+      }
+    };
+    const uploader = (label: string, layout = false) => (
+      <label className={styles.skuUpload}>
+        {label}
+        <input
+          type="file"
+          accept="image/*"
+          multiple
+          aria-label={label}
+          disabled={uploading}
+          onChange={(event) => {
+            void add(Array.from(event.target.files ?? []), layout);
+            event.target.value = "";
+          }}
+        />
+      </label>
+    );
+    return (
+      <>
+        <div className={styles.skuActions}>
+          <Select
+            mode="multiple"
+            disabled={uploading}
+            style={{ flex: "1 1 220px", minWidth: 0 }}
+            value={ids}
+            onChange={change}
+            placeholder={product ? "按顺序选择商品真值图" : "选择共同参考图"}
+            aria-label={product ? "第" + (index + 1) + "行商品图" : "共同参考图"}
+            options={saved
+              .filter((a) => (a.role === "PRODUCT_TRUTH") === product)
+              .map((a) => ({ value: a.id, label: roles[a.role] + " · " + a.name }))}
+          />
+          {uploader(product ? "上传商品图" : "上传风格图")}
+          {!product && uploader("上传版式图", true)}
+        </div>
+        <Inputs assets={saved} ids={ids} current={assets} />
+      </>
+    );
+  }
+  return (
+    <section className={styles.skuStack}>
+      <div className={styles.skuCard}>
+        <div className={styles.skuActions}>
+          <strong>1　核对商品与图片</strong>
+          <Select aria-label="类目预设" value={kind} options={options(category)} onChange={setKind} />
+        </div>
+        <p>编号留空将自动分配。每行第一张为主图，其余用于核对细节。每个项目最多 6 张商品图和 6 张参考图。</p>
+        {rows.map((row, i) => (
+          <div className={styles.skuEntry} key={i}>
+            <div className={styles.skuFields}>
+              <b>{String(i + 1).padStart(2, "0")}</b>
+              <Input
+                aria-label={"第" + (i + 1) + "行 SKU 编号（选填）"}
+                placeholder={"编号选填 · " + codes[i]}
+                maxLength={100}
+                value={row.skuCode}
+                onChange={(e) => patch(i, { skuCode: e.target.value })}
+              />
+              <div className={styles.skuName}>
+                <Input
+                  placeholder="商品名称"
+                  aria-label={"第" + (i + 1) + "行商品名称"}
+                  maxLength={160}
+                  value={row.name}
+                  onChange={(e) => patch(i, { name: e.target.value })}
+                />
+                {i === 0 && rows.length > 1 && (
+                  <Button
+                    type="link"
+                    size="small"
+                    icon={<ArrowDownToLine size={14} />}
+                    title="将首行商品名称填入下方空白行，保留已填写的名称"
+                    disabled={!firstName || !rows.slice(1).some((r) => !r.name.trim())}
+                    onClick={fillNames}
+                  >
+                    一键填充
+                  </Button>
+                )}
+              </div>
+              <Input
+                placeholder="颜色、款式等变体"
+                maxLength={300}
+                value={row.variant}
+                onChange={(e) => patch(i, { variant: e.target.value })}
+              />
+              <Button
+                type="text"
+                icon={<Trash2 size={15} />}
+                aria-label="移除行"
+                disabled={rows.length === 1 || uploading}
+                onClick={() => {
+                  setRows(rows.filter((_, n) => i !== n));
+                  setPreview(preview === i ? 0 : preview > i ? preview - 1 : preview);
+                }}
+              />
+            </div>
+            {picker(row.assetIds, i)}
+          </div>
+        ))}
+        <div>
+          <Button
+            disabled={rows.length >= 100 || uploading}
+            icon={<Plus size={15} />}
+            onClick={() => setRows([...rows, empty()])}
+          >
+            添加 SKU
+          </Button>
+        </div>
+        {new Set(all).size !== all.length && (
+          <p className={styles.skuError}>多行共用同一商品图，请确认外观一致，避免串色。</p>
+        )}
+        <p>
+          {kind === "PHONE"
+            ? "请补齐镜头、接口、标识或挂绳连接件特写。仅容量等不可见属性不同，建议确认是否需要重复出图。"
+            : "请补齐领口、肩带、蕾丝、印花和接缝特写。如需改为平铺、人台或成年模特展示，请选重新构图并补齐对应视角。"}
+        </p>
+      </div>
+      <div className={styles.skuCard}>
+        <div className={styles.skuActions}>
+          <strong>2　设定共同场景</strong>
+          <Select
+            aria-label="构图方式"
+            style={{ minWidth: 238 }}
+            value={mode}
+            options={options(composition)}
+            onChange={setMode}
+          />
+        </div>
+        {preserve ? (
+          <p className={styles.skuInstruction}>
+            <strong>自动按每行商品名添加</strong>　{skuSubjectInstruction(firstName || "商品名称")}
+          </p>
+        ) : (
+          <p>按共同场景调整商品位置、比例和视角，仍以各款商品图为准，保留颜色和结构。</p>
+        )}
+        <Input.TextArea
+          aria-label="共同场景描述"
+          value={scene}
+          maxLength={4000}
+          autoSize={{ minRows: 3, maxRows: 8 }}
+          placeholder={preserve
+            ? "只需描述想换的背景或风格，例如换成米色桌面，左侧有柔和窗光，背景简洁。"
+            : "描述背景、光线、道具与摆放，例如米色桌面，左侧柔和窗光，商品居中"}
+          onChange={(e) => setScene(e.target.value)}
+        />
+        {picker(refs)}
+        <p>
+          {preserve && "以每行首图为准，要求保留主体颜色、细节、姿态和位置。模型无法保证像素完全一致，发布前请核对实物。"}
+          仅使用有权使用的图片。参考图不提供商品事实，忽略截图账号、评论和营销内容。仅限成年人出镜。
+        </p>
+      </div>
+      <div className={styles.skuCard}>
+        <strong>3　选择出图顺序</strong>
+        {rows.length > 1 && (
+          <Select
+            aria-label="出图顺序"
+            value={preview}
+            onChange={setPreview}
+            options={[
+              ...rows.map((r, i) => ({ value: i, label: ["先试一张", codes[i], r.name.trim(), r.variant.trim()].filter(Boolean).join(" · ") })),
+              { value: -1, label: "直接生成整批" },
+            ]}
+          />
+        )}
+        <p>
+          {rows.length} 个 SKU，每款 1 张。
+          {rows.length > 1 && preview >= 0 && "样图计入总数，确认后仅生成其余款。后续沿用场景规范，不传入样图中的商品。"}
+        </p>
+        <div className={styles.skuActions}>
+          <Button type="primary" disabled={!!reason || uploading} loading={create.isPending} onClick={submit}>
+            预检素材与费用
+          </Button>
+          {reason || "预检不调用生图模型"}
+        </div>
+        {create.error && <p className={styles.skuError}>{errorText(create.error)}</p>}
+      </div>
+    </section>
+  );
+}
+
+function Result({ output, code, version }: { output: Output; code: string; version: number }) {
+  const { notification } = App.useApp();
+  const snapshot = output.generationSnapshot;
+  const url = outputPreviewUrl(output);
+  return (
+    <div className={styles.skuResult}>
+      <Image
+        width={112}
+        height={112}
+        style={{ objectFit: "contain" }}
+        alt={code + " 成图"}
+        src={outputThumbnailUrl(output) ?? url}
+        preview={{ src: url }}
+      />
+      <div>
+        <b>版本 {version}</b>　
+        <Button
+          size="small"
+          onClick={() =>
+            void downloadOriginal(url, outputFileName(output, code + "_v" + version + "_" + output.id.slice(0, 8))).catch(
+              (error: unknown) => notification.error({ title: "下载失败", description: errorText(error) }),
+            )
+          }
+        >
+          下载原图
+        </Button>
+        <details>
+          <summary>查看实际素材与最终提示词</summary>
+          <p>
+            {[
+              snapshot?.modelId,
+              snapshot?.resolution,
+              snapshot?.aspectRatio,
+              snapshot?.size,
+              snapshot?.quality && "质量 " + snapshot.quality,
+              snapshot?.outputFormat,
+              snapshot?.inputFidelity && "输入保真 " + snapshot.inputFidelity,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          {snapshot?.inputAssets?.map((a, i) => (
+            <p key={a.id}>
+              {i + 1} · {roles[a.role]} · {a.name} · {a.hash}
+            </p>
+          ))}
+          <pre>{snapshot?.compiledPrompt}</pre>
+        </details>
+      </div>
+    </div>
+  );
+}
+
+function Zip({ detail, ids }: { detail: ProjectDetail; ids: string[] }) {
+  const create = useCreateExportJob(detail.id);
+  const record = useExport(create.data?.export?.id);
+  const ready = record.data?.status === "SUCCEEDED";
+  const failed = record.data?.status === "FAILED" || create.isError || record.isError;
+  if (ready) return <a href={exportDownloadUrl(record.data!)}>下载 ZIP（{ids.length} 张）</a>;
+  return (
+    <div className={styles.skuActions}>
+      <Button
+        loading={create.isPending || (!!create.data && !failed)}
+        onClick={() => create.mutate({ outputIds: ids, platformTargets: detail.platformTargets })}
+      >
+        导出各款最新成图 ZIP（{ids.length} 张）
+      </Button>
+      {failed && <span className={styles.skuError}>导出失败，请重试</span>}
+    </div>
+  );
+}
+
+function Review({ detail, batch, copy }: { detail: ProjectDetail; batch: SkuBatch; copy: () => void }) {
+  const client = useQueryClient();
+  const { modal, notification } = App.useApp();
+  const path = { batchId: batch.id };
+  const history = new Map<string, Output[]>();
+  for (const out of detail.outputs) {
+    const snap = out.generationSnapshot;
+    if (snap?.skuBatchId !== batch.id || !snap.skuId) continue;
+    const versions = history.get(snap.skuId) ?? [];
+    versions.push(out);
+    history.set(snap.skuId, versions);
+  }
+  const ids = batch.skus.flatMap((s) => history.get(s.id)?.[0]?.id ?? []);
+  const preview = batch.skus.find((s) => s.id === batch.previewSkuId);
+  const checked = batch.status === "PRECHECKED";
+  const remaining = batch.status === "AWAITING_CONFIRMATION";
+  const count = remaining ? batch.skus.length - 1 : preview ? 1 : batch.skus.length;
+  const approved = !!preview && history.get(preview.id)?.[0]?.jobId === preview.jobId;
+  const reviewRows = preview ? [preview, ...batch.skus.filter((row) => row.id !== preview.id)] : batch.skus;
+  const mutate = useMutation({
+    mutationFn: async (plan: { retry: Sku } | { confirm: Confirm }) => {
+      if ("retry" in plan)
+        return (
+          await unwrap(
+            api.POST("/sku-batches/{batchId}/skus/{skuId}/retry", {
+              params: { path: { ...path, skuId: plan.retry.id } },
+              body: { authorizeCharges: true, previousJobId: plan.retry.jobId! },
+            }),
+          )
+        ).batch;
+      return (await unwrap(api.POST("/sku-batches/{batchId}/confirm", { params: { path }, body: plan.confirm }))).batch;
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: qk.project(detail.id) }),
+    onError: (error) => notification.error({ title: "提交失败", description: errorText(error) }),
+  });
+  const action = remaining ? "确认样图，生成其余款" : preview ? "只生成样图" : "整批生成";
+  function authorize(row?: Sku) {
+    const n = row ? 1 : count;
+    modal.confirm({
+      title: (row ? "重做 " + row.skuCode : action) + " · " + n + " 张",
+      content: (
+        <div>
+          <p>
+            {batch.preflight.modelId} · {batch.imageResolution} · {batch.imageAspectRatio}
+          </p>
+          <p>{charge}</p>
+          {remaining && !row && <p>已核对样图。沿用场景要求，仅发送各款自己的商品图和共同参考。</p>}
+          {row && <p>保留此前的结果和提示词。此次重做会再次计费。</p>}
+        </div>
+      ),
+      okText: "授权生成 " + n + " 张",
+      cancelText: "取消",
+      onOk: () =>
+        mutate.mutateAsync(
+          row
+            ? { retry: row }
+            : {
+                confirm: {
+                  action: remaining ? "REMAINING" : preview ? "PREVIEW" : "DIRECT",
+                  authorizeCharges: true,
+                  imageCount: n,
+                  ...(remaining ? { previewJobId: preview!.jobId! } : {}),
+                },
+              },
+        ),
+    });
+  }
+  const missing = batch.preflight.assets.filter(
+    (a) => !detail.assets.some((x) => x.id === a.id && x.hash === a.hash && x.role === a.role),
+  );
+  const changed = batch.preflight.modelId !== detail.imageModelId || batch.preflight.providerId !== detail.imageProviderId;
+  const needsInput = (id: string) =>
+    batch.sceneReferenceAssetIds.includes(id) ||
+    batch.skus.some((row) => row.status === "READY" && row.assetIds.includes(id));
+  const blocked = batch.status === "DRAFT" || changed || missing.some((a) => needsInput(a.id));
+  return (
+    <section className={styles.skuStack}>
+      <div className={styles.skuCard}>
+        <div className={styles.skuActions}>
+          <Tag color={blocked ? "red" : "blue"}>{status[batch.status]}</Tag>
+          <strong>
+            {category[batch.category]} · {batch.skus.length} 款 × 1 张
+          </strong>
+          <Button onClick={copy}>复制修改并重检</Button>
+        </div>
+        <p>
+          {composition[batch.composition]} · {batch.preflight.modelId ?? "未设置模型"} · 输入上限 {batch.preflight.limit} 张
+          · {batch.imageResolution} · {batch.imageAspectRatio}
+        </p>
+        <div>{batch.sceneDescription || "仅使用场景参考"}</div>
+        {checked && (
+          <p>输入上限按模型声明或系列图规则估算，实际支持情况以供应商为准。建议先试一张，检查颜色、细节和构图。</p>
+        )}
+        {checked && batch.preflight.limit === 1 && (
+          <p>当前模型仅能使用一张商品图，场景只能依靠文字控制，跨款构图可能有差异。</p>
+        )}
+        {remaining && <p>请核对下方样图的商品颜色、结构和场景。确认后沿用场景规范，其他款仍使用各自的商品图。</p>}
+        <p>
+          预计共 {batch.estimatedCost.imageCount} 张，已有成图 {ids.length} 款。{charge}
+        </p>
+        {blocked && (
+          <p className={styles.skuError}>
+            {changed ? "项目生图模型已更换。" : ""}
+            {missing.length ? "部分素材已失效。" : ""}当前不能整批提交，不会截断输入。请复制修改并重新预检。
+          </p>
+        )}
+        {!blocked && (checked || remaining) && (
+          <div className={styles.skuActions}>
+            <Button type="primary" loading={mutate.isPending} disabled={remaining && !approved} onClick={() => authorize()}>
+              {action}（{count} 张）
+            </Button>
+            {remaining && !approved && "正在读取样图"}
+            {checked && preview && "样图 SKU · " + preview.skuCode}
+          </div>
+        )}
+        {!!ids.length && <Zip key={ids.join()} ids={ids} detail={detail} />}
+      </div>
+      {reviewRows.map((row) => {
+        const versions = history.get(row.id) ?? [];
+        const inputs = [...row.assetIds, ...batch.sceneReferenceAssetIds];
+        const redo =
+          row.status === "SUCCEEDED" || ((row.status === "FAILED" || row.status === "CANCELLED") && row.retryable);
+        const unavailable = changed || missing.some((a) => inputs.includes(a.id));
+        return (
+          <article className={styles.skuCard} key={row.id}>
+            <div className={styles.skuActions}>
+              <strong>
+                {row.skuCode} · {row.name}
+              </strong>
+              {row.variant}
+              {preview?.id === row.id && <Tag>样图</Tag>}
+              <Tag color={row.status === "SUCCEEDED" ? "green" : row.error ? "red" : "blue"}>
+                {status[row.status]}
+                {row.status === "RUNNING" ? " " + row.progress + "%" : ""}
+              </Tag>
+              {redo && (
+                <Button size="small" disabled={unavailable || mutate.isPending} onClick={() => authorize(row)}>
+                  重做该 SKU
+                </Button>
+              )}
+            </div>
+            {row.error && <p className={styles.skuError}>{row.error}</p>}
+            <p>
+              {row.status === "BLOCKED" || (!row.jobId && blocked) ? "本次不发送" : "输入顺序"} · {inputs.length}{" "}
+              张输入，预计出图 1 张
+            </p>
+            <Inputs ids={inputs} current={detail.assets} assets={batch.preflight.assets} />
+            {versions[0] && <Result output={versions[0]} code={row.skuCode} version={versions.length} />}
+            {versions.length > 1 && (
+              <details>
+                <summary>历史成图与提示词（{versions.length - 1}）</summary>
+                {versions.slice(1).map((out, index) => (
+                  <Result key={out.id} output={out} code={row.skuCode} version={versions.length - index - 1} />
+                ))}
+              </details>
+            )}
+          </article>
+        );
+      })}
+    </section>
+  );
+}
+
+/** 从项目批次列表恢复工作台，URL 固定选中批次，断开事件流后仍可通过 REST 收敛。 */
+export function SkuBatchPanel({
+  detail,
+  selected,
+  onSelect,
+}: {
+  detail: ProjectDetail;
+  selected: string;
+  onSelect: (id: string) => void;
+}) {
+  const client = useQueryClient();
+  const key = qk.skuBatches(detail.id);
+  const query = useQuery({
+    queryKey: key,
+    queryFn: async () =>
+      (await unwrap(api.GET("/projects/{projectId}/sku-batches", { params: { path: { projectId: detail.id } } }))).items,
+    refetchInterval: (q) => (q.state.data?.some((b) => b.status === "RUNNING" || b.status === "QUEUED") ? 2000 : false),
+  });
+  const batches = query.data ?? [];
+  const batch = selected === "latest" ? batches[0] : batches.find((b) => b.id === selected);
+  useEffect(() => {
+    if (selected === "latest" && query.isSuccess) onSelect(batch?.id ?? "new");
+  }, [selected, query.isSuccess, onSelect, batch?.id]);
+  const source = batches.find((b) => "copy-" + b.id === selected);
+  const pendingOutput = batch?.skus.some(
+    (s) => s.status === "SUCCEEDED" && !detail.outputs.some((out) => out.jobId === s.jobId),
+  );
+  useEffect(() => {
+    if (pendingOutput) void client.invalidateQueries({ queryKey: qk.project(detail.id), exact: true });
+  }, [client, detail.id, pendingOutput, query.dataUpdatedAt]);
+  return (
+    <div className={styles.skuPanel}>
+      <div className={styles.skuHeading}>
+        <h2>多 SKU 统一场景</h2>
+        <div className={styles.skuActions}>
+          <Select
+            aria-label="历史批次"
+            placeholder="历史批次"
+            style={{ width: 245 }}
+            value={batch?.id}
+            onChange={onSelect}
+            options={batches.map((b) => ({
+              value: b.id,
+              label:
+                b.skus[0]?.name + " · " + b.skus[0]?.skuCode +
+                " 等 " +
+                b.skus.length +
+                " 款 · " +
+                status[b.status] +
+                " · " +
+                new Date(b.createdAt).toLocaleString(),
+            }))}
+          />
+          <Button onClick={() => onSelect("new")} icon={<Plus size={15} />}>
+            新批次
+          </Button>
+        </div>
+      </div>
+      {query.isError && (
+        <div role="alert">
+          {errorText(query.error)} <Button onClick={() => void query.refetch()}>重新加载</Button>
+        </div>
+      )}
+      {query.isPending ? (
+        "正在读取批次…"
+      ) : batch ? (
+        <Review key={batch.id} detail={detail} batch={batch} copy={() => onSelect("copy-" + batch.id)} />
+      ) : source || selected === "new" || selected === "latest" ? (
+        <Editor
+          key={source?.id ?? "new"}
+          detail={detail}
+          initial={source}
+          onCreated={(created) => {
+            client.setQueryData<SkuBatch[]>(key, (prev) => [created, ...(prev ?? [])]);
+            onSelect(created.id);
+          }}
+        />
+      ) : (
+        "当前项目中没有此批次"
+      )}
+    </div>
+  );
+}

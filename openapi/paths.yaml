@@ -740,6 +740,137 @@ paths:
                 $ref: "#/components/schemas/Job"
         "422":
           $ref: "#/components/responses/CapabilityUnsupported"
+  /projects/{projectId}/sku-batches:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listSkuBatches
+      responses:
+        "200":
+          description: SKU scene batches for a project.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SkuBatch"
+                required:
+                  - items
+    post:
+      operationId: createSkuBatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSkuBatchInput"
+      responses:
+        "201":
+          description: SKU batch created and prechecked.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  batch:
+                    $ref: "#/components/schemas/SkuBatch"
+                  warnings:
+                    type: array
+                    items:
+                      type: string
+                required:
+                  - batch
+                  - warnings
+  /sku-batches/{batchId}:
+    parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getSkuBatch
+      responses:
+        "200":
+          description: SKU batch detail.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkuBatch"
+  /sku-batches/{batchId}/confirm:
+    parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: confirmSkuBatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmSkuBatchInput"
+      responses:
+        "202":
+          description: SKU batch generation queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  batch:
+                    $ref: "#/components/schemas/SkuBatch"
+                  jobs:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Job"
+                required:
+                  - batch
+                  - jobs
+  /sku-batches/{batchId}/skus/{skuId}/retry:
+    parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: skuId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: retrySkuBatchSku
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RetrySkuBatchInput"
+      responses:
+        "202":
+          description: SKU retry queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job:
+                    $ref: "#/components/schemas/Job"
+                  batch:
+                    $ref: "#/components/schemas/SkuBatch"
+                required:
+                  - job
+                  - batch
   /projects/{projectId}/planning-config-snapshots:
     parameters:
       - $ref: "#/components/parameters/ProjectId"

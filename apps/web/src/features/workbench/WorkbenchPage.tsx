@@ -12,6 +12,7 @@ import { errorText } from "../../lib/errorText";
 import { loadFixedShotIds } from "../../lib/fixedShotSelection";
 import { loadSidebarCollapsed, saveSidebarCollapsed } from "../../lib/panelState";
 import { ResultsWorkspace } from "./ResultsWorkspace";
+import { SkuBatchPanel } from "./SkuBatchPanel";
 import { AssetsStage } from "./AssetsStage";
 import { SetupPanel } from "./SetupPanel";
 import { StoryboardStage } from "./StoryboardStage";
@@ -35,11 +36,16 @@ export function WorkbenchPage() {
   useEffect(() => {
     setSelectedFixedShotIds(projectId ? loadFixedShotIds(projectId) : []);
   }, [projectId]);
-  const derived = project.data ? deriveView(project.data) : "setup";
+  const regular = useMemo(() => project.data && ({
+    ...project.data,
+    outputs: project.data.outputs.filter((output) => !output.generationSnapshot?.skuBatchId),
+    jobs: project.data.jobs.filter((job) => !job.skuBatchId),
+  }), [project.data]);
+  const derived = regular ? deriveView(regular) : "setup";
   const view = parseView(searchParams.get("view") ?? searchParams.get("stage"), derived);
   const done = useMemo(
-    () => (project.data ? completedViews(project.data) : new Set<WorkbenchView>()),
-    [project.data],
+    () => (regular ? completedViews(regular) : new Set<WorkbenchView>()),
+    [regular],
   );
 
   const setView = (next: WorkbenchView) => {
@@ -47,6 +53,7 @@ export function WorkbenchPage() {
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set("view", next);
     nextParams.delete("stage");
+    nextParams.delete("sku");
     nextParams.delete("item");
     nextParams.delete("batch");
     nextParams.delete("output");
@@ -79,6 +86,8 @@ export function WorkbenchPage() {
   }
 
   const detail = project.data;
+  const sku = view === "setup" ? searchParams.get("sku") : null;
+  const openSku = (id: string) => void navigate("/projects/" + detail.id + "?view=setup&sku=" + encodeURIComponent(id), { replace: true });
 
   return (
     <div className={styles.page}>
@@ -106,7 +115,10 @@ export function WorkbenchPage() {
             </button>
           </Tooltip>
         }
-        center={<StageBar current={view} completed={done} onChange={setView} />}
+        center={<div className={styles.skuNav}>
+          <StageBar current={sku ? undefined : view} completed={done} onChange={setView} />
+          <Button size="small" type={sku ? "primary" : "default"} onClick={() => openSku("latest")}>SKU 图裂变</Button>
+        </div>}
         settingsOpen={settingsOpen}
         onSettingsOpenChange={setSettingsOpen}
       />
@@ -130,7 +142,9 @@ export function WorkbenchPage() {
           )}
         </aside>
         <main className={styles.preview}>
-          {view === "setup" ? (
+          {view === "setup" && sku ? (
+            <SkuBatchPanel key={detail.id} detail={detail} selected={sku} onSelect={openSku} />
+          ) : view === "setup" ? (
             <div className={styles.setupPreview}>
               <div className={styles.previewHeader}>
                 <p className={styles.eyebrow}>素材</p>
@@ -141,13 +155,13 @@ export function WorkbenchPage() {
           ) : null}
           {view === "storyboard" ? (
             <StoryboardStage
-              detail={detail}
+              detail={regular!}
               selectedFixedShotIds={selectedFixedShotIds}
               onToggleFixedShot={(shotId) => setSelectedFixedShotIds((current) => current.includes(shotId) ? current.filter((id) => id !== shotId) : [...current, shotId])}
               onGenerated={() => setView("results")}
             />
           ) : null}
-          {view === "results" ? <ResultsWorkspace detail={detail} initialOutputId={searchParams.get("output")} /> : null}
+          {view === "results" ? <ResultsWorkspace detail={regular!} initialOutputId={searchParams.get("output")} /> : null}
         </main>
       </div>
     </div>

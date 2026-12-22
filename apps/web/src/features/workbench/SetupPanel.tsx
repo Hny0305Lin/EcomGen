@@ -27,7 +27,7 @@ import { PLATFORM_LABEL, RESOLUTION_LABEL } from "../../lib/roles";
 import { ASPECT_SELECT_OPTIONS, renderAspectOption } from "./aspectOptions";
 import { SuitePickerDialog } from "./SuitePickerDialog";
 import { UserTemplateManager } from "./UserTemplateManager";
-import { DEFAULT_TARGET_IMAGE_COUNT, DRESS_FORM_RECIPE_ID, MAX_TARGET_IMAGE_COUNT, MIN_DRESS_FORM_EXTENDED_LIMIT, MIN_DRESS_FORM_SHOTS, MIN_TARGET_IMAGE_COUNT } from "@ecomgen/contracts";
+import { DEFAULT_TARGET_IMAGE_COUNT, DRESS_FORM_RECIPE_ID, MARKET_GUIDANCE, MAX_TARGET_IMAGE_COUNT, MIN_DRESS_FORM_EXTENDED_LIMIT, MIN_DRESS_FORM_SHOTS, MIN_TARGET_IMAGE_COUNT, TARGET_MARKETS } from "@ecomgen/contracts";
 import { ECOMMERCE_SKILL_RECIPES } from "@ecomgen/ecom-skill";
 import styles from "./workbench.module.css";
 
@@ -47,14 +47,11 @@ function splitLines(value: string): string[] {
     .filter(Boolean);
 }
 
-const MARKET_OPTIONS: Array<{ value: Exclude<TargetMarket, null>; label: string }> = [
-  { value: "CHINA_MAINLAND", label: "中国大陆" }, { value: "HONG_KONG", label: "香港" },
-  { value: "MACAU", label: "澳门" }, { value: "TAIWAN", label: "台湾" },
-  { value: "UNITED_STATES", label: "美国" }, { value: "UNITED_KINGDOM", label: "英国" },
-  { value: "GERMANY", label: "德国" }, { value: "FRANCE", label: "法国" },
-  { value: "ITALY", label: "意大利" }, { value: "SPAIN", label: "西班牙" },
-  { value: "JAPAN", label: "日本" }, { value: "SOUTH_KOREA", label: "韩国" },
-];
+const MARKET_OPTIONS = TARGET_MARKETS.map((value) => ({ value, label: MARKET_GUIDANCE[value].name }));
+
+function marketLanguage(market: TargetMarket | undefined) {
+  return market ? MARKET_GUIDANCE[market].defaultCopyLanguage : "";
+}
 
 // 快照弹层与面板卡片同为 bg-2，叠放时区分度不足；用 bg-3 + 描边抬升一级，保持 1px 边框不扩缩布局
 const snapshotPopoverStyle: CSSProperties = {
@@ -107,8 +104,9 @@ export function SetupPanel({
   const [managerOpen, setManagerOpen] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | undefined>(undefined);
   const [activeCopywritingJob, setActiveCopywritingJob] = useState<{ id: string; target: CopywritingTarget } | undefined>(undefined);
-  const [copyLanguage, setCopyLanguage] = useState(copyLanguageLabel(detail.copyLanguage));
-  const [savedCopyLanguage, setSavedCopyLanguage] = useState(detail.copyLanguage ?? "");
+  const effectiveLanguage = detail.copyLanguage ?? marketLanguage(detail.targetMarket);
+  const [copyLanguage, setCopyLanguage] = useState(copyLanguageLabel(effectiveLanguage));
+  const [savedCopyLanguage, setSavedCopyLanguage] = useState(effectiveLanguage);
   const [promptLanguage, setPromptLanguage] = useState<PromptLanguage>(detail.promptLanguage);
   const [platformTarget, setPlatformTarget] = useState(detail.platformTargets[0]);
   const [targetMarket, setTargetMarket] = useState(detail.targetMarket ?? undefined);
@@ -131,10 +129,9 @@ export function SetupPanel({
     setClaims(toLines(detail.prohibitedClaims));
   }, [detail.productDescription, detail.verifiedFacts, detail.prohibitedClaims]);
   useEffect(() => {
-    const next = detail.copyLanguage ?? "";
-    setCopyLanguage(copyLanguageLabel(next));
-    setSavedCopyLanguage(next);
-  }, [detail.copyLanguage]);
+    setCopyLanguage(copyLanguageLabel(effectiveLanguage));
+    setSavedCopyLanguage(effectiveLanguage);
+  }, [effectiveLanguage]);
   useEffect(() => setPromptLanguage(detail.promptLanguage), [detail.promptLanguage]);
   useEffect(() => setPlatformTarget(detail.platformTargets[0]), [detail.platformTargets]);
   useEffect(() => setTargetMarket(detail.targetMarket ?? undefined), [detail.targetMarket]);
@@ -226,12 +223,31 @@ export function SetupPanel({
     await save({ name: trimmed }, "保存名称失败");
   };
 
+  const changeMarket = (market: Exclude<TargetMarket, null> | undefined) => {
+    // 清除市场时保留商家单独指定的其他语种。切换市场与对应语种只提交一次。
+    const language = !market && savedCopyLanguage !== marketLanguage(targetMarket)
+      ? savedCopyLanguage : marketLanguage(market);
+    void saveOptimistic(
+      { market, language },
+      (next) => {
+        setTargetMarket(next.market);
+        setCopyLanguage(copyLanguageLabel(next.language));
+        setSavedCopyLanguage(next.language);
+      },
+      { market: targetMarket, language: savedCopyLanguage },
+      { targetMarket: market ?? null, copyLanguage: language || null },
+      "保存目标市场和文案语种失败",
+    );
+  };
+
   const commitCopyLanguage = (value: string) => {
-    const next = resolveCopyLanguage(value);
+    const next = resolveCopyLanguage(value) || marketLanguage(targetMarket);
     setCopyLanguage(copyLanguageLabel(next));
     if (next === savedCopyLanguage) return;
-    setSavedCopyLanguage(next);
-    void save({ copyLanguage: next || null }, "保存文案语种失败");
+    void saveOptimistic(next, (language) => {
+      setSavedCopyLanguage(language);
+      setCopyLanguage(copyLanguageLabel(language));
+    }, savedCopyLanguage, { copyLanguage: next || null }, "保存文案语种失败");
   };
 
   const seedJob = latestPlanJob(detail.jobs);
@@ -384,7 +400,8 @@ export function SetupPanel({
       const { project, planning } = snapshot.payload;
       setName(project.name); setDescription(project.productDescription ?? "");
       setFacts(toLines(project.verifiedFacts)); setClaims(toLines(project.prohibitedClaims));
-      setCopyLanguage(copyLanguageLabel(project.copyLanguage)); setSavedCopyLanguage(project.copyLanguage ?? "");
+      const language = project.copyLanguage ?? marketLanguage(project.targetMarket);
+      setCopyLanguage(copyLanguageLabel(language)); setSavedCopyLanguage(language);
       setPromptLanguage(project.promptLanguage ?? "CHINESE");
       setPlatformTarget(project.platformTargets[0]); setTargetMarket(project.targetMarket ?? undefined);
       setDefaultMode(project.defaultMode); setReasoningKeyDraft(modelKey(project.reasoningProviderId, project.reasoningModelId));
@@ -481,7 +498,7 @@ export function SetupPanel({
               placeholder="请选择目标市场"
               value={targetMarket}
               options={MARKET_OPTIONS}
-              onChange={(value: Exclude<TargetMarket, null> | undefined) => void saveOptimistic(value, setTargetMarket, targetMarket, { targetMarket: value ?? null }, "保存目标市场失败")}
+              onChange={changeMarket}
             />
           </label>
           <label className={styles.fieldLabel}>

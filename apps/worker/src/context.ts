@@ -26,7 +26,7 @@ import type { VisionDerivativeCache } from "./vision-cache.js";
  * 执行器模块不直接 import 单例，保证句柄可替换（e2e 注入与未来测试）。
  */
 export interface WorkerContext {
-  /** 固定中转站的浏览器部署不能从独立 CDN 下载图层。 */
+  /** 浏览器部署优先请求内嵌成图和图层，减少对限时下载地址的依赖。 */
   readonly preferInlineImages?: boolean;
   readonly repository: EcomRepository;
   readonly suiteCatalog: SuiteCatalog;
@@ -98,7 +98,10 @@ export function createWorkerContext(infra: WorkerContextInfra): WorkerContext {
   }
   function imageGeneratorFor(provider: ProviderRecord, model: { id: string; imageApiKind: string | null }): GeminiImageProvider | OpenAiCompatibleImageProvider {
     if (model.imageApiKind === "gemini") return new GeminiImageProvider({ baseUrl: provider.baseUrl, apiKey: secrets.decrypt(provider.encryptedApiKey) });
-    if (model.imageApiKind === "openai_images") return new OpenAiCompatibleImageProvider({ baseUrl: provider.baseUrl, apiKey: secrets.decrypt(provider.encryptedApiKey) });
+    if (model.imageApiKind === "openai_images") return new OpenAiCompatibleImageProvider(
+      { baseUrl: provider.baseUrl, apiKey: secrets.decrypt(provider.encryptedApiKey) },
+      { preferInlineImages: infra.preferInlineImages },
+    );
     throw new Error("Selected image model has no executable image API");
   }
   // 推理模型只做视觉理解，各 Provider 内部也会把图缩到有限分辨率再切 token；

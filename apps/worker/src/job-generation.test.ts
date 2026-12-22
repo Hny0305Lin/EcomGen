@@ -80,6 +80,33 @@ function inputAsset(id: string, role: string, createdAt: string): InputAsset {
   return { id, role, hash: id + "-hash", mimeType: "image/png", storagePath: "assets/" + id + ".png", originalName: id + ".png", createdAt };
 }
 
+describe("SKU 授权输入", () => {
+  it.each(["替换其他款", "顺序变化", "文件变化", "过期任务"])("%s 在付费请求前被拒绝", async (reason) => {
+    const assets = ["front", "back", "other", "style"].map((id) => ({
+      ...inputAsset(id, id === "style" ? "STYLE_REFERENCE" : "PRODUCT_TRUTH", "2026-12-21"), projectId: "project",
+    }));
+    const sku = { id: "row", jobId: "current", storyboardItemId: "row", assetIds: ["front", "back"] };
+    const model = { id: "gpt-image-1", imageApiKind: "openai_images", maxInputImages: 3 };
+    const preflight = { providerId: "provider", modelId: model.id, imageApiKind: model.imageApiKind, assets, limit: 3 };
+    const batch = { id: "batch", projectId: "project", preflight, imageResolution: "1K", imageAspectRatio: "1:1",
+      sceneReferenceAssetIds: ["style"], skus: [sku] };
+    const referencedAssets = reason === "替换其他款" ? ["front", "other", "style"] : reason === "顺序变化"
+      ? ["back", "front", "style"] : ["front", "back", "style"];
+    const item = { id: "row", projectId: "project", mode: "CREATIVE", assetType: "sku-scene", referencedAssets, promptInstruction: "studio" };
+    const ctx = {
+      throwIfCancelled: vi.fn(), projectFor: () => ({ id: "project" }), providerFor: () => ({ id: "provider", models: [model] }),
+      repository: { getStoryboardItem: () => item, getSkuBatch: () => batch, listAssets: () => assets,
+        getOutputByGenerationKey: vi.fn(), updateStoryboardItem: vi.fn() },
+      storage: { read: async () => Buffer.from("changed") }, updateJob: vi.fn(), imageGeneratorFor: vi.fn(),
+    } as unknown as WorkerContext;
+    const job = { id: reason === "过期任务" ? "old" : "current", storyboardItemId: sku.id, providerId: preflight.providerId,
+      modelId: model.id, input: { skuBatchId: batch.id, skuId: sku.id, generationBatchId: batch.id, candidateIndex: 1,
+        imageResolution: batch.imageResolution, imageAspectRatio: batch.imageAspectRatio } } as unknown as JobRecord;
+    await expect(executeGeneration(ctx, job, new AbortController().signal)).rejects.toThrow(/SKU/);
+    expect(ctx.imageGeneratorFor).not.toHaveBeenCalled();
+  });
+});
+
 describe("executeGeneration 固定分镜", () => {
   it("Seedream 5.5 按四张总容量抽取产品图和参考图，快照与请求保持一致", async () => {
     const assets = [

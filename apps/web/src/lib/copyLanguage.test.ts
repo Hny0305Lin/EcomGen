@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MARKET_GUIDANCE, TARGET_MARKETS } from "@ecomgen/contracts";
 
 import { copyLanguageLabel, copyLanguageOptionMatches, resolveCopyLanguage } from "./copyLanguage";
 
@@ -7,8 +8,19 @@ describe("文案语种显示映射", () => {
     expect(copyLanguageLabel("zh-Hans")).toBe("简体中文");
     expect(copyLanguageLabel("zh-CN")).toBe("简体中文");
     expect(copyLanguageLabel("en-US")).toBe("英语（美国）");
-    expect(copyLanguageLabel("pt-BR")).toBe("pt-BR");
+    expect(copyLanguageLabel("pt-BR")).toBe("葡萄牙语（巴西）");
+    expect(copyLanguageLabel("ru-RU")).toBe("俄语");
+    expect(copyLanguageLabel("nl-NL")).toBe("nl-NL");
     expect(copyLanguageLabel("")).toBe("");
+  });
+
+  it("每个目标市场都能把默认语种显示为中文名并还原为相同的代码", () => {
+    for (const market of TARGET_MARKETS) {
+      const code = MARKET_GUIDANCE[market].defaultCopyLanguage;
+      const label = copyLanguageLabel(code);
+      expect(label).not.toBe(code);
+      expect(resolveCopyLanguage(label)).toBe(code);
+    }
   });
 
   it("把中文名、别名和代码统一成可保存的语言代码", () => {

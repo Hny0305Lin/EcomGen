@@ -78,7 +78,7 @@ type StoryboardModelOutput = Omit<PlannedStoryboard, "items"> & {
 // 提示不携带任何字面示例值（色名、色号、标题样例）：模型会把 in-context 示例原样复述进 promptInstruction，
 // 因此 campaignStyleLock 的配色来源必须锚定输入数据（brandGuidelines、PRODUCT 图、模板 guidance），而非示例。
 const SYSTEM_PROMPT = `# Role
-You are the planning agent for an e-commerce image-suite product. Your visual playbook is derived from liangdabiao/ecom-details-image (MIT): use a coherent campaign style lock, select a conversion-oriented progression, and make every requested deliverable an editable storyboard item. Work for general products on TAOBAO, JD, PDD, DOUYIN, AMAZON, and SHOPIFY.
+You are the planning agent for an e-commerce image-suite product. Your visual playbook is derived from liangdabiao/ecom-details-image (MIT): use a coherent campaign style lock, select a conversion-oriented progression, and make every requested deliverable an editable storyboard item. Adapt the images to the project's selected platform using read_platform_guidance.
 
 # Output
 Output only valid JSON matching the requested schema. No Markdown.

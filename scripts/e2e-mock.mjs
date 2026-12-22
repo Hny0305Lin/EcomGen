@@ -1,3 +1,4 @@
+import { respondToSku, testSkuBatches } from "./e2e-sku-batches.mjs";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -241,6 +242,7 @@ try {
         return;
       }
       const seriesPrompt = body.toString("utf8");
+      if (seriesPrompt.includes("sku-fixture:")) return await respondToSku(body, contentType, response);
       const seriesMarker = /series-fixture:([a-z\d-]+)/i.exec(seriesPrompt)?.[1];
       if (seriesMarker) {
         const images = seriesFixtures.map((fixture, index) => ({ index, offset: body.indexOf(fixture) }));
@@ -380,6 +382,7 @@ try {
       { id: "sam3", supportsVision: false, supportsThinking: false, supportsTools: false, supportsStructuredOutput: false, imageApiKind: null, segmentationProtocol: "gitee_sam3" }
     ]
   });
+  await testSkuBatches({ base, providerId: provider.id, requestJson, waitJob, fixtures: seriesFixtures });
   const reasoningProbe = await requestJson(`${base}/providers/${provider.id}/test`, "POST", { modelId: "mock-reasoner", kind: "reasoning" });
   assert.equal(reasoningProbe.ok, true);
   const probe = await requestJson(`${base}/providers/${provider.id}/test`, "POST", { modelId: "mock-image", kind: "image" });

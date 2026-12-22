@@ -56,6 +56,7 @@ import {
 } from "./repositories/projectRepository.js";
 import { ProviderRepository, type ProviderRecord } from "./repositories/providerRepository.js";
 import { SearchSourceRepository, type SearchSourceRecord } from "./repositories/searchSourceRepository.js";
+import { SkuBatchRepository, type SkuBatchRecord } from "./repositories/skuBatchRepository.js";
 import {
   StoryboardRepository,
   type StoryboardItemRecord,
@@ -69,6 +70,7 @@ import {
 } from "./repositories/userContentRepository.js";
 
 export * from "./repositories/assetRepository.js";
+export * from "./repositories/skuBatchRepository.js";
 export * from "./repositories/editSessionRepository.js";
 export * from "./repositories/exportRepository.js";
 export * from "./repositories/jobRepository.js";
@@ -103,6 +105,7 @@ export class EcomRepository {
   private readonly pipelines: PatternPipelineRepository;
   private readonly projects: ProjectRepository;
   private readonly assets: AssetRepository;
+  private readonly skuBatches: SkuBatchRepository;
   private readonly storyboards: StoryboardRepository;
   private readonly jobs: JobRepository;
   private readonly outputs: OutputRepository;
@@ -121,6 +124,7 @@ export class EcomRepository {
     this.pipelines = new PatternPipelineRepository(db);
     this.projects = new ProjectRepository(db);
     this.assets = new AssetRepository(db);
+    this.skuBatches = new SkuBatchRepository(db);
     this.storyboards = new StoryboardRepository(db, this.projects);
     this.jobs = new JobRepository(db);
     this.outputs = new OutputRepository(db);
@@ -263,6 +267,12 @@ export class EcomRepository {
   public getAsset(id: string): AssetRecord | undefined { return this.assets.getAsset(id); }
   public createAsset(input: Parameters<AssetRepository["createAsset"]>[0]): AssetRecord { return this.assets.createAsset(input); }
   public deleteAsset(id: string): AssetRecord | undefined { return this.assets.deleteAsset(id); }
+  public createSkuBatch(input: Parameters<SkuBatchRepository["create"]>[0]): SkuBatchRecord { return this.skuBatches.create(input); }
+  public getSkuBatch(id: string): SkuBatchRecord | undefined { return this.skuBatches.get(id); }
+  public listSkuBatches(projectId: string): SkuBatchRecord[] { return this.skuBatches.list(projectId); }
+  public updateSkuBatch(...args: Parameters<SkuBatchRepository["update"]>): void { this.skuBatches.update(...args); }
+  public bindSkuJob(...args: Parameters<SkuBatchRepository["bind"]>): void { this.skuBatches.bind(...args); }
+
 
   // ---- library view ----
   public listLibraryItems(query?: Parameters<LibraryRepository["listLibraryItems"]>[0]): LibraryItemPage { return this.library.listLibraryItems(query); }

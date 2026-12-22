@@ -52,15 +52,19 @@ export class StoryboardRepository {
   public constructor(private readonly db: SqliteDatabase, private readonly projects: Pick<ProjectRepository, "getProject">) { }
 
   public getStoryboard(projectId: string): StoryboardRecord | undefined { const row = this.db.prepare("SELECT * FROM storyboards WHERE project_id=?").get(projectId); return row ? mapStoryboard(row as Row) : undefined; }
-  public saveStoryboard(projectId: string, campaignStyleLock: string, status: StoryboardRecord["status"], items: Array<Omit<StoryboardItemRecord, "id" | "projectId" | "storyboardVersion" | "createdAt" | "updatedAt" | "imageProviderId" | "imageModelId" | "imageResolution" | "imageAspectRatio"> & Partial<Pick<StoryboardItemRecord, "imageProviderId" | "imageModelId" | "imageResolution" | "imageAspectRatio">>>): StoryboardRecord {
+  public saveStoryboard(projectId: string, campaignStyleLock: string, status: StoryboardRecord["status"], items: Array<Omit<StoryboardItemRecord, "id" | "projectId" | "storyboardVersion" | "createdAt" | "updatedAt" | "imageProviderId" | "imageModelId" | "imageResolution" | "imageAspectRatio"> & Partial<Pick<StoryboardItemRecord, "imageProviderId" | "imageModelId" | "imageResolution" | "imageAspectRatio">>>, skuIds?: readonly string[]): StoryboardRecord {
     const project = this.projects.getProject(projectId);
     if (!project) throw new Error(`Project not found for storyboard ${projectId}`);
     const previous = this.getStoryboard(projectId);
     const lastItem = this.db.prepare("SELECT MAX(storyboard_version) AS version FROM storyboard_items WHERE project_id=?").get(projectId) as { version: number | null };
+    // SKU 行标识直接作为独立执行条目的主键，避免按排序位置回填时错配。
+    if (skuIds ? skuIds.length !== items.length || items.some((item) => item.assetType !== "sku-scene") : items.some((item) => item.assetType === "sku-scene")) {
+      throw new Error("SKU 条目必须由批次创建");
+    }
     const series = items.length > 0 && items.every((item) => Boolean(item.series));
     const storyboard: StoryboardRecord = { projectId, version: Math.max(previous?.version ?? 0, lastItem.version ?? 0) + 1, status, campaignStyleLock, createdAt: previous?.createdAt ?? now(), updatedAt: now() };
     const write = this.db.transaction(() => {
-      if (!series) this.db.prepare(`INSERT INTO storyboards (project_id,version,status,campaign_style_lock,created_at,updated_at) VALUES (@projectId,@version,@status,@campaignStyleLock,@createdAt,@updatedAt)
+      if (!series && !skuIds) this.db.prepare(`INSERT INTO storyboards (project_id,version,status,campaign_style_lock,created_at,updated_at) VALUES (@projectId,@version,@status,@campaignStyleLock,@createdAt,@updatedAt)
         ON CONFLICT(project_id) DO UPDATE SET version=excluded.version,status=excluded.status,campaign_style_lock=excluded.campaign_style_lock,updated_at=excluded.updated_at`).run(storyboard);
       const sortOffset = Number((this.db.prepare("SELECT COALESCE(MAX(sort_order), -1) AS value FROM storyboard_items WHERE project_id=?").get(projectId) as { value: number }).value) + 1;
       const insert = this.db.prepare(`INSERT INTO storyboard_items (id,project_id,storyboard_version,asset_type,display_name,shot_role,template_variant,candidate_count,image_provider_id,image_model_id,image_resolution,image_aspect_ratio,referenced_assets_json,mode,status,prompt_instruction,compiled_prompt,fact_claims_json,risk_flags_json,ecommerce_skill_recipe_ids_json,series_json,sort_order,created_at,updated_at)
@@ -72,7 +76,7 @@ export class StoryboardRepository {
         imageModelId: item.imageModelId ?? project.imageModelId,
         imageResolution: item.imageResolution ?? project.imageResolution,
         imageAspectRatio: item.imageAspectRatio ?? project.imageAspectRatio,
-        id: randomUUID(),
+        id: skuIds?.[index] ?? randomUUID(),
         projectId,
         storyboardVersion: storyboard.version,
         sortOrder: sortOffset + (item.sortOrder ?? index),
@@ -86,7 +90,7 @@ export class StoryboardRepository {
       }));
     }); write(); return storyboard;
   }
-  public listStoryboardItems(projectId: string): StoryboardItemRecord[] { return (this.db.prepare("SELECT * FROM storyboard_items WHERE project_id=? ORDER BY sort_order").all(projectId) as Row[]).map(mapStoryboardItem); }
+  public listStoryboardItems(projectId: string): StoryboardItemRecord[] { return (this.db.prepare("SELECT * FROM storyboard_items WHERE project_id=? AND asset_type <> 'sku-scene' ORDER BY sort_order").all(projectId) as Row[]).map(mapStoryboardItem); }
   public getStoryboardItem(id: string): StoryboardItemRecord | undefined { const row = this.db.prepare("SELECT * FROM storyboard_items WHERE id=?").get(id); return row ? mapStoryboardItem(row as Row) : undefined; }
   public deleteStoryboardItem(id: string): StoryboardItemRecord | undefined {
     const row = this.db.prepare("SELECT * FROM storyboard_items WHERE id=?").get(id);

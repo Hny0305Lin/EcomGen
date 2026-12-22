@@ -69,6 +69,50 @@ function storyboardItem(overrides: Partial<StoryboardItemInput> = {}): Storyboar
 }
 
 describe("EcomRepository", () => {
+  it("保存 SKU 批次的一行多真值图并维护批次与 SKU 状态", () => {
+    const database = openDatabase(":memory:");
+    try {
+      const repository = new EcomRepository(database);
+      const provider = seedProvider(repository);
+      const project = repository.createProject(makeProjectInput(provider, { name: "SKU 批次" }));
+      const productA = repository.createAsset({ projectId: project.id, role: "PRODUCT_TRUTH", storagePath: "assets/a.png", hash: "a", originalName: "blue-front.png", mimeType: "image/png", width: 100, height: 100 });
+      const productB = repository.createAsset({ projectId: project.id, role: "PRODUCT_TRUTH", storagePath: "assets/a-back.png", hash: "b", originalName: "blue-back.png", mimeType: "image/png", width: 100, height: 100 });
+      const scene = repository.createAsset({ projectId: project.id, role: "STYLE_REFERENCE", storagePath: "assets/scene.png", hash: "scene", originalName: "scene.png", mimeType: "image/png", width: 100, height: 100 });
+      const batch = repository.createSkuBatch({
+        id: "sku-batch-1", projectId: project.id, category: "PHONE", composition: "RECOMPOSE_SCENE", status: "PRECHECKED",
+        sceneDescription: "warm studio", sceneReferenceAssetIds: [scene.id], previewSkuId: null, previewConfirmed: false, imageResolution: "1K", imageAspectRatio: "AUTO", estimatedCost: { status: "UNKNOWN", imageCount: 1, unit: "provider-defined" },
+        preflight: { modelId: null, providerId: null, imageApiKind: null, limit: 3, assets: [] },
+        skus: [{ skuCode: "PHONE-BLUE", name: "蓝色手机", variant: "蓝色", assetIds: [productA.id, productB.id], storyboardItemId: null, status: "READY", error: null }],
+      });
+      expect(batch.skus[0]?.assetIds).toEqual([productA.id, productB.id]);
+      expect(repository.listSkuBatches(project.id)).toHaveLength(1);
+      const sku = batch.skus[0]!;
+      repository.updateSkuBatch(batch.id, { previewSkuId: sku.id });
+      repository.saveStoryboard(project.id, "scene", "CONFIRMED", [storyboardItem({ assetType: "sku-scene" })], [sku.id]);
+      expect(repository.getStoryboard(project.id)).toBeUndefined();
+      expect(repository.listStoryboardItems(project.id)).toHaveLength(0);
+      const job = repository.createJob({ id: "sku-job", type: "GENERATE", storyboardItemId: sku.id, projectId: project.id, input: { skuBatchId: batch.id }, status: "RUNNING" });
+      repository.bindSkuJob(sku.id, sku.id, job.id);
+      expect(repository.getSkuBatch(batch.id)).toMatchObject({ status: "RUNNING", previewSkuId: sku.id });
+      repository.recoverInterruptedJobs();
+      expect(repository.getSkuBatch(batch.id)?.status).toBe("QUEUED");
+      expect(repository.listPendingSeriesJobs().map((pending) => pending.id)).toContain(job.id);
+      repository.updateJob(job.id, { status: "RUNNING", providerTaskId: EXTERNAL_REQUEST_STARTED });
+      repository.recoverInterruptedJobs();
+      expect(repository.getSkuBatch(batch.id)).toMatchObject({ status: "FAILED", skus: [{ id: sku.id, retryable: false }] });
+      const saved = repository.createJob({ id: "saved-job", type: "GENERATE", storyboardItemId: sku.id, projectId: project.id,
+        input: { skuBatchId: batch.id }, status: "RUNNING", providerTaskId: EXTERNAL_REQUEST_STARTED });
+      repository.bindSkuJob(sku.id, sku.id, saved.id);
+      repository.createOutput({ projectId: project.id, storyboardItemId: sku.id, jobId: saved.id, candidateIndex: 1,
+        generationBatchId: batch.id, generationSnapshot: null, storagePath: "saved.png", hash: "saved" });
+      expect(repository.recoverInterruptedJobs()).toHaveLength(0);
+      expect(repository.getSkuBatch(batch.id)).toMatchObject({ status: "SUCCEEDED", skus: [{ jobId: saved.id, error: null }] });
+      expect(repository.getJob(job.id)?.status).toBe("FAILED");
+    } finally {
+      database.close();
+    }
+  });
+
   it("服装图库继承项目血缘，精确绑定所用模特且保留历史证据", () => {
     const database = openDatabase(":memory:");
     try {

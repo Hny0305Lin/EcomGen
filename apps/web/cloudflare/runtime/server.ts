@@ -7,18 +7,10 @@ import { createSuiteLoader, initializeDatabase } from './database.ts';
 import { createRouter } from './router.ts';
 import { EcomRepository,LocalAssetStore,SuiteCatalog,SecretBox,openDatabase } from '@ecomgen/core';
 import { queueKindForJobType } from '@ecomgen/jobs';
-import { PROVIDER_BASE_URL } from '@ecomgen/contracts';
+import { createStudioFetch } from './relay.mjs';
 import { get, set } from 'idb-keyval';
 
-const network = self.fetch.bind(self);
-self.fetch = async (input, init) => {
-  const request = new Request(input,init), url = new URL(request.url);
-  if (url.origin === location.origin && ['/sqlite3.wasm','/suites.bin','/resvg.wasm'].includes(url.pathname)) return network(request);
-  if (!url.href.startsWith(PROVIDER_BASE_URL+'/')) throw Error('当前部署只允许透明人中转站，请使用返回 base64 图片的模型');
-  const {method,headers,signal}=request;
-  headers.set('x-ecomgen','studio');
-  return network('/relay'+url.pathname,{method,headers,signal,redirect:'error',body:request.body ? await request.arrayBuffer() : undefined});
-};
+self.fetch = createStudioFetch(self.fetch.bind(self), location.origin);
 
 async function start() {
   postMessage({stage:'database'});

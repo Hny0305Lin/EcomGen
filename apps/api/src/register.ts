@@ -17,10 +17,12 @@ import { registerSuiteForgeRoutes } from "./routes/suiteForge.js";
 import { registerSuiteRoutes } from "./routes/suites.js";
 import { registerStoryboardRoutes } from "./routes/storyboard.js";
 import { registerUserTemplateRoutes } from "./routes/userTemplates.js";
+import { registerSkuBatchRoutes } from "./routes/skuBatches.js";
 
 export function registerApiRoutes(app: FastifyInstance, ctx: ApiContext): void {
   registerMetaRoutes(app, ctx);
   registerUserTemplateRoutes(app, ctx);
+  registerSkuBatchRoutes(app, ctx);
   registerSuiteRoutes(app, ctx);
   registerSuiteForgeRoutes(app, ctx);
   registerModelRoutes(app, ctx);

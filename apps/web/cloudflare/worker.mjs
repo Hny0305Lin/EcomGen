@@ -10,6 +10,20 @@ const headers = {
 const json = (body, status = 200) => Response.json(body, { status, headers });
 const error = (message, status) => json({ error: message }, status);
 
+// 成图 CDN 与模型 API 分离。只接收每次返回的 UUID 文件名，不允许自选主机、查询串或重定向。
+const imageRoute = /^[/]relay[/]oho-images[/]images[/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.](?:png|jpe?g|webp))$/i;
+
+async function downloadResult(filename) {
+  const result = await fetch('https://image.toumingren.xyz/oho-images/images/'+filename, {
+    method:'GET', redirect:'manual', headers:{Accept:'image/png,image/jpeg,image/webp'}
+  });
+  const type = result.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+  if (result.status !== 200 || !['image/png','image/jpeg','image/webp'].includes(type)) {
+    await result.body?.cancel();
+    return error('无法读取中转站成图，请在生图记录中核对',502);
+  }
+  return new Response(result.body,{headers:{...headers,'Content-Type':type}});
+}
 
 // 仅部署高熵邀请码的摘要。会话 Cookie 不包含模型密钥，退出后立即清除。
 async function validInvite(value) {
@@ -43,6 +57,8 @@ async function handle(request,env) {
   if (!await signedIn(request)) return read && (path==='/'||request.headers.get('Sec-Fetch-Mode')==='navigate') ? inviteScreen(false) : error('请刷新页面，重新输入邀请码。',403);
   if (path.startsWith('/relay/')) {
     if (request.headers.get('X-Ecomgen')!=='studio'||url.search) return error('不支持的请求',403);
+    const image = request.method === 'GET' && imageRoute.exec(path);
+    if (image) return downloadResult(image[1]);
     const endpoint=path.slice('/relay/v1'.length);
     if (!path.startsWith('/relay/v1/') || !(request.method==='GET' ? endpoint==='/models' : request.method==='POST' &&
         (/^\/(chat\/completions|responses|images\/(generations|edits|segmentation)|fal-ai\/sam-3\/image)$/.test(endpoint) ||

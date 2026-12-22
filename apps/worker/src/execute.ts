@@ -1,7 +1,7 @@
 import { DRESS_FORM_COLOR_MATCH_VIEW, dressFormShotFromAssetType } from "@ecomgen/contracts";
 import { nextPipelineStep, settlePipelineStep, startPipelineStep, type JobRecord } from "@ecomgen/core";
 import { enqueue, queueKindForJobType, type EcomJobPayload } from "@ecomgen/jobs";
-import { ProviderError } from "@ecomgen/providers";
+import { ImageDownloadError, ProviderError } from "@ecomgen/providers";
 import { JobCancelled, projectIdFor, startJobCancellation, type WorkerContext } from "./context.js";
 import { EXTERNAL_REQUEST_STARTED } from "@ecomgen/core";
 import { executeReferenceSeries } from "./job-reference-series.js";
@@ -22,6 +22,8 @@ import { executeExport } from "./job-export.js";
 export async function executeJob(ctx: WorkerContext, queueJob: { data: EcomJobPayload }): Promise<void> {
   const { repository, events } = ctx;
   const job = repository.getJob(queueJob.data.jobId); if (!job) throw new Error(`Database job is missing: ${queueJob.data.jobId}`);
+  // SKU 失败后只能由一次新的付费授权产生新任务，忽略同一队列任务的迟到投递。
+  if (job.input.skuBatchId && job.status !== "QUEUED") return;
   if (job.status === "CANCELLED" || job.status === "SUCCEEDED" || (job.status === "FAILED" && !job.retryable) || job.cancelRequested) return;
   await ctx.updateJob(job, { status: "RUNNING", progress: 5, error: null });
   const cancellation = startJobCancellation(repository, job);
@@ -71,10 +73,18 @@ export async function executeJob(ctx: WorkerContext, queueJob: { data: EcomJobPa
       }
     }
     const paidState = repository.getJob(job.id)?.providerTaskId;
-    const unknown = Boolean(job.input.series || job.input.referenceSeries) && paidState === EXTERNAL_REQUEST_STARTED
+    const downloadFailed = error instanceof ImageDownloadError;
+    const unknown = !downloadFailed && Boolean(job.input.series || job.input.referenceSeries || job.input.skuBatchId) && paidState === EXTERNAL_REQUEST_STARTED
       && (!(error instanceof ProviderError) || error.status >= 500 || error.status === 408);
     restoreGenerationItem(ctx, job);
-    await ctx.updateJob(job, { status: "FAILED", progress: 100, providerTaskId: null, ...(unknown ? { retryable: false } : {}), error: { message: unknown ? `外部 Provider 请求结果未知，已停止重试以避免重复计费。${message}` : message, providerStatus: error instanceof ProviderError ? error.status : undefined } });
+    await ctx.updateJob(job, {
+      status: "FAILED", progress: 100, providerTaskId: null,
+      ...(unknown || downloadFailed ? { retryable: false } : {}),
+      error: {
+        message: unknown ? `外部 Provider 请求结果未知，已停止重试以避免重复计费。${message}` : message,
+        providerStatus: error instanceof ProviderError ? error.status : undefined,
+      },
+    });
     settlePipelineStep(repository, job.id, "FAILED", { message });
     throw error;
   } finally {
@@ -85,7 +95,7 @@ export async function executeJob(ctx: WorkerContext, queueJob: { data: EcomJobPa
 function restoreGenerationItem({ repository }: WorkerContext, job: JobRecord): void {
   if (job.type !== "GENERATE" || !job.storyboardItemId) return;
   const projectId = projectIdFor(job);
-  if (!job.input.series) {
+  if (!job.input.series && !job.input.skuBatchId) {
     const item = repository.getStoryboardItem(job.storyboardItemId);
     if (item?.status !== "GENERATING" || dressFormShotFromAssetType(item.assetType)?.view !== DRESS_FORM_COLOR_MATCH_VIEW) return;
     if (repository.listJobs(projectId).some((other) => other.id !== job.id && other.type === "GENERATE" && other.storyboardItemId === item.id && (other.status === "QUEUED" || other.status === "RUNNING"))) return;

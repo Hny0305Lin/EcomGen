@@ -10,9 +10,17 @@ export function stringEnumSchema<T extends string>(values: readonly T[], id: str
   return Type.Union(values.map((value) => Type.Literal(value)), { $id: id });
 }
 
-export const PLATFORM_TARGETS = ["TAOBAO", "JD", "PDD", "DOUYIN", "AMAZON", "SHOPIFY"] as const;
-export const PlatformTarget = Type.Enum({ TAOBAO: "TAOBAO", JD: "JD", PDD: "PDD", DOUYIN: "DOUYIN", AMAZON: "AMAZON", SHOPIFY: "SHOPIFY" }, { $id: "#/components/schemas/PlatformTarget" });
-export const TargetMarket = Type.Enum({ CHINA_MAINLAND: "CHINA_MAINLAND", HONG_KONG: "HONG_KONG", MACAU: "MACAU", TAIWAN: "TAIWAN", UNITED_STATES: "UNITED_STATES", UNITED_KINGDOM: "UNITED_KINGDOM", GERMANY: "GERMANY", FRANCE: "FRANCE", ITALY: "ITALY", SPAIN: "SPAIN", JAPAN: "JAPAN", SOUTH_KOREA: "SOUTH_KOREA" }, { $id: "#/components/schemas/TargetMarket" });
+export const PLATFORM_TARGETS = [
+  "TAOBAO", "JD", "PDD", "DOUYIN", "AMAZON", "SHOPIFY",
+  "ALIEXPRESS", "TIKTOK_SHOP", "SHOPEE", "OZON", "TEMU",
+] as const;
+export const PlatformTarget = stringEnumSchema(PLATFORM_TARGETS, "#/components/schemas/PlatformTarget");
+export const TARGET_MARKETS = [
+  "CHINA_MAINLAND", "HONG_KONG", "MACAU", "TAIWAN", "UNITED_STATES", "UNITED_KINGDOM",
+  "GERMANY", "FRANCE", "ITALY", "SPAIN", "JAPAN", "SOUTH_KOREA",
+  "RUSSIA", "PHILIPPINES", "BRAZIL", "MEXICO",
+] as const;
+export const TargetMarket = stringEnumSchema(TARGET_MARKETS, "#/components/schemas/TargetMarket");
 export const StoryboardMode = Type.Enum({ CREATIVE: "CREATIVE", PIXEL_PROTECTED: "PIXEL_PROTECTED" }, { $id: "#/components/schemas/StoryboardMode" });
 /** 分镜最终生图提示词（promptInstruction）的书写语种；与文案语种（copyLanguage）相互独立。 */
 export const PromptLanguage = Type.Enum({ CHINESE: "CHINESE", ENGLISH: "ENGLISH" }, { $id: "#/components/schemas/PromptLanguage" });

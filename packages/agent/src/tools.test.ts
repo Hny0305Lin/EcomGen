@@ -38,11 +38,17 @@ describe("Pi planning business tools", () => {
     });
   });
 
-  it("derives the market language only when the user did not select one", async () => {
-    const tool = createPlanningTools({ platformTargets: [], targetMarket: "TAIWAN", copyLanguage: null, productCategory: "消费电子" })[1];
+  it.each([
+    ["TAIWAN", "zh-Hant"],
+    ["RUSSIA", "ru-RU"],
+    ["PHILIPPINES", "en-PH"],
+    ["BRAZIL", "pt-BR"],
+    ["MEXICO", "es-MX"],
+  ] as const)("derives the language for %s only when the user did not select one", async (targetMarket, language) => {
+    const tool = createPlanningTools({ platformTargets: [], targetMarket, copyLanguage: null, productCategory: "消费电子" })[1];
     const result = await tool.execute("call-market", {});
     const guidance = result.details as { market: { id: string; visualDirection?: unknown }; effectiveCopyLanguage: string; copyLanguageSource: string; product: { family: string | null } };
-    expect(guidance).toMatchObject({ effectiveCopyLanguage: "zh-Hant", copyLanguageSource: "market-default" });
+    expect(guidance).toMatchObject({ market: { id: targetMarket }, effectiveCopyLanguage: language, copyLanguageSource: "market-default" });
     expect(guidance.market).not.toHaveProperty("visualDirection");
     expect(guidance.product).toMatchObject({ family: "electronics" });
   });

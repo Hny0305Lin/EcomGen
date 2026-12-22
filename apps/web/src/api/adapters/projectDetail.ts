@@ -1,4 +1,4 @@
-import { DRESS_FORM_COLOR_MATCH_VIEW, dressFormColorMatchProp, dressFormShotFromAssetType, isSegmentationProtocol, updateDressFormColorMatchTitle } from "@ecomgen/contracts";
+import { DRESS_FORM_COLOR_MATCH_VIEW, PLATFORM_TARGETS, TARGET_MARKETS, dressFormColorMatchProp, dressFormShotFromAssetType, isSegmentationProtocol, updateDressFormColorMatchTitle } from "@ecomgen/contracts";
 import { updateDressFormColorMatchPrompt } from "@ecomgen/ecom-skill";
 
 import { assetPreviewUrl, outputPreviewUrl } from "../../lib/assetUrl";
@@ -19,6 +19,7 @@ export type Storyboard = components["schemas"]["Storyboard"];
 export type StoryboardItem = components["schemas"]["StoryboardItem"];
 export type StoryboardShotRole = NonNullable<StoryboardItem["shotRole"]>;
 export type Output = components["schemas"]["Output"];
+export type SkuBatch = components["schemas"]["SkuBatch"];
 // GENERATE 任务由 API 按 storyboard item 逐个创建，仓储记录直接序列化出 storyboardItemId
 // （契约 Job schema 未声明该字段）；前端用它把失败任务关联回分镜展示
 export type Job = components["schemas"]["Job"] & { storyboardItemId?: string | null };
@@ -52,10 +53,6 @@ const ASSET_ROLES = new Set<AssetRole>([
 ]);
 
 const RESOLUTIONS = new Set<ImageResolution>(["1K", "2K", "4K"]);
-const TARGET_MARKETS = new Set<Exclude<TargetMarket, null>>([
-  "CHINA_MAINLAND", "HONG_KONG", "MACAU", "TAIWAN", "UNITED_STATES", "UNITED_KINGDOM",
-  "GERMANY", "FRANCE", "ITALY", "SPAIN", "JAPAN", "SOUTH_KOREA",
-]);
 const ASPECTS = new Set<ImageAspectRatio>(["AUTO", "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]);
 const SHOT_ROLES = new Set<StoryboardShotRole>(["HERO", "PAIN_POINT", "COMPARISON", "SCENE", "DETAIL", "TRUST", "VARIANT", "CTA"]);
 
@@ -149,6 +146,18 @@ function adaptOutput(raw: unknown): Output | null {
       dressFormColorMatchProp: dressFormColorMatchProp(raw.generationSnapshot.dressFormColorMatchProp)?.id,
       ecommerceSkillRecipeIds: asStringArray(raw.generationSnapshot.ecommerceSkillRecipeIds),
       series: isRecord(raw.generationSnapshot.series) ? raw.generationSnapshot.series as NonNullable<Output["generationSnapshot"]>["series"] : undefined,
+      skuBatchId: asString(raw.generationSnapshot.skuBatchId),
+      skuId: asString(raw.generationSnapshot.skuId),
+      skuCode: asString(raw.generationSnapshot.skuCode),
+      quality: asString(raw.generationSnapshot.quality) as NonNullable<Output["generationSnapshot"]>["quality"],
+      outputFormat: asString(raw.generationSnapshot.outputFormat) as NonNullable<Output["generationSnapshot"]>["outputFormat"],
+      inputFidelity: asString(raw.generationSnapshot.inputFidelity) as NonNullable<Output["generationSnapshot"]>["inputFidelity"],
+      skuName: asString(raw.generationSnapshot.skuName),
+      skuVariant: asString(raw.generationSnapshot.skuVariant),
+      skuScene: isRecord(raw.generationSnapshot.skuScene) ? raw.generationSnapshot.skuScene as NonNullable<Output["generationSnapshot"]>["skuScene"] : undefined,
+      inputAssets: Array.isArray(raw.generationSnapshot.inputAssets) ? raw.generationSnapshot.inputAssets.filter(isRecord).map((asset) => ({
+        id: String(asset.id), name: String(asset.name), role: String(asset.role), hash: String(asset.hash),
+      })) : undefined,
     }
     : null;
   return {
@@ -244,6 +253,7 @@ export function adaptJob(raw: unknown): Job | null {
     progress,
     retryable: raw.retryable === true,
     storyboardItemId: asString(raw.storyboardItemId) ?? null,
+    skuBatchId: asString(raw.skuBatchId),
     referenceSeries: raw.referenceSeries === true,
     createdAt,
     updatedAt: asString(raw.updatedAt),
@@ -327,7 +337,7 @@ function adaptProjectCore(raw: Record<string, unknown>): Project | null {
   const createdAt = asString(raw.createdAt);
   const updatedAt = asString(raw.updatedAt);
   const platforms = Array.isArray(raw.platformTargets)
-    ? raw.platformTargets.filter((item): item is Project["platformTargets"][number] => item === "TAOBAO" || item === "JD" || item === "PDD" || item === "DOUYIN" || item === "AMAZON" || item === "SHOPIFY")
+    ? raw.platformTargets.filter((item): item is Project["platformTargets"][number] => PLATFORM_TARGETS.includes(item))
     : [];
   // Provider 可被删除并置空引用：模型四元组为 null 不应导致整个项目解析失败，
   // 页面据此展示"待重新选择模型"并在生成入口拦截
@@ -348,7 +358,7 @@ function adaptProjectCore(raw: Record<string, unknown>): Project | null {
     id,
     name,
     platformTargets: platforms,
-    targetMarket: TARGET_MARKETS.has(raw.targetMarket as Exclude<TargetMarket, null>) ? raw.targetMarket as Exclude<TargetMarket, null> : null,
+    targetMarket: TARGET_MARKETS.find((market) => market === raw.targetMarket) ?? null,
     copyLanguage: asString(raw.copyLanguage) ?? null,
     promptLanguage: raw.promptLanguage === "ENGLISH" ? "ENGLISH" : "CHINESE",
     reasoningProviderId,

@@ -447,6 +447,79 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{projectId}/sku-batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        get: operations["listSkuBatches"];
+        put?: never;
+        post: operations["createSkuBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sku-batches/{batchId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batchId: string;
+            };
+            cookie?: never;
+        };
+        get: operations["getSkuBatch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sku-batches/{batchId}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batchId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["confirmSkuBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sku-batches/{batchId}/skus/{skuId}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batchId: string;
+                skuId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["retrySkuBatchSku"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{projectId}/planning-config-snapshots": {
         parameters: {
             query?: never;
@@ -1788,6 +1861,99 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        SkuBatch: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            projectId: string;
+            category: components["schemas"]["SkuBatchCategory"];
+            composition: components["schemas"]["SkuBatchComposition"];
+            status: components["schemas"]["SkuBatchStatus"];
+            sceneDescription: string;
+            sceneReferenceAssetIds: string[];
+            previewSkuId: string | null;
+            previewConfirmed: boolean;
+            imageResolution: components["schemas"]["ImageResolution"];
+            imageAspectRatio: components["schemas"]["ImageAspectRatio"];
+            preflight: {
+                modelId: string | null;
+                providerId: string | null;
+                imageApiKind: string | null;
+                limit: number;
+                assets: {
+                    /** Format: uuid */
+                    id: string;
+                    name: string;
+                    hash: string;
+                    role: string;
+                }[];
+            };
+            estimatedCost: {
+                /** @constant */
+                status: "UNKNOWN";
+                imageCount: number;
+                /** @constant */
+                unit: "provider-defined";
+            };
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            skus: components["schemas"]["SkuBatchSku"][];
+        };
+        SkuBatchSku: {
+            jobId: string | null;
+            progress: number;
+            retryable: boolean;
+            /** Format: uuid */
+            id: string;
+            skuCode: string;
+            name: string;
+            variant: string | null;
+            assetIds: string[];
+            storyboardItemId: string | null;
+            /** @enum {string} */
+            status: "READY" | "BLOCKED" | "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
+            error: string | null;
+        };
+        /** @enum {string} */
+        SkuBatchCategory: "PHONE" | "APPAREL";
+        /** @enum {string} */
+        SkuBatchComposition: "PRESERVE_COMPOSITION" | "RECOMPOSE_SCENE";
+        /** @enum {string} */
+        SkuBatchStatus: "DRAFT" | "PRECHECKED" | "QUEUED" | "RUNNING" | "AWAITING_CONFIRMATION" | "PARTIAL" | "SUCCEEDED" | "FAILED";
+        CreateSkuBatchInput: {
+            category: components["schemas"]["SkuBatchCategory"];
+            composition?: components["schemas"]["SkuBatchComposition"];
+            /** @description 可为空，但必须与 sceneReferenceAssetIds 至少提供一种共同场景来源 */
+            sceneDescription: string;
+            sceneReferenceAssetIds?: string[];
+            previewSkuCode?: string;
+            imageResolution?: components["schemas"]["ImageResolution"];
+            imageAspectRatio?: components["schemas"]["ImageAspectRatio"];
+            skus: {
+                /** @description 选填，留空时按行自动编号并避开本批次已有编号 */
+                skuCode?: string;
+                name: string;
+                variant?: string;
+                assetIds: string[];
+            }[];
+        };
+        ConfirmSkuBatchInput: {
+            /** @enum {string} */
+            action: "PREVIEW" | "DIRECT" | "REMAINING";
+            /** @constant */
+            authorizeCharges: true;
+            imageCount: number;
+            /** Format: uuid */
+            previewJobId?: string;
+        };
+        RetrySkuBatchInput: {
+            /** @constant */
+            authorizeCharges: true;
+            /** Format: uuid */
+            previousJobId: string;
+        };
         ReferenceSeriesInput: {
             sources: {
                 /** Format: uuid */
@@ -1910,9 +2076,9 @@ export interface components {
         /** @enum {string} */
         GalleryView: "MODEL" | "MANNEQUIN" | "ANGLES" | "DETAIL" | "OTHER";
         /** @enum {string} */
-        PlatformTarget: "TAOBAO" | "JD" | "PDD" | "DOUYIN" | "AMAZON" | "SHOPIFY";
+        PlatformTarget: "TAOBAO" | "JD" | "PDD" | "DOUYIN" | "AMAZON" | "SHOPIFY" | "ALIEXPRESS" | "TIKTOK_SHOP" | "SHOPEE" | "OZON" | "TEMU";
         /** @enum {string} */
-        TargetMarket: "CHINA_MAINLAND" | "HONG_KONG" | "MACAU" | "TAIWAN" | "UNITED_STATES" | "UNITED_KINGDOM" | "GERMANY" | "FRANCE" | "ITALY" | "SPAIN" | "JAPAN" | "SOUTH_KOREA";
+        TargetMarket: "CHINA_MAINLAND" | "HONG_KONG" | "MACAU" | "TAIWAN" | "UNITED_STATES" | "UNITED_KINGDOM" | "GERMANY" | "FRANCE" | "ITALY" | "SPAIN" | "JAPAN" | "SOUTH_KOREA" | "RUSSIA" | "PHILIPPINES" | "BRAZIL" | "MEXICO";
         /** @enum {string} */
         StoryboardMode: "CREATIVE" | "PIXEL_PROTECTED";
         /** @enum {string} */
@@ -2044,7 +2210,7 @@ export interface components {
             /** @description 数组顺序即长图拼接顺序（用户可在导出时调整）；缺省时按分镜顺序拼接。 */
             outputIds?: string[];
             filenamePrefix?: string;
-            platformTargets?: ("TAOBAO" | "JD" | "PDD" | "DOUYIN" | "AMAZON" | "SHOPIFY")[];
+            platformTargets?: components["schemas"]["PlatformTarget"][];
             /** @description 携带时导出额外包含长图与可选切片。 */
             longImage?: components["schemas"]["LongImageExportConfig"];
         };
@@ -2078,8 +2244,8 @@ export interface components {
             brandGuidelines?: {
                 [key: string]: unknown;
             };
-            platformTargets?: ("TAOBAO" | "JD" | "PDD" | "DOUYIN" | "AMAZON" | "SHOPIFY")[];
-            targetMarket?: "CHINA_MAINLAND" | "HONG_KONG" | "MACAU" | "TAIWAN" | "UNITED_STATES" | "UNITED_KINGDOM" | "GERMANY" | "FRANCE" | "ITALY" | "SPAIN" | "JAPAN" | "SOUTH_KOREA" | null;
+            platformTargets?: components["schemas"]["PlatformTarget"][];
+            targetMarket?: components["schemas"]["TargetMarket"] | null;
             copyLanguage?: string | null;
             /** @description Language of the final image-generation prompts produced by planning; defaults to CHINESE. */
             promptLanguage?: components["schemas"]["PromptLanguage"];
@@ -2339,6 +2505,8 @@ export interface components {
             webResearchAvailable: boolean;
         };
         Job: {
+            /** Format: uuid */
+            skuBatchId?: string;
             referenceSeries?: boolean;
             /** Format: uuid */
             id: string;
@@ -2528,6 +2696,27 @@ export interface components {
                 candidateIndex?: number;
                 revision?: string;
                 compiledPrompt?: string;
+                /** Format: uuid */
+                skuBatchId?: string;
+                /** Format: uuid */
+                skuId?: string;
+                skuCode?: string;
+                /** @enum {string} */
+                inputFidelity?: "low" | "high";
+                skuName?: string;
+                skuVariant?: string | null;
+                skuScene?: {
+                    category: string;
+                    composition: string;
+                    description: string;
+                    referenceIds: string[];
+                };
+                inputAssets?: {
+                    id: string;
+                    name: string;
+                    role: string;
+                    hash: string;
+                }[];
                 /**
                  * @description 本次下发给生图服务的人台陈列道具。
                  * @enum {string}
@@ -2573,8 +2762,8 @@ export interface components {
             brandGuidelines?: {
                 [key: string]: unknown;
             };
-            platformTargets: ("TAOBAO" | "JD" | "PDD" | "DOUYIN" | "AMAZON" | "SHOPIFY")[];
-            targetMarket: "CHINA_MAINLAND" | "HONG_KONG" | "MACAU" | "TAIWAN" | "UNITED_STATES" | "UNITED_KINGDOM" | "GERMANY" | "FRANCE" | "ITALY" | "SPAIN" | "JAPAN" | "SOUTH_KOREA" | null;
+            platformTargets: components["schemas"]["PlatformTarget"][];
+            targetMarket: components["schemas"]["TargetMarket"] | null;
             copyLanguage: string | null;
             /** @description Language of the final image-generation prompts produced by planning. */
             promptLanguage: components["schemas"]["PromptLanguage"];
@@ -2754,8 +2943,8 @@ export interface components {
             brandGuidelines?: {
                 [key: string]: unknown;
             };
-            platformTargets?: ("TAOBAO" | "JD" | "PDD" | "DOUYIN" | "AMAZON" | "SHOPIFY")[];
-            targetMarket?: "CHINA_MAINLAND" | "HONG_KONG" | "MACAU" | "TAIWAN" | "UNITED_STATES" | "UNITED_KINGDOM" | "GERMANY" | "FRANCE" | "ITALY" | "SPAIN" | "JAPAN" | "SOUTH_KOREA" | null;
+            platformTargets?: components["schemas"]["PlatformTarget"][];
+            targetMarket?: components["schemas"]["TargetMarket"] | null;
             copyLanguage?: string | null;
             promptLanguage?: components["schemas"]["PromptLanguage"];
             reasoningModel?: components["schemas"]["ModelRef"];
@@ -4892,6 +5081,140 @@ export interface operations {
                 };
             };
             422: components["responses"]["CapabilityUnsupported"];
+        };
+    };
+    listSkuBatches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SKU scene batches for a project. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["SkuBatch"][];
+                    };
+                };
+            };
+        };
+    };
+    createSkuBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSkuBatchInput"];
+            };
+        };
+        responses: {
+            /** @description SKU batch created and prechecked. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        batch: components["schemas"]["SkuBatch"];
+                        warnings: string[];
+                    };
+                };
+            };
+        };
+    };
+    getSkuBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SKU batch detail. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkuBatch"];
+                };
+            };
+        };
+    };
+    confirmSkuBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmSkuBatchInput"];
+            };
+        };
+        responses: {
+            /** @description SKU batch generation queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        batch: components["schemas"]["SkuBatch"];
+                        jobs: components["schemas"]["Job"][];
+                    };
+                };
+            };
+        };
+    };
+    retrySkuBatchSku: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batchId: string;
+                skuId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetrySkuBatchInput"];
+            };
+        };
+        responses: {
+            /** @description SKU retry queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        job: components["schemas"]["Job"];
+                        batch: components["schemas"]["SkuBatch"];
+                    };
+                };
+            };
         };
     };
     listPlanningConfigSnapshots: {

@@ -1,4 +1,4 @@
-import { SEGMENTATION_PROTOCOLS } from "@ecomgen/contracts";
+import { PLATFORM_TARGETS, SEGMENTATION_PROTOCOLS } from "@ecomgen/contracts";
 import { describe, expect, it } from "vitest";
 
 import { adaptAsset, adaptExport, adaptExportJobBundle, adaptProject, adaptProjectDetail, adaptStoryboardBundle, exportDownloadUrl } from "./projectDetail";
@@ -92,6 +92,11 @@ describe("adapters", () => {
     expect(detail.assets[0]?.kind).toBe("PRODUCT");
     expect(detail.storyboard).toBeNull();
     expect(detail.cover).toEqual({ productAssetId: null, coverOutputId: null, previewOutputIds: [], outputCount: 0 });
+  });
+
+  it.each(PLATFORM_TARGETS)("项目回显保留有效目标平台 %s，过滤未知值", (platform) => {
+    const project = adaptProject(projectPayload({ platformTargets: [platform, "UNKNOWN"] }));
+    expect(project?.platformTargets).toEqual([platform]);
   });
 
   it("分割模型引用协议未知时置空，避免面板回显脏数据", () => {

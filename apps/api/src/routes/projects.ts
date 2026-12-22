@@ -25,6 +25,7 @@ import {
   MODEL_HERITAGES,
   MODEL_STATURES,
   PLATFORM_TARGETS,
+  TARGET_MARKETS,
   FIXED_STORYBOARD_SHOTS,
   MIN_DRESS_FORM_SHOTS,
 } from "@ecomgen/contracts";
@@ -86,7 +87,7 @@ function platformTargetsValue(value: unknown): PlatformTarget[] {
 
 function targetMarketValue(value: unknown): TargetMarket | null {
   if (value === undefined || value === null || value === "") return null;
-  return enumValue<TargetMarket>(value, ["CHINA_MAINLAND", "HONG_KONG", "MACAU", "TAIWAN", "UNITED_STATES", "UNITED_KINGDOM", "GERMANY", "FRANCE", "ITALY", "SPAIN", "JAPAN", "SOUTH_KOREA"], "targetMarket");
+  return enumValue<TargetMarket>(value, TARGET_MARKETS, "targetMarket");
 }
 
 function copyLanguageValue(value: unknown): string | null {

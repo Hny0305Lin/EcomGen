@@ -10,20 +10,27 @@ export interface UploadAssetInput {
   projectId: string;
   file: File;
   kind: UserAssetKind;
+  layout?: boolean;
 }
 
 export function useUploadAsset() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ projectId, file, kind }: UploadAssetInput) => {
+    mutationFn: async ({ projectId, file, kind, layout }: UploadAssetInput) => {
       const raw = await unwrap(
         api.POST("/projects/{projectId}/assets", {
           params: { path: { projectId } },
           body: {
             file: file as unknown as string,
-            kind,
+            ...(layout ? { role: "LAYOUT_REFERENCE" as const } : { kind }),
           },
           bodySerializer(body) {
+            if (body.role) {
+              const form = new FormData();
+              form.append("role", body.role);
+              form.append("file", file);
+              return form;
+            }
             return serializeAssetForm({ file, kind: body.kind ?? kind });
           },
         }),

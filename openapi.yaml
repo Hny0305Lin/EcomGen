@@ -749,6 +749,137 @@ paths:
                 $ref: "#/components/schemas/Job"
         "422":
           $ref: "#/components/responses/CapabilityUnsupported"
+  /projects/{projectId}/sku-batches:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      operationId: listSkuBatches
+      responses:
+        "200":
+          description: SKU scene batches for a project.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/SkuBatch"
+                required:
+                  - items
+    post:
+      operationId: createSkuBatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateSkuBatchInput"
+      responses:
+        "201":
+          description: SKU batch created and prechecked.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  batch:
+                    $ref: "#/components/schemas/SkuBatch"
+                  warnings:
+                    type: array
+                    items:
+                      type: string
+                required:
+                  - batch
+                  - warnings
+  /sku-batches/{batchId}:
+    parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getSkuBatch
+      responses:
+        "200":
+          description: SKU batch detail.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkuBatch"
+  /sku-batches/{batchId}/confirm:
+    parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: confirmSkuBatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConfirmSkuBatchInput"
+      responses:
+        "202":
+          description: SKU batch generation queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  batch:
+                    $ref: "#/components/schemas/SkuBatch"
+                  jobs:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Job"
+                required:
+                  - batch
+                  - jobs
+  /sku-batches/{batchId}/skus/{skuId}/retry:
+    parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: skuId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: retrySkuBatchSku
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RetrySkuBatchInput"
+      responses:
+        "202":
+          description: SKU retry queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job:
+                    $ref: "#/components/schemas/Job"
+                  batch:
+                    $ref: "#/components/schemas/SkuBatch"
+                required:
+                  - job
+                  - batch
   /projects/{projectId}/planning-config-snapshots:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -2502,6 +2633,309 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
   schemas:
+    SkuBatch:
+      type: object
+      required:
+        - id
+        - projectId
+        - category
+        - composition
+        - status
+        - sceneDescription
+        - sceneReferenceAssetIds
+        - previewSkuId
+        - previewConfirmed
+        - imageResolution
+        - imageAspectRatio
+        - preflight
+        - estimatedCost
+        - createdAt
+        - updatedAt
+        - skus
+      properties:
+        id:
+          format: uuid
+          type: string
+        projectId:
+          format: uuid
+          type: string
+        category:
+          $ref: "#/components/schemas/SkuBatchCategory"
+        composition:
+          $ref: "#/components/schemas/SkuBatchComposition"
+        status:
+          $ref: "#/components/schemas/SkuBatchStatus"
+        sceneDescription:
+          maxLength: 4000
+          type: string
+        sceneReferenceAssetIds:
+          maxItems: 6
+          type: array
+          items:
+            format: uuid
+            type: string
+        previewSkuId:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: "null"
+        previewConfirmed:
+          type: boolean
+        imageResolution:
+          $ref: "#/components/schemas/ImageResolution"
+        imageAspectRatio:
+          $ref: "#/components/schemas/ImageAspectRatio"
+        preflight:
+          type: object
+          required:
+            - modelId
+            - providerId
+            - imageApiKind
+            - limit
+            - assets
+          properties:
+            modelId:
+              anyOf:
+                - type: string
+                - type: "null"
+            providerId:
+              anyOf:
+                - type: string
+                - type: "null"
+            imageApiKind:
+              anyOf:
+                - type: string
+                - type: "null"
+            limit:
+              type: integer
+            assets:
+              type: array
+              items:
+                type: object
+                required:
+                  - id
+                  - name
+                  - hash
+                  - role
+                properties:
+                  id:
+                    format: uuid
+                    type: string
+                  name:
+                    type: string
+                  hash:
+                    type: string
+                  role:
+                    type: string
+        estimatedCost:
+          type: object
+          required:
+            - status
+            - imageCount
+            - unit
+          properties:
+            status:
+              const: UNKNOWN
+              type: string
+            imageCount:
+              type: integer
+            unit:
+              const: provider-defined
+              type: string
+        createdAt:
+          format: date-time
+          type: string
+        updatedAt:
+          format: date-time
+          type: string
+        skus:
+          type: array
+          items:
+            $ref: "#/components/schemas/SkuBatchSku"
+    SkuBatchSku:
+      type: object
+      required:
+        - jobId
+        - progress
+        - retryable
+        - id
+        - skuCode
+        - name
+        - variant
+        - assetIds
+        - storyboardItemId
+        - status
+        - error
+      properties:
+        jobId:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: "null"
+        progress:
+          type: number
+        retryable:
+          type: boolean
+        id:
+          format: uuid
+          type: string
+        skuCode:
+          minLength: 1
+          maxLength: 100
+          type: string
+        name:
+          minLength: 1
+          maxLength: 160
+          type: string
+        variant:
+          anyOf:
+            - maxLength: 300
+              type: string
+            - type: "null"
+        assetIds:
+          minItems: 1
+          maxItems: 6
+          type: array
+          items:
+            format: uuid
+            type: string
+        storyboardItemId:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: "null"
+        status:
+          type: string
+          enum:
+            - READY
+            - BLOCKED
+            - QUEUED
+            - RUNNING
+            - SUCCEEDED
+            - FAILED
+            - CANCELLED
+        error:
+          anyOf:
+            - type: string
+            - type: "null"
+    SkuBatchCategory:
+      type: string
+      enum:
+        - PHONE
+        - APPAREL
+    SkuBatchComposition:
+      type: string
+      enum:
+        - PRESERVE_COMPOSITION
+        - RECOMPOSE_SCENE
+    SkuBatchStatus:
+      type: string
+      enum:
+        - DRAFT
+        - PRECHECKED
+        - QUEUED
+        - RUNNING
+        - AWAITING_CONFIRMATION
+        - PARTIAL
+        - SUCCEEDED
+        - FAILED
+    CreateSkuBatchInput:
+      additionalProperties: false
+      type: object
+      required:
+        - category
+        - sceneDescription
+        - skus
+      properties:
+        category:
+          $ref: "#/components/schemas/SkuBatchCategory"
+        composition:
+          $ref: "#/components/schemas/SkuBatchComposition"
+        sceneDescription:
+          maxLength: 4000
+          description: 可为空，但必须与 sceneReferenceAssetIds 至少提供一种共同场景来源
+          type: string
+        sceneReferenceAssetIds:
+          maxItems: 6
+          uniqueItems: true
+          type: array
+          items:
+            format: uuid
+            type: string
+        previewSkuCode:
+          minLength: 1
+          maxLength: 100
+          type: string
+        imageResolution:
+          $ref: "#/components/schemas/ImageResolution"
+        imageAspectRatio:
+          $ref: "#/components/schemas/ImageAspectRatio"
+        skus:
+          minItems: 1
+          maxItems: 100
+          type: array
+          items:
+            type: object
+            required:
+              - name
+              - assetIds
+            properties:
+              skuCode:
+                maxLength: 100
+                description: 选填，留空时按行自动编号并避开本批次已有编号
+                type: string
+              name:
+                minLength: 1
+                maxLength: 160
+                type: string
+              variant:
+                maxLength: 300
+                type: string
+              assetIds:
+                minItems: 1
+                maxItems: 6
+                uniqueItems: true
+                type: array
+                items:
+                  format: uuid
+                  type: string
+    ConfirmSkuBatchInput:
+      additionalProperties: false
+      type: object
+      required:
+        - action
+        - authorizeCharges
+        - imageCount
+      properties:
+        action:
+          type: string
+          enum:
+            - PREVIEW
+            - DIRECT
+            - REMAINING
+        authorizeCharges:
+          const: true
+          type: boolean
+        imageCount:
+          minimum: 1
+          maximum: 100
+          type: integer
+        previewJobId:
+          format: uuid
+          type: string
+    RetrySkuBatchInput:
+      additionalProperties: false
+      type: object
+      required:
+        - authorizeCharges
+        - previousJobId
+      properties:
+        authorizeCharges:
+          const: true
+          type: boolean
+        previousJobId:
+          format: uuid
+          type: string
     ReferenceSeriesInput:
       type: object
       required:
@@ -2902,6 +3336,11 @@ components:
         - DOUYIN
         - AMAZON
         - SHOPIFY
+        - ALIEXPRESS
+        - TIKTOK_SHOP
+        - SHOPEE
+        - OZON
+        - TEMU
     TargetMarket:
       type: string
       enum:
@@ -2917,6 +3356,10 @@ components:
         - SPAIN
         - JAPAN
         - SOUTH_KOREA
+        - RUSSIA
+        - PHILIPPINES
+        - BRAZIL
+        - MEXICO
     StoryboardMode:
       type: string
       enum:
@@ -3344,14 +3787,7 @@ components:
         platformTargets:
           type: array
           items:
-            type: string
-            enum:
-              - TAOBAO
-              - JD
-              - PDD
-              - DOUYIN
-              - AMAZON
-              - SHOPIFY
+            $ref: "#/components/schemas/PlatformTarget"
         longImage:
           description: 携带时导出额外包含长图与可选切片。
           $ref: "#/components/schemas/LongImageExportConfig"
@@ -3453,40 +3889,10 @@ components:
           maxItems: 1
           type: array
           items:
-            type: string
-            enum:
-              - TAOBAO
-              - JD
-              - PDD
-              - DOUYIN
-              - AMAZON
-              - SHOPIFY
+            $ref: "#/components/schemas/PlatformTarget"
         targetMarket:
           anyOf:
-            - const: CHINA_MAINLAND
-              type: string
-            - const: HONG_KONG
-              type: string
-            - const: MACAU
-              type: string
-            - const: TAIWAN
-              type: string
-            - const: UNITED_STATES
-              type: string
-            - const: UNITED_KINGDOM
-              type: string
-            - const: GERMANY
-              type: string
-            - const: FRANCE
-              type: string
-            - const: ITALY
-              type: string
-            - const: SPAIN
-              type: string
-            - const: JAPAN
-              type: string
-            - const: SOUTH_KOREA
-              type: string
+            - $ref: "#/components/schemas/TargetMarket"
             - type: "null"
         copyLanguage:
           anyOf:
@@ -4116,6 +4522,9 @@ components:
         - retryable
         - createdAt
       properties:
+        skuBatchId:
+          format: uuid
+          type: string
         referenceSeries:
           type: boolean
         id:
@@ -4606,6 +5015,61 @@ components:
                   type: string
                 compiledPrompt:
                   type: string
+                skuBatchId:
+                  format: uuid
+                  type: string
+                skuId:
+                  format: uuid
+                  type: string
+                skuCode:
+                  type: string
+                inputFidelity:
+                  type: string
+                  enum:
+                    - low
+                    - high
+                skuName:
+                  type: string
+                skuVariant:
+                  anyOf:
+                    - type: string
+                    - type: "null"
+                skuScene:
+                  type: object
+                  required:
+                    - category
+                    - composition
+                    - description
+                    - referenceIds
+                  properties:
+                    category:
+                      type: string
+                    composition:
+                      type: string
+                    description:
+                      type: string
+                    referenceIds:
+                      type: array
+                      items:
+                        type: string
+                inputAssets:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - id
+                      - name
+                      - role
+                      - hash
+                    properties:
+                      id:
+                        type: string
+                      name:
+                        type: string
+                      role:
+                        type: string
+                      hash:
+                        type: string
                 dressFormColorMatchProp:
                   description: 本次下发给生图服务的人台陈列道具。
                   type: string
@@ -4734,40 +5198,10 @@ components:
           maxItems: 1
           type: array
           items:
-            type: string
-            enum:
-              - TAOBAO
-              - JD
-              - PDD
-              - DOUYIN
-              - AMAZON
-              - SHOPIFY
+            $ref: "#/components/schemas/PlatformTarget"
         targetMarket:
           anyOf:
-            - const: CHINA_MAINLAND
-              type: string
-            - const: HONG_KONG
-              type: string
-            - const: MACAU
-              type: string
-            - const: TAIWAN
-              type: string
-            - const: UNITED_STATES
-              type: string
-            - const: UNITED_KINGDOM
-              type: string
-            - const: GERMANY
-              type: string
-            - const: FRANCE
-              type: string
-            - const: ITALY
-              type: string
-            - const: SPAIN
-              type: string
-            - const: JAPAN
-              type: string
-            - const: SOUTH_KOREA
-              type: string
+            - $ref: "#/components/schemas/TargetMarket"
             - type: "null"
         copyLanguage:
           anyOf:
@@ -5276,40 +5710,10 @@ components:
           maxItems: 1
           type: array
           items:
-            type: string
-            enum:
-              - TAOBAO
-              - JD
-              - PDD
-              - DOUYIN
-              - AMAZON
-              - SHOPIFY
+            $ref: "#/components/schemas/PlatformTarget"
         targetMarket:
           anyOf:
-            - const: CHINA_MAINLAND
-              type: string
-            - const: HONG_KONG
-              type: string
-            - const: MACAU
-              type: string
-            - const: TAIWAN
-              type: string
-            - const: UNITED_STATES
-              type: string
-            - const: UNITED_KINGDOM
-              type: string
-            - const: GERMANY
-              type: string
-            - const: FRANCE
-              type: string
-            - const: ITALY
-              type: string
-            - const: SPAIN
-              type: string
-            - const: JAPAN
-              type: string
-            - const: SOUTH_KOREA
-              type: string
+            - $ref: "#/components/schemas/TargetMarket"
             - type: "null"
         copyLanguage:
           anyOf:

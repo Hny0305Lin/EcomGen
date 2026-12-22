@@ -1,4 +1,4 @@
-import type { PlatformTarget, PromptLanguage, TargetMarket } from "@ecomgen/contracts";
+import { MARKET_GUIDANCE, type PlatformTarget, type PromptLanguage, type TargetMarket } from "@ecomgen/contracts";
 import { resolveProductFamily } from "@ecomgen/ecom-skill";
 
 export interface MarketGuidanceContext {
@@ -10,26 +10,6 @@ export interface MarketGuidanceContext {
   productCategory?: string | null;
 }
 
-interface MarketGuidance {
-  name: string;
-  defaultCopyLanguage: string;
-}
-
-const MARKET_GUIDANCE: Record<TargetMarket, MarketGuidance> = {
-  CHINA_MAINLAND: { name: "中国大陆", defaultCopyLanguage: "zh-Hans" },
-  HONG_KONG: { name: "香港", defaultCopyLanguage: "zh-Hant" },
-  MACAU: { name: "澳门", defaultCopyLanguage: "zh-Hant" },
-  TAIWAN: { name: "台湾", defaultCopyLanguage: "zh-Hant" },
-  UNITED_STATES: { name: "美国", defaultCopyLanguage: "en-US" },
-  UNITED_KINGDOM: { name: "英国", defaultCopyLanguage: "en-GB" },
-  GERMANY: { name: "德国", defaultCopyLanguage: "de-DE" },
-  FRANCE: { name: "法国", defaultCopyLanguage: "fr-FR" },
-  ITALY: { name: "意大利", defaultCopyLanguage: "it-IT" },
-  SPAIN: { name: "西班牙", defaultCopyLanguage: "es-ES" },
-  JAPAN: { name: "日本", defaultCopyLanguage: "ja-JP" },
-  SOUTH_KOREA: { name: "韩国", defaultCopyLanguage: "ko-KR" }
-};
-
 interface PlatformPlaybook {
   name: string;
   trafficJob: "SEARCH_THUMBNAIL" | "FEED_CARD" | "COLLECTION_GRID";
@@ -39,7 +19,7 @@ interface PlatformPlaybook {
   forbidden: string[];
 }
 
-/** 只返回当前选中平台的短规则；不要把六套平台全文塞进 system prompt。 */
+/** 只返回当前选中平台的短规则，避免把所有平台全文塞进 system prompt。 */
 const PLATFORM_PLAYBOOKS: Record<PlatformTarget, PlatformPlaybook> = {
   TAOBAO: {
     name: "淘宝/天猫",
@@ -88,6 +68,46 @@ const PLATFORM_PLAYBOOKS: Record<PlatformTarget, PlatformPlaybook> = {
     support: "第 2 张起才是生活场景、细节和尺度；全套背景和裁切保持一致。",
     feedAsset: null,
     forbidden: ["促销牛皮癣", "未核验价格", "假认证", "每张都换风格"]
+  },
+  ALIEXPRESS: {
+    name: "速卖通",
+    trafficJob: "SEARCH_THUMBNAIL",
+    hero: { background: "白底或干净浅底，突出商品轮廓", occupancy: "商品居中完整，缩略图可辨认款式", textBudget: "none", contrast: "high" },
+    support: "辅图用多角度、细节和尺度展示商品，区分可选款式与实际随附配件。",
+    feedAsset: null,
+    forbidden: ["水印", "促销贴纸", "未包含的配件", "未核验规格"]
+  },
+  TIKTOK_SHOP: {
+    name: "TikTok Shop",
+    trafficJob: "FEED_CARD",
+    hero: { background: "纯净浅底，商品与背景分离", occupancy: "主体居中，手机商品卡上能看清关键特征", textBudget: "none", contrast: "high" },
+    support: "辅图优先展示真实使用动作和关键细节，让用户快速看懂商品用途。",
+    feedAsset: null,
+    forbidden: ["视频界面元素", "二维码", "促销贴纸", "夸大效果"]
+  },
+  SHOPEE: {
+    name: "Shopee",
+    trafficJob: "SEARCH_THUMBNAIL",
+    hero: { background: "干净纯色，轮廓鲜明", occupancy: "主体占画面大部，四周保留裁切余量", textBudget: "none-or-tiny", contrast: "high" },
+    support: "面向手机端浏览，辅图逐张说明款式、尺寸或使用场景，减少密集小字。",
+    feedAsset: null,
+    forbidden: ["虚假折扣", "平台活动标识", "联系方式", "未核验价格"]
+  },
+  OZON: {
+    name: "OZON",
+    trafficJob: "SEARCH_THUMBNAIL",
+    hero: { background: "简洁中性底色，避免杂物遮挡", occupancy: "完整展示外形，关键部位清晰可见", textBudget: "none", contrast: "high" },
+    support: "辅图用特写和示意图展示结构、材质、尺寸与包装清单，仅标注已核验信息。",
+    feedAsset: null,
+    forbidden: ["联系方式", "外部链接", "未核验认证", "未核验规格"]
+  },
+  TEMU: {
+    name: "Temu",
+    trafficJob: "SEARCH_THUMBNAIL",
+    hero: { background: "白底或简洁浅底，突出实际售卖商品", occupancy: "主体大而完整，缩略图能看清商品数量", textBudget: "none", contrast: "high" },
+    support: "辅图直观展示尺度、用途和套装内容，避免把场景道具误解为赠品。",
+    feedAsset: null,
+    forbidden: ["价格标签", "虚假折扣", "未包含的赠品", "夸大数量"]
   }
 };
 

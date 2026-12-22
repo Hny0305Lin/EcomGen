@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   ASSET_FIXTURE,
   ASSET_ID,
+  OUTPUT_FIXTURE,
   PROJECT_FIXTURE,
   PROJECT_ID,
   PROVIDER_ID,
@@ -27,6 +28,82 @@ function renderWorkbench(view = "setup") {
 }
 
 describe("工作台 · 配置", () => {
+  it("SKU 留空自动编号，填充只补下方空白名称，各行图片和试样选择保持对应", async () => {
+    const user = userEvent.setup();
+    let payload: unknown;
+    server.use(http.post(BASE + "/projects/:id/sku-batches", async ({ request }) => {
+      payload = await request.json();
+      return HttpResponse.json({ error: { message: "仅检查预检参数" } }, { status: 400 });
+    }));
+    renderWorkbench("setup&sku=new");
+    const add = await screen.findByRole("button", { name: "添加 SKU" });
+    await user.click(add);
+    await user.click(add);
+    fireEvent.change(screen.getByLabelText("第1行商品名称"), { target: { value: "编织挂绳" } });
+    fireEvent.change(screen.getByLabelText("第2行 SKU 编号（选填）"), { target: { value: "SKU-01" } });
+    fireEvent.change(screen.getByLabelText("第2行商品名称"), { target: { value: "皮革挂绳" } });
+    fireEvent.change(screen.getAllByPlaceholderText("颜色、款式等变体")[2]!, { target: { value: "红色" } });
+    await user.click(screen.getByRole("button", { name: "一键填充" }));
+    expect(screen.getByLabelText("第2行商品名称")).toHaveValue("皮革挂绳");
+    expect(screen.getByLabelText("第3行商品名称")).toHaveValue("编织挂绳");
+    expect(screen.getByText(/保持「编织挂绳」商品主体完全不变/)).toBeVisible();
+    for (const i of [1, 2, 3]) {
+      const field = screen.getByLabelText("第" + i + "行商品图");
+      await user.click(field);
+      const option = await screen.findByText("商品真值 · product.png", {
+        selector: ".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content",
+      });
+      await user.click(option);
+      await user.keyboard("{Escape}");
+      expect(screen.getAllByAltText("product.png")).toHaveLength(i);
+    }
+    fireEvent.change(screen.getByLabelText("共同场景描述"), { target: { value: "浅色桌面" } });
+    await user.click(screen.getByRole("button", { name: "预检素材与费用" }));
+    await waitFor(() => expect(payload).toMatchObject({
+      previewSkuCode: "SKU-02", sceneDescription: "浅色桌面",
+      skus: [
+        { name: "编织挂绳", assetIds: [ASSET_ID] },
+        { name: "皮革挂绳", skuCode: "SKU-01", assetIds: [ASSET_ID] },
+        { name: "编织挂绳", variant: "红色", assetIds: [ASSET_ID] },
+      ],
+    }));
+  });
+
+  it("SKU 批次刷新后只显示本批次历史，确认样图后仅授权剩余张数", async () => {
+    const user = userEvent.setup();
+    let body: unknown;
+    const batch = {
+      id: "current-batch", projectId: PROJECT_ID, category: "PHONE", composition: "PRESERVE_COMPOSITION",
+      sceneDescription: "橙色背景", status: "AWAITING_CONFIRMATION", previewSkuId: "row-1", previewConfirmed: false,
+      imageResolution: "1K", imageAspectRatio: "AUTO", estimatedCost: { imageCount: 2 }, sceneReferenceAssetIds: [],
+      preflight: { modelId: PROJECT_FIXTURE.imageModelId, providerId: PROVIDER_ID, limit: 3, assets: [{ ...ASSET_FIXTURE, name: "商品.png" }] },
+      skus: [
+        {id: "row-1", skuCode: "BLUE", name: "手机", status:"SUCCEEDED", assetIds:[ASSET_ID], jobId: OUTPUT_FIXTURE.jobId},
+        {id: "row-2", skuCode: "RED", name: "手机", status:"READY", assetIds:[ASSET_ID], jobId:null},
+      ],
+    };
+    const output = (id:string, skuBatchId:string, compiledPrompt:string) => ({ ...OUTPUT_FIXTURE, id,
+      generationSnapshot: { skuBatchId, skuId: "row-1", skuCode: "BLUE", compiledPrompt } });
+    server.use(
+      http.get(BASE + "/projects/:id", () => HttpResponse.json(projectDetailPayload({
+        outputs: [output("foreign", "other", "其他批次"), output("current", batch.id, "本次提示词"), output("old", batch.id, "上次提示词")],
+      }))),
+      http.get(BASE + "/projects/:id/sku-batches", () => HttpResponse.json({items:[batch]})),
+      http.post(BASE + "/sku-batches/:batchId/confirm", async ({request}) => {
+        body = await request.json(); return HttpResponse.json({batch,jobs:[]},{status:202});
+      }),
+    );
+    renderWorkbench("setup&sku=" + batch.id);
+    const approve = await screen.findByRole("button", {name:/确认样图，生成其余款/});
+    expect(screen.getByText("本次提示词")).toBeInTheDocument();
+    expect(screen.getByText("上次提示词")).toBeInTheDocument();
+    expect(screen.queryByText("其他批次")).not.toBeInTheDocument();
+    await user.click(approve);
+    expect(body).toBeUndefined();
+    await user.click(await screen.findByRole("button", {name:"授权生成 1 张"}));
+    await waitFor(()=>expect(body).toEqual({action:"REMAINING",imageCount:1,authorizeCharges:true,previewJobId:OUTPUT_FIXTURE.jobId}));
+  });
+
   it("旧系列视图地址回落到普通工作台且不显示已移除入口", async () => {
     renderWorkbench("series");
 
@@ -167,7 +244,7 @@ describe("工作台 · 左栏编辑", () => {
     expect(screen.getByRole("button", { name: "AI 帮写补充说明" })).toBeDisabled();
   });
 
-  it("市场与创作默认展开，支持选择、清除与折叠", async () => {
+  it("选择市场同步保存默认文案语种，允许手动覆盖，切换市场再联动且不改提示词语种", async () => {
     const user = userEvent.setup();
     const patches: Record<string, unknown>[] = [];
     server.use(
@@ -184,14 +261,19 @@ describe("工作台 · 左栏编辑", () => {
 
     await user.click(screen.getByLabelText("目标市场"));
     await user.click(await screen.findByText("美国"));
-    await waitFor(() => expect(patches.at(-1)).toMatchObject({ targetMarket: "UNITED_STATES" }));
-
+    await waitFor(() => expect(patches.at(-1)).toEqual({ targetMarket: "UNITED_STATES", copyLanguage: "en-US" }));
     const language = screen.getByLabelText("文案语种");
-    await user.click(language);
-    await user.type(language, "pt-BR");
+    expect(language).toHaveValue("英语（美国）");
+    fireEvent.change(language, { target: { value: "pt-BR" } });
     fireEvent.blur(language);
     await waitFor(() => expect(patches.at(-1)).toMatchObject({ copyLanguage: "pt-BR" }));
-    expect(language).toHaveValue("pt-BR");
+    expect(language).toHaveValue("葡萄牙语（巴西）");
+    const market = screen.getByLabelText("目标市场");
+    await user.click(market);
+    await user.type(market, "俄罗斯");
+    await user.click(await screen.findByText("俄罗斯"));
+    await waitFor(() => expect(patches.at(-1)).toEqual({ targetMarket: "RUSSIA", copyLanguage: "ru-RU" }));
+    expect(language).toHaveValue("俄语");
 
     await user.click(section);
     expect(section).toHaveAttribute("aria-expanded", "false");

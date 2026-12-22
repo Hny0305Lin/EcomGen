@@ -170,6 +170,92 @@ async function seedSourceAsset(repository: EcomRepository, projectId: string, co
   return repository.createAsset({ projectId, role, storagePath: stored.path, hash: stored.hash, originalName: "source.png", mimeType: "image/png", width: null, height: null });
 }
 
+describe("多 SKU 统一场景", () => {
+  async function setup(limit = 4) {
+    const provider = saveProvider([DEFAULT_MODELS[0]!, { ...DEFAULT_MODELS[1]!, maxInputImages: limit }]);
+    const project = makeProject(provider.id);
+    const first = await seedSourceAsset(repository, project.id, await samplePng());
+    const second = await seedSourceAsset(repository, project.id, await samplePng({ r: 90, g: 60, b: 30 }));
+    const scene = await seedSourceAsset(repository, project.id, await samplePng({ r: 70, g: 80, b: 30 }), "STYLE_REFERENCE");
+    const rows = [first, second].map((a, i) => ({ skuCode: "case-" + i, name: "手机壳", assetIds: [a.id] }));
+    const post = (path: string, payload: object) => app.inject({ method: "POST", url: "/api/v1/" + path, payload });
+    const create = (extra: object = {}) => post("projects/" + project.id + "/sku-batches", {
+      category: "PHONE", sceneDescription: "", sceneReferenceAssetIds: [scene.id], skus: rows, ...extra,
+    });
+    return { project, provider, create, post, rows, scene, first, second };
+  }
+
+  it("跨项目、角色错误、空场景、重复编号及无效预览行不能创建批次", async () => {
+    const { project, provider, create, rows, first, scene } = await setup();
+    const foreign = await seedSourceAsset(repository, makeProject(provider.id).id, await samplePng());
+    for (const body of [
+      { skus: [{ ...rows[0], assetIds: [foreign.id] }] }, { skus: [{ ...rows[0], assetIds: [scene.id] }] },
+      { sceneReferenceAssetIds: [first.id] }, { sceneDescription: " ", sceneReferenceAssetIds: [] },
+      { skus: [rows[0], { ...rows[1], skuCode: " case-0 " }] }, { previewSkuCode: "unknown" }, { previewConfirmed: true },
+    ]) expect((await create(body)).statusCode).toBe(400);
+    expect(repository.listSkuBatches(project.id)).toHaveLength(0);
+  });
+
+  it("缺省、空白编号避让后续手填编号，按预览编号发送当前商品的主体约束", async () => {
+    const { create, first, second, post } = await setup();
+    const { batch } = (await create({
+      previewSkuCode: "SKU-02",
+      skus: [
+        { name: "编织手机挂绳", assetIds: [first.id] },
+        { name: "皮革挂绳", skuCode: " SKU-01 ", assetIds: [second.id] },
+        { name: "手机壳", skuCode: "   ", assetIds: [second.id] },
+      ],
+    })).json();
+    expect(batch.skus.map((row: { skuCode: string }) => row.skuCode)).toEqual(["SKU-02", "SKU-01", "SKU-03"]);
+    expect(batch.previewSkuId).toBe(batch.skus[0].id);
+    const result = await post("sku-batches/" + batch.id + "/confirm", { action: "PREVIEW", authorizeCharges: true, imageCount: 1 });
+    expect(result.statusCode).toBe(202);
+    const item = repository.getStoryboardItem(batch.previewSkuId)!;
+    expect(item.referencedAssets[0]).toBe(first.id);
+    expect(item.promptInstruction).toContain("保持「编织手机挂绳」商品主体完全不变，只更换背景、场景或环境风格");
+    expect(item.promptInstruction).not.toContain("皮革挂绳");
+  });
+
+  it("单图模型逐行阻断超限素材，不能截断或绕过授权", async () => {
+    const { project, create, post } = await setup(1);
+    const { batch } = (await create()).json();
+    expect(batch).toMatchObject({ status: "DRAFT", preflight: { limit: 1 }, estimatedCost: { imageCount: 2, status: "UNKNOWN" } });
+    expect(batch.skus[0]).toMatchObject({ status: "BLOCKED", error: expect.stringContaining("需要 2 张") });
+    const direct = { action: "DIRECT", authorizeCharges: true, imageCount: 2 };
+    expect((await post("sku-batches/" + batch.id + "/confirm", direct)).statusCode).toBe(409);
+    const valid = (await create({ sceneDescription: "窗边", sceneReferenceAssetIds: [] })).json().batch;
+    const path = "sku-batches/" + valid.id + "/confirm";
+    expect((await post(path, { ...direct, authorizeCharges: false })).statusCode).toBe(400);
+    expect((await post(path, { ...direct, imageCount: 1 })).statusCode).toBe(409);
+    repository.updateProject(project.id, { imageModelId: "reasoner" });
+    expect((await post(path, direct)).statusCode).toBe(409);
+    repository.updateProject(project.id, { imageModelId: "image" });
+    repository.deleteAsset(valid.skus[0].assetIds[0]);
+    expect((await post(path, direct)).statusCode).toBe(400);
+    expect(repository.listJobs(project.id)).toHaveLength(0);
+  });
+
+  it("预览只能授权一张，重复提交复用，未知扣费禁止通用重试与按行重发", async () => {
+    const { project, create, post } = await setup();
+    const batch = (await create({ previewSkuCode: "case-1" })).json().batch;
+    const path = "sku-batches/" + batch.id;
+    const preview = { action: "PREVIEW", authorizeCharges: true, imageCount: 1 };
+    expect((await post(path + "/confirm", { ...preview, action: "DIRECT", imageCount: 2 })).statusCode).toBe(409);
+    const job = (await post(path + "/confirm", preview)).json().jobs[0];
+    expect((await post(path + "/confirm", preview)).json().jobs[0].id).toBe(job.id);
+    expect(job.storyboardItemId).toBe(batch.skus[1].id);
+    expect((await post(path + "/confirm", { ...preview, action: "REMAINING", previewJobId: job.id })).statusCode).toBe(409);
+    const rowPath = path + "/skus/" + batch.skus[1].id + "/retry";
+    const retry = { authorizeCharges: true, previousJobId: job.id };
+    expect((await post(rowPath, retry)).statusCode).toBe(409);
+    repository.updateJob(job.id, { status: "FAILED", retryable: false, error: { message: "外部请求结果未知" } });
+    expect((await post(rowPath, retry)).statusCode).toBe(409);
+    expect((await post("jobs/" + job.id + "/retry", {})).statusCode).toBe(409);
+    expect(repository.getSkuBatch(batch.id)?.skus[1]?.error).toBe("外部请求结果未知");
+    expect(repository.listJobs(project.id)).toHaveLength(1);
+  });
+});
+
 describe("asset library", () => {
   it("从资产库复制图片到目标项目：新记录、独立文件，库列表按 hash 去重并映射来源", async () => {
     const sourceProject = seedProject("source");
@@ -907,6 +993,61 @@ describe("segmentation model declarations & refs", () => {
 
     const unknown = await app.inject({ method: "POST", url: `/api/v1/providers/${provider.id}/test`, payload: { modelId: "ghost", kind: "segmentation" } });
     expect(unknown.statusCode).toBe(400);
+  });
+});
+
+describe("项目目标平台 platformTargets", () => {
+  it("跨境平台可创建、切换和清空，拒绝多选及未知平台", async () => {
+    const provider = saveProvider();
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/projects",
+      payload: {
+        name: "cup", platformTargets: ["ALIEXPRESS"], defaultMode: "CREATIVE",
+        reasoningProviderId: provider.id, reasoningModelId: "reasoner", imageProviderId: provider.id, imageModelId: "image",
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const url = `/api/v1/projects/${created.json<{ id: string }>().id}`;
+    const read = async () => (await app.inject({ method: "GET", url })).json().platformTargets;
+    const update = (platformTargets: string[]) => app.inject({ method: "PATCH", url, payload: { platformTargets } });
+    expect(await read()).toEqual(["ALIEXPRESS"]);
+    for (const target of ["TIKTOK_SHOP", "SHOPEE", "OZON", "TEMU"]) {
+      expect((await update([target])).statusCode).toBe(200);
+      expect(await read()).toEqual([target]);
+    }
+    expect((await update(["OZON", "TEMU"])).statusCode).toBe(400);
+    expect((await update(["UNKNOWN"])).statusCode).toBe(400);
+    expect(await read()).toEqual(["TEMU"]);
+    expect((await update([])).statusCode).toBe(200);
+    expect(await read()).toEqual([]);
+  });
+});
+
+describe("项目目标市场 targetMarket", () => {
+  it("创建后可切换和清空市场，拒绝未知值且不覆盖已保存的市场", async () => {
+    const provider = saveProvider();
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/projects",
+      payload: {
+        name: "cup", targetMarket: "RUSSIA", defaultMode: "CREATIVE",
+        reasoningProviderId: provider.id, reasoningModelId: "reasoner", imageProviderId: provider.id, imageModelId: "image",
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const url = `/api/v1/projects/${created.json<{ id: string }>().id}`;
+    const read = async () => (await app.inject({ method: "GET", url })).json().targetMarket;
+    const update = (targetMarket: string | null) => app.inject({ method: "PATCH", url, payload: { targetMarket } });
+    expect(await read()).toBe("RUSSIA");
+    for (const market of ["PHILIPPINES", "BRAZIL", "MEXICO"]) {
+      expect((await update(market)).statusCode).toBe(200);
+      expect(await read()).toBe(market);
+    }
+    expect((await update("UNKNOWN")).statusCode).toBe(400);
+    expect(await read()).toBe("MEXICO");
+    expect((await update(null)).statusCode).toBe(200);
+    expect(await read()).toBeNull();
   });
 });
 

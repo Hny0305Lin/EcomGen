@@ -22,6 +22,7 @@ export function registerJobRoutes(app: FastifyInstance, ctx: ApiContext): void {
   app.post("/api/v1/jobs/:jobId/cancel", async (request) => requestJobCancellation(parameter(request, "jobId")));
   app.post("/api/v1/jobs/:jobId/retry", async (request, reply) => {
     const id = parameter(request, "jobId"); const job = repository.getJob(id); if (!job) missing("job", id);
+    if (job.input.skuBatchId) throw new ApiError(409, "CONFLICT", "请在 SKU 批次中授权重做");
     // 只有失败任务可重试：重试 QUEUED/RUNNING 会叠加 Provider 调用产生重复计费，
     // SUCCEEDED 无需重试，CANCELLED 是用户主动终结的终态；retryable=false 保留 Worker 对
     // 外部请求不确定状态的非重试判断，API 不绕过该不变量。

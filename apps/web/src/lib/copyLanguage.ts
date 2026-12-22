@@ -8,7 +8,11 @@ export const COPY_LANGUAGE_OPTIONS = [
   { value: "it-IT", label: "意大利语", aliases: ["it", "it-it", "italian"] },
   { value: "es-ES", label: "西班牙语", aliases: ["es", "es-es", "spanish"] },
   { value: "ja-JP", label: "日语", aliases: ["ja", "ja-jp", "japanese", "日文"] },
-  { value: "ko-KR", label: "韩语", aliases: ["ko", "ko-kr", "korean", "韩文", "한국어"] }
+  { value: "ko-KR", label: "韩语", aliases: ["ko", "ko-kr", "korean", "韩文", "한국어"] },
+  { value: "ru-RU", label: "俄语", aliases: ["ru", "russian", "俄文", "русский"] },
+  { value: "en-PH", label: "英语（菲律宾）", aliases: ["english philippines", "菲律宾英语"] },
+  { value: "pt-BR", label: "葡萄牙语（巴西）", aliases: ["brazilian portuguese", "巴西葡语", "葡语（巴西）"] },
+  { value: "es-MX", label: "西班牙语（墨西哥）", aliases: ["mexican spanish", "墨西哥西语"] }
 ] as const;
 
 function normalize(value: string): string {

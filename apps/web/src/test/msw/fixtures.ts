@@ -1,3 +1,5 @@
+import type { PlatformTarget } from "@ecomgen/contracts";
+
 export const PROVIDER_ID = "7d0b0d1e-4b1c-4c2d-9a3e-2f5b6c7d8e9f";
 export const PROJECT_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 export const ASSET_ID = "99999999-8888-4777-8666-555555555555";
@@ -21,7 +23,7 @@ export const PROJECT_FIXTURE = {
   verifiedFacts: ["续航 8 小时"],
   prohibitedClaims: ["医用级"],
   brandGuidelines: {},
-  platformTargets: ["TAOBAO"] as ("TAOBAO" | "JD" | "PDD" | "DOUYIN" | "AMAZON" | "SHOPIFY")[],
+  platformTargets: ["TAOBAO"] as PlatformTarget[],
   targetMarket: null,
   copyLanguage: null,
   promptLanguage: "CHINESE" as const,

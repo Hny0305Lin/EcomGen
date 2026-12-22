@@ -191,7 +191,13 @@ export function decodeImageDataUri(value: string): { data: Buffer; mimeType: str
 }
 
 export class OpenAiCompatibleImageProvider {
-  public constructor(private readonly connection: ProviderConnection) { }
+  public constructor(private readonly connection: ProviderConnection, private readonly options: { preferInlineImages?: boolean; studio?: boolean } = {}) { }
+
+  // 默认保留原生 GPT Image 协议，只有明确选择工作台网关协议时才请求短链接。
+  private responseFormat(model: string): string | undefined {
+    if (this.options.preferInlineImages || !isGptImageModel(model)) return "b64_json";
+    return this.options.studio ? "url" : undefined;
+  }
 
   public async generate(input: ImageGenerationInput): Promise<ImageGenerationResult> {
     if (input.images?.length) return this.edit(input);
@@ -203,9 +209,7 @@ export class OpenAiCompatibleImageProvider {
       prompt: input.prompt,
       size: input.size,
       quality: input.quality,
-      // GPT image 模型永远返回 b64_json，官方标注 response_format 为 Unsupported（仅退役的 DALL·E 系需要）；
-      // 其余兼容实现（Seedream 等）需要它来拿 base64 而不是 24 小时过期的 URL。
-      ...(isGptImageModel(input.model) ? {} : { response_format: "b64_json" as const }),
+      response_format: this.responseFormat(input.model),
       // 只在调用方明确要求时下发：默认请求保持原样，不带 background/output_format/watermark。
       ...(input.background ? { background: input.background } : {}),
       ...(input.outputFormat ? { output_format: input.outputFormat } : {}),
@@ -213,7 +217,7 @@ export class OpenAiCompatibleImageProvider {
       ...(input.moderation ? { moderation: input.moderation } : {}),
       n: 1
     }), input.signal, input.disableTransientRetry);
-    return this.readImageResponse(response, input.signal);
+    return this.readImageResponse(response, input.signal, input.disableTransientRetry);
   }
 
   public async editImage(input: ImageEditInput): Promise<ImageGenerationResult> {
@@ -247,7 +251,8 @@ export class OpenAiCompatibleImageProvider {
     const form = new FormData();
     form.set("model", input.model);
     form.set("prompt", input.prompt);
-    if (!isGptImageModel(input.model)) form.set("response_format", "b64_json");
+    const format = this.responseFormat(input.model);
+    if (format) form.set("response_format", format);
     if (input.operation) form.set("operation", input.operation);
     if (input.size) form.set("size", input.size);
     if (input.quality) form.set("quality", input.quality);
@@ -260,7 +265,7 @@ export class OpenAiCompatibleImageProvider {
     }
     if (input.mask) form.append("mask", new Blob([new Uint8Array(input.mask.data)], { type: input.mask.mimeType }), input.mask.filename);
     const response = await this.postWithRetry(new URL("images/edits", this.baseUrl()), this.headers(input.idempotencyKey ? { "Idempotency-Key": input.idempotencyKey } : {}), form, input.signal, input.disableTransientRetry);
-    return this.readImageResponse(response, input.signal);
+    return this.readImageResponse(response, input.signal, input.disableTransientRetry);
   }
 
   /** 兼容渠道的常规请求可按原策略对瞬时故障重试，需由上游实现幂等键去重。 */
@@ -284,13 +289,30 @@ export class OpenAiCompatibleImageProvider {
         // 同键回放的终态冲突只说明上次请求已结束，保留第一次响应中的状态码和失败原因。
         if (previousError instanceof ProviderError && headers["Idempotency-Key"] && error instanceof ProviderError
           && error.status === 409 && imageErrorCode(error.message) === "idempotent_terminal_state") throw previousError;
-        if (attempt >= retries || !isTransientImageRequestError(error)) throw error;
+        // 已知请求编号时只查询原结果。SKU 的禁重发标志优先于网关的同键恢复策略。
+        if (this.options.studio && error instanceof ProviderError && error.status === 522) {
+          let id: unknown;
+          try { id = JSON.parse(error.message)?.gateway_request_id; } catch { /* 纯文本超时没有请求编号 */ }
+          if (typeof id === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)) {
+            const lookup = await fetch(new URL("images/generations/" + id, this.baseUrl()), {
+              method: "GET", headers: this.headers(), signal: requestSignal(cancel, imageRequestTimeoutMs()),
+            });
+            if (!lookup.ok) throw error;
+            return lookup;
+          }
+          if (id != null) throw error;
+        }
+        const replay = this.options.studio && !disableTransientRetry && headers["Idempotency-Key"] && error instanceof ProviderError
+          && ((attempt === 0 && error.status === 522) || (attempt === 1 && error.status === 409 && imageErrorCode(error.message) === "idempotent_in_progress"));
+        if (replay) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+        } else if (attempt >= retries || !isTransientImageRequestError(error)) throw error;
         previousError = error;
       }
     }
   }
 
-  private async readImageResponse(response: Response, cancel?: AbortSignal): Promise<ImageGenerationResult> {
+  private async readImageResponse(response: Response, cancel?: AbortSignal, disableTransientRetry = false): Promise<ImageGenerationResult> {
     const body = await response.json() as { data?: Array<{ b64_json?: string; url?: string }>; task_id?: string; id?: string };
     const result = body.data?.[0];
     const value = result?.b64_json || result?.url;
@@ -305,13 +327,20 @@ export class OpenAiCompatibleImageProvider {
       return { image, mimeType: sniffImageMimeType(image) ?? "image/png", providerTaskId: body.task_id ?? body.id };
     }
     if (result?.url) {
-      const imageResponse = await fetch(result.url, { signal: requestSignal(cancel, IMAGE_DOWNLOAD_TIMEOUT_MS) });
-      if (!imageResponse.ok) throw new ProviderError("Provider returned an unreadable image URL", imageResponse.status);
-      const image = Buffer.from(await imageResponse.arrayBuffer());
-      const mimeType = sniffImageMimeType(image)
-        ?? imageResponse.headers.get("content-type")?.split(";")[0]
-        ?? "image/png";
-      return { image, mimeType, providerTaskId: body.task_id ?? body.id };
+      // 下载发生在付费 POST 的重试范围之外。成图地址来自本次响应，不复用模型请求的鉴权头。
+      try {
+        const imageResponse = await fetch(result.url, { signal: requestSignal(cancel, IMAGE_DOWNLOAD_TIMEOUT_MS) });
+        if (!imageResponse.ok) throw new ProviderError("Provider returned an unreadable image URL", imageResponse.status);
+        const image = Buffer.from(await imageResponse.arrayBuffer());
+        const detected = sniffImageMimeType(image);
+        if ((this.options.preferInlineImages || this.options.studio) && !detected) throw new ProviderError("无法识别下载的图片", 502);
+        const mimeType = detected ?? imageResponse.headers.get("content-type")?.split(";")[0] ?? "image/png";
+        return { image, mimeType, providerTaskId: body.task_id ?? body.id };
+      } catch (error) {
+        cancel?.throwIfAborted();
+        if (!this.options.preferInlineImages && !this.options.studio && !disableTransientRetry) throw error;
+        throw new ImageDownloadError(error instanceof ProviderError ? error.status : 502);
+      }
     }
     throw new ProviderError("Provider response does not contain an image", 502);
   }
@@ -329,6 +358,14 @@ export class ProviderError extends Error {
   public constructor(message: string, public readonly status: number) {
     super(message);
     this.name = "ProviderError";
+  }
+}
+
+/** 收到成图地址后取图失败，再次生成可能产生第二笔费用。 */
+export class ImageDownloadError extends ProviderError {
+  public constructor(status: number) {
+    super("中转站已返回成图链接，但工作台下载失败。请尽快到中转站生图记录保存原图，避免重复计费。", status);
+    this.name = "ImageDownloadError";
   }
 }
 

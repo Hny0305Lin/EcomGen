@@ -1,3 +1,4 @@
+import type { PlatformTarget } from "@ecomgen/contracts";
 import type { AssetRole, UserAssetKind } from "../api/adapters/projectDetail";
 
 export const USER_ASSET_KIND_META: Record<UserAssetKind, { label: string; hint: string }> = {
@@ -18,7 +19,12 @@ export const PLATFORM_LABEL = {
   DOUYIN: "抖音",
   AMAZON: "亚马逊",
   SHOPIFY: "独立站",
-} as const;
+  ALIEXPRESS: "速卖通",
+  TIKTOK_SHOP: "TikTok Shop",
+  SHOPEE: "Shopee",
+  OZON: "OZON",
+  TEMU: "Temu",
+} as const satisfies Record<PlatformTarget, string>;
 
 export const RESOLUTION_LABEL = {
   "1K": "1K",

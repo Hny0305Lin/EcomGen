@@ -31,7 +31,9 @@ export function registerStoryboardRoutes(app: FastifyInstance, ctx: ApiContext):
     const projectId = parameter(request, "projectId"); ensureProject(repository, projectId); return { storyboard: repository.getStoryboard(projectId) ?? null, items: repository.listStoryboardItems(projectId) };
   });
   app.patch("/api/v1/storyboard-items/:itemId", async (request) => {
-    const itemId = parameter(request, "itemId"); const current = repository.getStoryboardItem(itemId); if (!current) missing("storyboard item", itemId); const body = parseBody(UpdateStoryboardItemInput, request.body);
+    const itemId = parameter(request, "itemId"); const current = repository.getStoryboardItem(itemId); if (!current) missing("storyboard item", itemId);
+    if (current.assetType === "sku-scene") throw new ApiError(409, "CONFLICT", "请在 SKU 批次中操作此行");
+    const body = parseBody(UpdateStoryboardItemInput, request.body);
     if (current.status === "GENERATING") {
       throw new ApiError(409, "CONFLICT", "Generating storyboard items cannot be updated");
     }
@@ -119,6 +121,7 @@ export function registerStoryboardRoutes(app: FastifyInstance, ctx: ApiContext):
     const itemId = parameter(request, "itemId");
     const current = repository.getStoryboardItem(itemId);
     if (!current) missing("storyboard item", itemId);
+    if (current.assetType === "sku-scene") throw new ApiError(409, "CONFLICT", "请在 SKU 批次中操作此行");
     if (dressFormShotFromAssetType(current.assetType)?.required) {
       throw new ApiError(409, "CONFLICT", "服装人台多视角必须保留正面、左侧面、右侧面和背面");
     }
@@ -172,6 +175,7 @@ export function registerStoryboardRoutes(app: FastifyInstance, ctx: ApiContext):
     // 先完整校验全部 item，再在单个事务里创建任务：部分写入后返回 400 会留下不可执行的孤儿任务
     const plans = [...new Set(itemIds)].map((itemId) => {
       const item = repository.getStoryboardItem(itemId); if (!item || item.projectId !== projectId) throw new ApiError(400, "VALIDATION_ERROR", "Storyboard item does not belong to this project");
+      if (item.assetType === "sku-scene") throw new ApiError(409, "CONFLICT", "请在 SKU 批次中授权生成");
       if (item.series) {
         if (requestedBatchId !== item.series.planJobId || item.status === "DRAFT" || item.series.blocked) throw new ApiError(409, "CONFLICT", item.series.blocked ?? "请先确认此系列分镜，并使用原系列批次生成");
         if (config || (revision && revision !== "retry")) throw new ApiError(400, "VALIDATION_ERROR", "系列图重做使用此镜已授权的素材和模型");

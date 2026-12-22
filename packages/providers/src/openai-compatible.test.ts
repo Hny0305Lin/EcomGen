@@ -334,7 +334,68 @@ describe("生图响应格式识别与 Seedream 域参数", () => {
     expect((bodies[3] as FormData).get("moderation")).toBeNull();
   });
 
-  it("response_format 仅发给非 gpt-image 模型（官方文档：GPT image 模型不支持该参数）", async () => {
+  it.each([false, true])("工作台 522 后按原幂等键恢复，带参考图=%s", async (withReference) => {
+    vi.useFakeTimers();
+    try {
+      const png = Buffer.from("89504e470d0a1a0a00000000", "hex");
+      const fetchMock = vi.fn().mockResolvedValueOnce(new Response("error code: 522", { status: 522 }))
+        .mockResolvedValueOnce(Response.json({ error: { code: "idempotent_in_progress" } }, { status: 409 }))
+        .mockResolvedValueOnce(Response.json({ data: [{ b64_json: png.toString("base64") }] }));
+      vi.stubGlobal("fetch", fetchMock);
+      const provider = new OpenAiCompatibleImageProvider({ baseUrl: "https://example.test/v1", apiKey: "test" }, { studio: true });
+      const images = withReference ? [{ data: png, filename: "ref.png", mimeType: "image/png" }] : undefined;
+      const pending = provider.generate({ model: "gpt-image-2.6-sunburst", prompt: "stand", images, idempotencyKey: "job-A" });
+      const result = expect(pending).resolves.toMatchObject({ image: png });
+      await vi.runAllTimersAsync();
+      await result;
+      expect(fetchMock.mock.calls).toHaveLength(3);
+      for (const [url, init] of fetchMock.mock.calls) {
+        expect(url.pathname).toBe(withReference ? "/v1/images/edits" : "/v1/images/generations");
+        expect(new Headers(init.headers).get("Idempotency-Key")).toBe("job-A");
+        expect(init.body).toBe(fetchMock.mock.calls[0]![1].body);
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("收到网关请求 ID 时只查询原图，不再次提交生成", async () => {
+    const id = crypto.randomUUID();
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ gateway_request_id: id }, { status: 522 }))
+      .mockResolvedValueOnce(Response.json({ gateway_request_id: id, data: [{ b64_json: "iVBORw0KGgo=" }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new OpenAiCompatibleImageProvider({ baseUrl: "https://example.test/v1", apiKey: "test" }, { studio: true });
+    const output = await provider.generate({ model: "gpt-image-2", prompt: "stand", idempotencyKey: "job-B" });
+    expect(output.image).toEqual(Buffer.from("89504e470d0a1a0a", "hex"));
+    expect(fetchMock.mock.calls.map(([url, init]) => [url.pathname, init.method])).toEqual([
+      ["/v1/images/generations", "POST"], ["/v1/images/generations/" + id, "GET"],
+    ]);
+  });
+
+  it.each([false, true])("浏览器版 GPT 生图优先使用短链接并兼容内嵌图片，带参考图=%s", async (withReference) => {
+    const png = Buffer.from("89504e470d0a1a0a00000000", "hex");
+    const fetchMock = vi.fn(async (_url: URL, _init?: RequestInit) =>
+      Response.json({ data: [{ b64_json: png.toString("base64") }] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new OpenAiCompatibleImageProvider({ baseUrl: "https://example.test/v1", apiKey: "test" }, { studio: true });
+    const images = withReference ? [{ data: png, filename: "ref.png", mimeType: "image/png" }] : undefined;
+    const result = await provider.generate({ model: "gpt-image-2.6-sunburst", prompt: "stand", images });
+    expect(result.image).toEqual(png);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url.pathname).toBe(withReference ? "/v1/images/edits" : "/v1/images/generations");
+    const body = init?.body;
+    expect(body instanceof FormData ? body.get("response_format") : JSON.parse(String(body)).response_format).toBe("url");
+  });
+
+  it("浏览器版已返回成图链接但下载失败时，不重发生图请求", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ data: [{ url: "https://cdn.example.test/image.png" }] }))
+      .mockResolvedValueOnce(new Response(null, { status: 410 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = new OpenAiCompatibleImageProvider({ baseUrl: "https://example.test/v1", apiKey: "test" }, { studio: true });
+    await expect(provider.generate({ model: "gpt-image-2.6-sunburst", prompt: "stand" })).rejects.toThrow(/中转站.*下载.*重复计费/);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]![1].headers).toBeUndefined();
+  });
+
+  it("默认配置下 GPT image 省略 response_format，其余兼容模型请求 b64_json", async () => {
     let requestBody: string | undefined;
     vi.stubGlobal("fetch", vi.fn(async (_url: URL, init?: RequestInit) => {
       requestBody = init?.body as string;

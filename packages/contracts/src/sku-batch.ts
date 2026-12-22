@@ -1,0 +1,153 @@
+import { Type, type Static } from "@sinclair/typebox";
+import { ImageAspectRatio, ImageResolution } from "./enums.js";
+import { schemaRef } from "./ref.js";
+
+export const SkuBatchCategory = Type.Union([Type.Literal("PHONE"), Type.Literal("APPAREL")], {
+  $id: "#/components/schemas/SkuBatchCategory",
+});
+export type SkuBatchCategory = Static<typeof SkuBatchCategory>;
+export const SkuBatchComposition = Type.Union([Type.Literal("PRESERVE_COMPOSITION"), Type.Literal("RECOMPOSE_SCENE")], {
+  $id: "#/components/schemas/SkuBatchComposition",
+});
+export type SkuBatchComposition = Static<typeof SkuBatchComposition>;
+
+/** 让工作台预览和实际发送的主体约束逐行一致，避免把首款商品名写进共享场景。 */
+export function skuSubjectInstruction(name: string): string {
+  return "保持「" + name + "」商品主体完全不变，只更换背景、场景或环境风格。";
+}
+
+export const SkuBatchStatus = Type.Union(
+  [
+    Type.Literal("DRAFT"),
+    Type.Literal("PRECHECKED"),
+    Type.Literal("QUEUED"),
+    Type.Literal("RUNNING"),
+    Type.Literal("AWAITING_CONFIRMATION"),
+    Type.Literal("PARTIAL"),
+    Type.Literal("SUCCEEDED"),
+    Type.Literal("FAILED"),
+  ],
+  { $id: "#/components/schemas/SkuBatchStatus" },
+);
+export type SkuBatchStatus = Static<typeof SkuBatchStatus>;
+const uuid = Type.String({ format: "uuid" });
+const nullableText = Type.Union([Type.String(), Type.Null()]);
+/** 行状态取自最近一次授权的任务，历史成品独立保留。 */
+export const SkuBatchSku = Type.Object(
+  {
+    jobId: Type.Union([uuid, Type.Null()]),
+    progress: Type.Number(),
+    retryable: Type.Boolean(),
+    id: Type.String({ format: "uuid" }),
+    skuCode: Type.String({ minLength: 1, maxLength: 100 }),
+    name: Type.String({ minLength: 1, maxLength: 160 }),
+    variant: Type.Union([Type.String({ maxLength: 300 }), Type.Null()]),
+    assetIds: Type.Array(Type.String({ format: "uuid" }), { minItems: 1, maxItems: 6 }),
+    storyboardItemId: Type.Union([Type.String({ format: "uuid" }), Type.Null()]),
+    status: Type.Union([
+      Type.Literal("READY"),
+      Type.Literal("BLOCKED"),
+      Type.Literal("QUEUED"),
+      Type.Literal("RUNNING"),
+      Type.Literal("SUCCEEDED"),
+      Type.Literal("FAILED"),
+      Type.Literal("CANCELLED"),
+    ]),
+    error: Type.Union([Type.String(), Type.Null()]),
+  },
+  { $id: "#/components/schemas/SkuBatchSku" },
+);
+export type SkuBatchSku = Static<typeof SkuBatchSku>;
+export const SkuBatch = Type.Object(
+  {
+    id: Type.String({ format: "uuid" }),
+    projectId: Type.String({ format: "uuid" }),
+    category: schemaRef(SkuBatchCategory),
+    composition: schemaRef(SkuBatchComposition),
+    status: schemaRef(SkuBatchStatus),
+    sceneDescription: Type.String({ maxLength: 4000 }),
+    sceneReferenceAssetIds: Type.Array(Type.String({ format: "uuid" }), { maxItems: 6 }),
+    previewSkuId: Type.Union([Type.String({ format: "uuid" }), Type.Null()]),
+    previewConfirmed: Type.Boolean(),
+    imageResolution: schemaRef(ImageResolution),
+    imageAspectRatio: schemaRef(ImageAspectRatio),
+    preflight: Type.Object({
+      modelId: nullableText,
+      providerId: nullableText,
+      imageApiKind: nullableText,
+      limit: Type.Integer(),
+      assets: Type.Array(Type.Object({ id: uuid, name: Type.String(), hash: Type.String(), role: Type.String() })),
+    }),
+    estimatedCost: Type.Object({
+      status: Type.Literal("UNKNOWN"),
+      imageCount: Type.Integer(),
+      unit: Type.Literal("provider-defined"),
+    }),
+    createdAt: Type.String({ format: "date-time" }),
+    updatedAt: Type.String({ format: "date-time" }),
+    skus: Type.Array(schemaRef(SkuBatchSku)),
+  },
+  { $id: "#/components/schemas/SkuBatch" },
+);
+export type SkuBatch = Static<typeof SkuBatch>;
+export const CreateSkuBatchInput = Type.Object(
+  {
+    category: schemaRef(SkuBatchCategory),
+    composition: Type.Optional(schemaRef(SkuBatchComposition)),
+    sceneDescription: Type.String({
+      maxLength: 4000,
+      description: "可为空，但必须与 sceneReferenceAssetIds 至少提供一种共同场景来源",
+    }),
+    sceneReferenceAssetIds: Type.Optional(Type.Array(Type.String({ format: "uuid" }), { maxItems: 6, uniqueItems: true })),
+    previewSkuCode: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
+    imageResolution: Type.Optional(schemaRef(ImageResolution)),
+    imageAspectRatio: Type.Optional(schemaRef(ImageAspectRatio)),
+    skus: Type.Array(
+      Type.Object({
+        skuCode: Type.Optional(Type.String({ maxLength: 100, description: "选填，留空时按行自动编号并避开本批次已有编号" })),
+        name: Type.String({ minLength: 1, maxLength: 160 }),
+        variant: Type.Optional(Type.String({ maxLength: 300 })),
+        assetIds: Type.Array(Type.String({ format: "uuid" }), { minItems: 1, maxItems: 6, uniqueItems: true }),
+      }),
+      { minItems: 1, maxItems: 100 },
+    ),
+  },
+  { $id: "#/components/schemas/CreateSkuBatchInput", additionalProperties: false },
+);
+export type CreateSkuBatchInput = Static<typeof CreateSkuBatchInput>;
+
+/** 先预留所有手填编号，让预览选择与服务端落库使用相同的批内编号。 */
+export function resolveSkuCodes(rows: readonly { skuCode?: string }[]): string[] {
+  const codes = rows.map((row) => row.skuCode?.trim() ?? "");
+  const reserved = new Set(codes.map((code) => code.toUpperCase()));
+  let next = 1;
+  return codes.map((code, index) => {
+    if (code) return code;
+    next = Math.max(next, index + 1);
+    let generated: string;
+    do {
+      generated = "SKU-" + String(next++).padStart(2, "0");
+    } while (reserved.has(generated));
+    return generated;
+  });
+}
+
+/** 样图确认必须指向用户看过的那次成功任务。 */
+export const ConfirmSkuBatchInput = Type.Object(
+  {
+    action: Type.Union([Type.Literal("PREVIEW"), Type.Literal("DIRECT"), Type.Literal("REMAINING")]),
+    authorizeCharges: Type.Literal(true),
+    imageCount: Type.Integer({ minimum: 1, maximum: 100 }),
+    previewJobId: Type.Optional(uuid),
+  },
+  { $id: "#/components/schemas/ConfirmSkuBatchInput", additionalProperties: false },
+);
+export type ConfirmSkuBatchInput = Static<typeof ConfirmSkuBatchInput>;
+export const RetrySkuBatchInput = Type.Object(
+  { authorizeCharges: Type.Literal(true), previousJobId: uuid },
+  {
+    $id: "#/components/schemas/RetrySkuBatchInput",
+    additionalProperties: false,
+  },
+);
+export type RetrySkuBatchInput = Static<typeof RetrySkuBatchInput>;

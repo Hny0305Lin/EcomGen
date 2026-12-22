@@ -39,6 +39,13 @@ export interface GenerationSnapshot {
   galleryModel?: { id: string; name: string | null } | null;
   dressFormColorMatchProp?: DressFormColorMatchProp["id"];
   ecommerceSkillRecipeIds?: string[];
+  inputFidelity?: "low" | "high";
+  skuBatchId?: string;
+  skuId?: string;
+  skuCode?: string;
+  skuName?: string;
+  skuVariant?: string | null;
+  skuScene?: { category: string; composition: string; description: string; referenceIds: string[] };
 }
 
 export interface OutputRecord {
@@ -86,7 +93,7 @@ export class OutputRepository {
     return row ? mapOutput(row as Row) : undefined;
   }
   public getOutput(id: string): OutputRecord | undefined { const row = this.db.prepare("SELECT * FROM outputs WHERE id=?").get(id); return row ? mapOutput(row as Row) : undefined; }
-  public listOutputs(projectId: string): OutputRecord[] { return (this.db.prepare("SELECT * FROM outputs WHERE project_id=? ORDER BY created_at DESC").all(projectId) as Row[]).map(mapOutput); }
+  public listOutputs(projectId: string): OutputRecord[] { return (this.db.prepare("SELECT * FROM outputs WHERE project_id=? ORDER BY created_at DESC,rowid DESC").all(projectId) as Row[]).map(mapOutput); }
   public listEditOutputs(sessionId: string): OutputRecord[] { return (this.db.prepare("SELECT * FROM outputs WHERE edit_session_id=? ORDER BY created_at ASC").all(sessionId) as Row[]).map(mapOutput); }
   public isOutputInEditSession(sessionId: string, outputId: string): boolean {
     const row = this.db.prepare("SELECT 1 FROM edit_sessions s WHERE s.id=? AND (s.current_output_id=? OR EXISTS (SELECT 1 FROM outputs o WHERE o.id=? AND o.edit_session_id=s.id) OR EXISTS (SELECT 1 FROM outputs o WHERE o.edit_session_id=s.id AND o.root_output_id=?)) LIMIT 1").get(sessionId, outputId, outputId, outputId);
