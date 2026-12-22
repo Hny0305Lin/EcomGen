@@ -1164,6 +1164,9 @@ components:
       properties:
         referenceSeries:
           $ref: "#/components/schemas/ReferenceSeriesInput"
+        autoGenerate:
+          description: 规划成功后仅为本次新增分镜自动创建生图任务，默认关闭。
+          type: boolean
         planningMode:
           $ref: "#/components/schemas/PlanningMode"
         requestedTypes:
@@ -1190,7 +1193,7 @@ components:
           items:
             type: string
         ecommerceSkillRecipeIds:
-          maxItems: 6
+          maxItems: 7
           uniqueItems: true
           description: Selected read-only ecommerce visual recipes. Their source and version are recorded in the repository.
           type: array
@@ -1210,7 +1213,7 @@ components:
           maximum: 12
           type: integer
         dressFormAdultProps:
-          description: 确认成人情趣主题并安排人台道具氛围图，仅适用于人台 AI 规划且图片上限至少为 9。
+          description: 确认成人情趣主题并安排人台道具氛围图，仅适用于单选人台 AI 规划且图片上限至少为 9。
           type: boolean
         imageResolution:
           $ref: "#/components/schemas/ImageResolution"
@@ -3266,6 +3269,9 @@ components:
     AiPlanningInput:
       type: object
       properties:
+        autoGenerate:
+          description: 规划成功后仅为本次新增分镜自动创建生图任务，默认关闭。
+          type: boolean
         planningMode:
           $ref: "#/components/schemas/PlanningMode"
         requestedTypes:
@@ -3290,7 +3296,7 @@ components:
           items:
             type: string
         ecommerceSkillRecipeIds:
-          maxItems: 6
+          maxItems: 7
           uniqueItems: true
           type: array
           items:
@@ -3309,7 +3315,7 @@ components:
           maximum: 12
           type: integer
         dressFormAdultProps:
-          description: 确认成人情趣主题并安排人台道具氛围图，仅适用于人台 AI 规划且图片上限至少为 9。
+          description: 确认成人情趣主题并安排人台道具氛围图，仅适用于单选人台 AI 规划且图片上限至少为 9。
           type: boolean
         imageResolution:
           $ref: "#/components/schemas/ImageResolution"
@@ -3712,6 +3718,9 @@ components:
       required:
         - planningMode
       properties:
+        autoGenerate:
+          description: 规划成功后仅为本次新增分镜自动创建生图任务，默认关闭。
+          type: boolean
         planningMode:
           const: MANUAL
           type: string
@@ -3736,7 +3745,7 @@ components:
             minLength: 1
             type: string
         ecommerceSkillRecipeIds:
-          maxItems: 6
+          maxItems: 7
           uniqueItems: true
           type: array
           items:

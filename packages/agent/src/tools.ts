@@ -1,3 +1,4 @@
+import { MAX_PLANNING_RECIPES } from "@ecomgen/contracts";
 import { Type, type Static } from "@sinclair/typebox";
 import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
 import { ECOM_TEMPLATES, getEcommerceSkillRecipes, templateGuidance, type EcomTemplate } from "@ecomgen/ecom-skill";
@@ -55,7 +56,7 @@ const readSuiteParameters = Type.Object({
 type ReadSuiteParameters = Static<typeof readSuiteParameters>;
 
 const readEcommerceRecipeParameters = Type.Object({
-  recipeIds: Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: 6, uniqueItems: true })
+  recipeIds: Type.Array(Type.String({ minLength: 1 }), { minItems: 1, maxItems: MAX_PLANNING_RECIPES, uniqueItems: true })
 });
 type ReadEcommerceRecipeParameters = Static<typeof readEcommerceRecipeParameters>;
 

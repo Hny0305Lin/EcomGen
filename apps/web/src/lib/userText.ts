@@ -8,7 +8,9 @@ export const EDIT_EXECUTION_MODE_LABEL: Record<string, string> = Object.fromEntr
 
 const EDIT_ERROR_LABEL: Record<string, string> = {
   REFERENCE_ASSET_REQUIRED: "请先选择参考素材",
-  EDIT_TARGET_REQUIRED: "请先标注要修改的区域",
+  EDIT_TARGET_REQUIRED: "请在当前图片上框选或涂抹要修改的区域，再生成计划。",
+  EDIT_PLAN_MASK_REQUIRED: "编辑计划与选区不符，请确认当前图片上的框选或涂抹范围，再生成计划。",
+  EDIT_MASK_OUTPAINT_CONFLICT: "请分两次操作。局部修改时将扩展画布设为 0，扩图时清除可编辑区域。",
   OUTPAINT_CANVAS_REQUIRED: "请先选择扩展画布方向",
   EDIT_VISION_REQUIRED: "当前推理模型无法看图，请标注区域或更换支持视觉的模型",
   CAPABILITY_UNSUPPORTED: "当前模型不支持此编辑操作",

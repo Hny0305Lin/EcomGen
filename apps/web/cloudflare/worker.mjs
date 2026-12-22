@@ -26,17 +26,25 @@ async function downloadResult(filename) {
 }
 
 // 仅部署高熵邀请码的摘要。会话 Cookie 不包含模型密钥，退出后立即清除。
-async function validInvite(value) {
+async function validInvite(value, env) {
   if (typeof value !== 'string' || !/^[a-zA-Z0-9_-]{16,64}$/.test(value)) return false;
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
-  return Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2, '0')).join('') === inviteHash;
+  const digest = Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2, '0')).join('');
+  return digest === inviteHash || (env.ECOMGEN_EXTRA_INVITE_HASHES ?? '').split(/[,\s]+/).includes(digest);
 }
-const inviteScreen = failed => new Response(gate.replace('@@ERROR@@', failed ? '邀请码有误，请检查后再试。' : ''), {
+// 检查页登录后必须直接返回检查页，避免普通工作台自动建库、迁移或恢复任务。
+const inviteScreen = (failed, recovery = false) => new Response((recovery ? gate
+  .replace('action="/enter"','action="/enter?next=recover"')
+  .replace('商品图工作台','本机数据检查').replace('进入工作台','查看检查结果')
+  .replace('套图、分镜、编辑与导出，使用你自己的透明人密钥。','请输入原邀请码。检查只在这台设备上进行，请勿清除网站数据。')
+  : gate).replace('@@ERROR@@', failed ? '邀请码有误，请检查后再试。' : ''), {
   status: failed ? 403 : 200, headers:{ ...headers, 'Content-Type':'text/html; charset=utf-8' }
 });
 
 async function handle(request,env) {
   const url=new URL(request.url), path=url.pathname;
+  const recovery = path === '/recover/' || path === '/recover' || path === '/recover/index.html';
+  const returnToRecovery = path === '/enter' && url.searchParams.get('next') === 'recover';
   const read=request.method==='GET'||request.method==='HEAD';
   if (read && path==='/health') return json({status:'ok',runtime:'studio',suites:suiteCount});
   if (read && path==='/robots.txt') return new Response('User-agent: *\nDisallow: /', {headers});
@@ -47,14 +55,15 @@ async function handle(request,env) {
   if (url.pathname === '/enter' || url.pathname === '/leave') {
     let token = '';
     if (url.pathname === '/enter') {
-      if (Number(request.headers.get('Content-Length')) > 512 || !request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded')) return inviteScreen(true);
+      if (Number(request.headers.get('Content-Length')) > 512 || !request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded')) return inviteScreen(true,returnToRecovery);
       token = new URLSearchParams(await request.text()).get('invite')?.trim();
-      if (!await validInvite(token)) return inviteScreen(true);
+      if (!await validInvite(token, env)) return inviteScreen(true,returnToRecovery);
     }
-    return new Response(null, { status:303, headers:{ ...headers, Location:'/',
+    return new Response(null, { status:303, headers:{ ...headers, Location:returnToRecovery ? '/recover/' : '/',
       'Set-Cookie':'__Host-studio=' + token + '; Secure; HttpOnly; SameSite=Strict; Path=/' + (token ? '' : '; Max-Age=0') }});
   }
-  if (!await signedIn(request)) return read && (path==='/'||request.headers.get('Sec-Fetch-Mode')==='navigate') ? inviteScreen(false) : error('请刷新页面，重新输入邀请码。',403);
+  if (!await signedIn(request, env)) return read && (recovery || path==='/'||request.headers.get('Sec-Fetch-Mode')==='navigate') ? inviteScreen(false,recovery) : error('请刷新页面，重新输入邀请码。',403);
+  if (read && recovery) return new Response(recoveryPage,{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});
   if (path.startsWith('/relay/')) {
     if (request.headers.get('X-Ecomgen')!=='studio'||url.search) return error('不支持的请求',403);
     const image = request.method === 'GET' && imageRoute.exec(path);
@@ -82,9 +91,9 @@ async function handle(request,env) {
   return new Response(response.body,{status:response.status,headers:metadata});
 }
 
-function signedIn(request) {
+function signedIn(request, env) {
   const cookie = request.headers.get('Cookie') ?? '';
-  return validInvite(cookie.match(/(?:^|;\s*)__Host-studio=([^;]+)/)?.[1]);
+  return validInvite(cookie.match(/(?:^|;\s*)__Host-studio=([^;]+)/)?.[1], env);
 }
 
 export default {

@@ -139,7 +139,7 @@ export class JobRepository {
   }
   /** 系列图及 SKU 批次都可能在写事务提交后、入队之前中断。只补投当前仍在等待的任务。 */
   public listPendingSeriesJobs(): JobRecord[] {
-    const rows = this.db.prepare("SELECT * FROM jobs WHERE status='QUEUED' AND cancel_requested=0 AND provider_task_id IS NULL AND ((type='PLAN' AND json_type(input_json, '$.referenceSeries')='object') OR (type='GENERATE' AND (json_type(input_json, '$.series')='object' OR json_type(input_json, '$.skuBatchId')='text')))").all() as Row[];
+    const rows = this.db.prepare("SELECT * FROM jobs WHERE status='QUEUED' AND cancel_requested=0 AND provider_task_id IS NULL AND ((type='PLAN' AND json_type(input_json, '$.referenceSeries')='object') OR (type='GENERATE' AND (json_type(input_json, '$.series')='object' OR json_type(input_json, '$.skuBatchId')='text' OR json_type(input_json, '$.autoPlanJobId')='text')))").all() as Row[];
     return rows.map(mapJob);
   }
   public listJobs(projectId: string): JobRecord[] { return (this.db.prepare("SELECT * FROM jobs WHERE project_id=? ORDER BY created_at DESC").all(projectId) as Row[]).map(mapJob); }

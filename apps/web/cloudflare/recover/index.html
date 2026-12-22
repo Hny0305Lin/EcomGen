@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; worker-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>本机数据检查 · EcomGen</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101012;color:#f1efea;font:15px/1.65 system-ui,'Microsoft Yahei',sans-serif;color-scheme:dark}
+main,header{width:min(900px,92%);margin:auto}header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding:20px 0;border-bottom:1px solid #303034;font-size:14px;color:#b9b8b3}header b{color:#f1efea;font-size:20px;letter-spacing:-.6px}
+header b:before{content:'';display:inline-block;width:13px;height:13px;border-radius:50%;border:3px solid #e5ac44;margin-right:10px;vertical-align:-1px}
+main{padding:clamp(18px,4vh,44px) 0}h1,h2,p,dl,dd{margin:0}h1{font-size:clamp(24px,3vw,32px);letter-spacing:.02em}h2{font-size:18px}p,dt{color:#bcbbb7}h1+p,h2+p,p+p{margin-top:5px}
+section{margin:20px 0;border:1px solid #37363b;border-radius:18px;padding:clamp(16px,3vw,26px);background:#19191d}
+#lead{font-size:18px;color:#f1bf62;font-weight:600}#details{white-space:pre-line}dl{display:grid;grid-template-columns:repeat(4,1fr);gap:15px 12px;margin:20px 0;padding:18px 0;border:solid #38383b;border-width:1px 0}
+dt,small{font-size:14px}dd{font-size:24px;font-weight:600;line-height:1.35;font-variant-numeric:tabular-nums}button,a{font:inherit;cursor:pointer;color:inherit}button{padding:9px 15px;background:#26262a;border:1px solid #49484d;border-radius:10px;font-weight:500}button:hover{border-color:#e7b65a}button:disabled{opacity:.5;cursor:wait}button.primary{background:#e7af4a;color:#1a140a;border-color:transparent;font-weight:600}small{color:#aeaca7}.row{margin-top:16px}#downloads{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}#note,#tip{color:#f0c16c}#note:not(:empty){margin-top:12px}footer{display:flex;flex-wrap:wrap;gap:24px;margin-top:14px}a{color:#dddbd5;text-underline-offset:4px}a:hover{color:#f1bf62}
+@media(max-width:620px){dl{grid-template-columns:1fr 1fr}main{padding:20px 0}section{margin:14px 0}header{padding:14px 0}}
+</style>
+<script type="module" src="/inspect.js"></script>
+</head>
+<body>
+<header><b>EcomGen</b><span>只读检查　·　仅在本机处理</span></header>
+<main>
+<h1>本机数据检查</h1>
+<p>检查当前浏览器用户在本站保存的记录和文件。不会上传素材、修改项目或调用模型。</p>
+<section aria-label="检查结果">
+<p id="lead" role="status">正在检查本机记录和文件…</p>
+<p id="details">请勿清除网站数据。若页面一直没变化，请检查网络并重新加载。</p>
+<dl id="counts" hidden style="display:none"></dl>
+<p id="tip"></p>
+<div class="row"><div><button id="copy" class="primary" hidden>复制检查结果</button> <button id="again">重新检查</button></div><small>只复制统计和提示，不含名称、图片或密钥。</small></div>
+</section>
+<section id="backup" hidden>
+<h2>保存到电脑</h2>
+<p>历史导出 ZIP 和分层 PSD 可单独保存。图片和模板按类别打包，大批素材请逐包下载。文件可能包含商品信息和提示词，请自己保管。</p>
+<p>本次检查中，上传图和生成图的 group-1 文件夹与「组 1」的导出文件来自同一项目目录，其他组以此类推。下载不会自动重建项目。</p>
+<div id="downloads"></div><p id="note" role="status"></p>
+</section>
+<small>不同电脑、Chrome 和 Edge、右上角不同头像下的浏览器用户各自保存数据。请在原来的浏览器中打开这个页面。</small>
+<footer><a href="/suite-forge">查看套图工坊</a><a href="/">回到项目画廊</a></footer>
+</main>
+</body>
+</html>

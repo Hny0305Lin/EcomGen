@@ -23,7 +23,7 @@ export async function executeJob(ctx: WorkerContext, queueJob: { data: EcomJobPa
   const { repository, events } = ctx;
   const job = repository.getJob(queueJob.data.jobId); if (!job) throw new Error(`Database job is missing: ${queueJob.data.jobId}`);
   // SKU 失败后只能由一次新的付费授权产生新任务，忽略同一队列任务的迟到投递。
-  if (job.input.skuBatchId && job.status !== "QUEUED") return;
+  if ((job.input.skuBatchId || job.input.autoPlanJobId) && job.status !== "QUEUED") return;
   if (job.status === "CANCELLED" || job.status === "SUCCEEDED" || (job.status === "FAILED" && !job.retryable) || job.cancelRequested) return;
   await ctx.updateJob(job, { status: "RUNNING", progress: 5, error: null });
   const cancellation = startJobCancellation(repository, job);
@@ -74,7 +74,7 @@ export async function executeJob(ctx: WorkerContext, queueJob: { data: EcomJobPa
     }
     const paidState = repository.getJob(job.id)?.providerTaskId;
     const downloadFailed = error instanceof ImageDownloadError;
-    const unknown = !downloadFailed && Boolean(job.input.series || job.input.referenceSeries || job.input.skuBatchId) && paidState === EXTERNAL_REQUEST_STARTED
+    const unknown = !downloadFailed && Boolean(job.input.series || job.input.referenceSeries || job.input.skuBatchId || job.input.autoPlanJobId) && paidState === EXTERNAL_REQUEST_STARTED
       && (!(error instanceof ProviderError) || error.status >= 500 || error.status === 408);
     restoreGenerationItem(ctx, job);
     await ctx.updateJob(job, {
@@ -97,7 +97,7 @@ function restoreGenerationItem({ repository }: WorkerContext, job: JobRecord): v
   const projectId = projectIdFor(job);
   if (!job.input.series && !job.input.skuBatchId) {
     const item = repository.getStoryboardItem(job.storyboardItemId);
-    if (item?.status !== "GENERATING" || dressFormShotFromAssetType(item.assetType)?.view !== DRESS_FORM_COLOR_MATCH_VIEW) return;
+    if (item?.status !== "GENERATING" || (!job.input.autoPlanJobId && dressFormShotFromAssetType(item.assetType)?.view !== DRESS_FORM_COLOR_MATCH_VIEW)) return;
     if (repository.listJobs(projectId).some((other) => other.id !== job.id && other.type === "GENERATE" && other.storyboardItemId === item.id && (other.status === "QUEUED" || other.status === "RUNNING"))) return;
   }
   const hasOutput = repository.listOutputs(projectId).some((output) => output.storyboardItemId === job.storyboardItemId);

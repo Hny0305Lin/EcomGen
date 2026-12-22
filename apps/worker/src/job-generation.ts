@@ -3,7 +3,7 @@ import type { JobRecord } from "@ecomgen/core";
 import { EXTERNAL_REQUEST_STARTED } from "@ecomgen/core";
 import { DEFAULT_DRESS_FORM_COLOR_MATCH_PROP, DRESS_FORM_ASPECT_RATIO, DRESS_FORM_COLOR_MATCH_VIEW, dressFormColorMatchProp, dressFormShotFromAssetType, fixedShotFromAssetType, seriesImageInputLimit, imageModelInputLimit, isSeedream55Model, resolveOpenAiImageSize, supportsOpenAiImageOutputFormat, supportsOpenAiImageQuality, updateDressFormColorMatchTitle } from "@ecomgen/contracts";
 import type { ImageAspectRatio, ImageResolution } from "@ecomgen/contracts";
-import { dressFormGenerationDirection, getTemplate, updateDressFormColorMatchPrompt } from "@ecomgen/ecom-skill";
+import { dressFormGenerationDirection, dressFormShotNotes, getTemplate, updateDressFormColorMatchPrompt } from "@ecomgen/ecom-skill";
 import { highInputFidelityForOpenAiImageModel } from "@ecomgen/providers";
 import { assertPixelProtectedInputs, selectGenerationAssets, withGenerationAssetRoles, assignImageHandles } from "./visual-assets.js";
 import { extensionForMime, generationKeyFor, outputDerivatives } from "./context.js";
@@ -99,7 +99,10 @@ export async function executeGeneration(ctx: WorkerContext, job: JobRecord, sign
   const prompt = revision && !isRetry
     ? await reviseGenerationPrompt(project, basePrompt, revision)
     : basePrompt;
-  const shotPrompt = dressFormShot ? `${dressFormGenerationDirection(dressFormShot, project.promptLanguage, colorMatchProp)}\n\n${prompt}` : prompt;
+  // 改稿模型可能改写棚拍要求。将配方布景放在补充说明之后，单镜重做也只下发一次。
+  const shotPrompt = dressFormShot
+    ? [dressFormShotNotes(prompt), dressFormGenerationDirection(dressFormShot, project.promptLanguage, colorMatchProp)].join("\n\n")
+    : prompt;
   const compiledPrompt = withGenerationAssetRoles(shotPrompt, generationInputs, skuScene ? undefined : assignImageHandles(projectAssets), !skuScene && isSeedream55Model(model.id));
   const existingOutput = repository.getOutputByGenerationKey(generationKey);
   if (existingOutput) {

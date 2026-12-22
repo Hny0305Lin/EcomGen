@@ -147,12 +147,14 @@ describe("设置抽屉 · Provider", () => {
     openDrawer();
     await user.click(await screen.findByRole("button", { name: /添加 Provider/ }));
     await user.type(screen.getByLabelText(/名称/), "测试 Provider");
-    await user.type(screen.getByLabelText("API Key"), "sk-test");
+    const apiKey = "tmr-sk-abc123def45678.test+token==";
+    await user.click(screen.getByLabelText("API Key"));
+    await user.paste(apiKey);
     await user.click(screen.getByRole("button", { name: "获取模型列表" }));
 
     expect(await screen.findByText("选择要添加的模型")).toBeInTheDocument();
     expect(screen.getByText(/共 4 个模型/)).toBeInTheDocument();
-    expect(captured).toEqual({ baseUrl: PROVIDER_BASE_URL, apiKey: "sk-test" });
+    expect(captured).toEqual({ baseUrl: PROVIDER_BASE_URL, apiKey });
 
     await user.click(screen.getByRole("checkbox", { name: /claude-sonnet-4/ }));
     await user.click(screen.getByRole("checkbox", { name: /gemini-2\.5-flash-image/ }));

@@ -338,7 +338,7 @@ export function ProviderFormView({ view, onDone }: Props) {
         }
       >
         <Input.Password
-          placeholder={hasSavedKey ? "留空保留原密钥" : "sk-..."}
+          placeholder={hasSavedKey ? "留空保留原密钥" : "粘贴完整密钥，保留 tmr-sk- 等前缀"}
           autoComplete="off"
           onPaste={handleConnectionPaste("apiKey")}
         />

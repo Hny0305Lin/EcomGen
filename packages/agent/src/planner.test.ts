@@ -123,6 +123,11 @@ describe("planStoryboard", () => {
     const result = await planStoryboard(dressFormInput);
     expect(result.items.map((item) => item.assetType)).toEqual(requiredDressFormItems.map((item) => item.assetType));
     expect(result.items.every((item) => item.mode === "CREATIVE" && item.referencedAssets[0] === "garment")).toBe(true);
+    expect(captured.prompt).toContain("#E8DFD1");
+    for (const item of result.items) {
+      expect(item.promptInstruction).toContain("暖米白色 #E8DFD1");
+      expect(item.promptInstruction).toMatch(/胡桃木桌面.*花瓶/);
+    }
   });
 
   it("人台配方可独立手动规划，并按需追加不同的工艺特写", async () => {
@@ -191,7 +196,8 @@ describe("planStoryboard", () => {
       const item = result.items[index + 8];
       expect(item).toMatchObject({ assetType, sortOrder: index + 8, referencedAssets: ["garment"], shotRole: "SCENE" });
       expect(item?.promptInstruction).toMatch(prompt);
-      expect(item?.promptInstruction).toContain("哑光黑无缝棚景");
+      expect(item?.promptInstruction).toMatch(/胡桃木桌面.*暖米白色 #E8DFD1.*花瓶/);
+      expect(item?.promptInstruction).not.toMatch(/哑光黑无缝棚景|落地支架|腿段及支架/);
     }
     if (targetImageCount === 12) expect(result.items[11]?.templateVariant).toBe("cross-buckle");
   });
@@ -478,10 +484,30 @@ describe("planImageEdit", () => {
     expect(result.requiresConfirmation).toBe(true);
   });
 
-  it("严格蒙版和歧义计划必须要求用户补充", async () => {
-    captured.editResponse = { operation: "NATURAL_FUSION", executionMode: "NEED_INPUT", userSummary: "需要确认目标", prompt: "", targetAnnotationIds: [], targetDescription: "多个可能目标", targetConfidence: 0.4, clarification: "请确认要修改哪一个目标。", requiresConfirmation: false, compositePolicy: "PROVIDER_RESULT", memoryPatch: {} };
-    const result = await planImageEdit(editInput);
-    expect(result.executionMode).toBe("NEED_INPUT");
-    expect(result.clarification).toContain("请确认");
+  const preciseEdit = { operation: "PRECISE_INPAINT", executionMode: "MODEL_DIRECTED", userSummary: "修正商品外观", prompt: "Edit only the product.", targetAnnotationIds: [], targetDescription: "商品", targetConfidence: 0.9, clarification: null, requiresConfirmation: true, compositePolicy: "PROVIDER_RESULT", memoryPatch: {} };
+
+  it.each([
+    { operation: "PRECISE_INPAINT", requiresConfirmation: false },
+    { operation: "NATURAL_FUSION", requiresConfirmation: true },
+  ])("有选区时 $operation 按实际蒙版锁定合成范围并重新判断是否确认", async ({ operation, requiresConfirmation }) => {
+    captured.editResponse = { ...preciseEdit, operation, requiresConfirmation: !requiresConfirmation };
+    const result = await planImageEdit({ ...editInput, hasEditMask: true });
+    expect(result).toMatchObject({ operation, executionMode: "MASKED", compositePolicy: "MASK_LOCKED", requiresConfirmation });
+  });
+
+  it.each(["MODEL_DIRECTED", "MASKED"])("精确修改缺少本轮选区时要求补画，模型返回 %s", async (executionMode) => {
+    captured.editResponse = { ...preciseEdit, executionMode };
+    await expect(planImageEdit({ ...editInput, memorySummary: { constraints: ["只修改选区内的商品"] } })).rejects.toThrow("EDIT_TARGET_REQUIRED");
+  });
+
+  it.each([true, false])("澄清请求不触发精确修改或自动生图，hasEditMask=%s", async (hasEditMask) => {
+    captured.editResponse = { ...preciseEdit, executionMode: "NEED_INPUT", prompt: "", clarification: "请确认要修改哪一个目标。" };
+    const result = await planImageEdit({ ...editInput, hasEditMask });
+    expect(result).toMatchObject({ executionMode: "NEED_INPUT", requiresConfirmation: false, clarification: "请确认要修改哪一个目标。" });
+  });
+
+  it("扩图与本轮选区冲突时要求分开操作，避免忽略选区", async () => {
+    captured.editResponse = { ...preciseEdit, operation: "OUTPAINT", executionMode: "OUTPAINT" };
+    await expect(planImageEdit({ ...editInput, hasEditMask: true, hasCanvasExpansion: true })).rejects.toThrow("EDIT_MASK_OUTPAINT_CONFLICT");
   });
 });

@@ -126,3 +126,6 @@ export const TIKTOK_TITLE_MAX = 200;
 /** Listing 卖点补充、必含词与禁用词输入的长度上限。 */
 export const MAX_LISTING_SELLING_POINTS_LENGTH = 2000;
 export const MAX_LISTING_KEYWORDS_LENGTH = 500;
+
+/** 工作台支持同时规划的电商视觉配方数。 */
+export const MAX_PLANNING_RECIPES = 7;

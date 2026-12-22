@@ -22,6 +22,8 @@ if (!page.includes(fallback)) throw Error('无法添加工作台启动提示，�
 await writeFile(out+'/index.html',page);
 await writeFile(out+'/bootstrap.js',(await load('bootstrap.js')).replace('@@ENTRY@@',entry));
 await cp(path('bridge.js'),out+'/bridge.js');
+await build({entryPoints:[path('recover/inspect.js'),path('recover/records.js')],outdir:out,format:'esm',bundle:true,
+  absWorkingDir:path('./'),minify:true,target:'es2022',platform:'browser'});
 await cp(fileURLToPath(import.meta.resolve('@sqlite.org/sqlite-wasm/sqlite3.wasm')),out+'/sqlite3.wasm');
 await cp(fileURLToPath(import.meta.resolve('@resvg/resvg-wasm/index_bg.wasm')),out+'/resvg.wasm');
 const files = path('runtime/files.ts');
@@ -42,5 +44,6 @@ await writeFile(out+'/suites.bin',catalog);
 db.close();
 const constants = { gate: await load('gate.html'), inviteHash, stylesheet:await load('style.css'), upstream:PROVIDER_BASE_URL, suiteCount:rows.length };
 const bundle = Object.entries(constants).map(([name,value])=>'const '+name+'='+JSON.stringify(value)+';').join('\n')+'\n'+await load('worker.mjs');
-await writeFile(path('dist/worker.mjs'),bundle);
+// 独立返回检查页，避免静态资源的 SPA 回退意外启动工作台。
+await writeFile(path('dist/worker.mjs'),bundle+'\nconst recoveryPage='+JSON.stringify(await load('recover/index.html'))+';\n');
 console.log('EcomGen',entry,rows.length,'suites',catalog.length,'bytes');

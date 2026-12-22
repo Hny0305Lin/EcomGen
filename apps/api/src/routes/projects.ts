@@ -307,6 +307,7 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
     let ecommerceRecipes;
     try { ecommerceRecipes = getEcommerceSkillRecipes(ecommerceSkillRecipeIds, "PLAN"); }
     catch (error) { throw new ApiError(400, "VALIDATION_ERROR", error instanceof Error ? error.message : "Invalid ecommerce recipe selection"); }
+    if (body.autoGenerate && !ecommerceRecipes.length) verifyModel(repository, project.imageProviderId, project.imageModelId, "image");
     if (ecommerceRecipes.length > 0) {
       const imageAssets = repository.listAssets(projectId).filter((asset) => asset.mimeType.startsWith("image/"));
       const productCount = imageAssets.filter((asset) => asset.role === "PRODUCT_TRUTH").length;
@@ -346,17 +347,22 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const requestedImageCount = planningMode === "AI"
       ? body.targetImageCount === undefined ? DEFAULT_TARGET_IMAGE_COUNT : planningImageCount(body.targetImageCount)
       : undefined;
-    const targetImageCount = dressFormSelected && requestedImageCount !== undefined
+    if (requestedImageCount !== undefined && requestedImageCount < ecommerceSkillRecipeIds.length) {
+      throw new ApiError(400, "VALIDATION_ERROR", `已选 ${ecommerceSkillRecipeIds.length} 个配方，请增加规划图片数或减少配方。`);
+    }
+    const dressFormOnly = dressFormSelected && ecommerceSkillRecipeIds.length === 1;
+    const targetImageCount = dressFormOnly && requestedImageCount !== undefined
       ? Math.max(requestedImageCount, MIN_DRESS_FORM_SHOTS)
       : requestedImageCount;
-    if (body.dressFormAdultProps && (!dressFormSelected || (targetImageCount ?? 0) < MIN_DRESS_FORM_EXTENDED_LIMIT)) {
-      throw new ApiError(400, "VALIDATION_ERROR", "成人道具氛围图需要服装人台多视角配方，且规划图片上限至少为 9 张");
+    if (body.dressFormAdultProps && (!dressFormOnly || (targetImageCount ?? 0) < MIN_DRESS_FORM_EXTENDED_LIMIT)) {
+      throw new ApiError(400, "VALIDATION_ERROR", "成人道具氛围图需要单选服装人台多视角配方，且规划图片上限至少为 9 张");
     }
     const input = {
       // 规划修订号参与指纹：项目事实变化后旧规划任务不再被复用，避免结果基于过期内容
       planningRevision: project.planningRevision,
       ...(dressFormSelected ? { dressFormRecipeVersion: DRESS_FORM_RECIPE_VERSION } : {}),
       planningMode,
+      ...(body.autoGenerate ? { autoGenerate: true } : {}),
       requestedTypes,
       requestedSuiteShots: requestedSuiteShots.length ? requestedSuiteShots : undefined,
       requestedFixedShotIds: requestedFixedShotIds?.length ? requestedFixedShotIds : undefined,

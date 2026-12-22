@@ -15,6 +15,9 @@ describe("用户可见文案映射", () => {
 
   it("将编辑错误码转换为中文提示", () => {
     expect(editErrorLabel("REFERENCE_ASSET_REQUIRED")).toBe("请先选择参考素材");
+    expect(editErrorLabel("EDIT_TARGET_REQUIRED")).toContain("框选或涂抹");
+    expect(editErrorLabel("EDIT_PLAN_MASK_REQUIRED")).toContain("选区");
+    expect(editErrorLabel("EDIT_MASK_OUTPAINT_CONFLICT")).toContain("扩展画布");
     expect(editErrorLabel("EDIT_VISION_REQUIRED")).toBe("当前推理模型无法看图，请标注区域或更换支持视觉的模型");
     expect(editErrorLabel("CAPABILITY_UNSUPPORTED: selected image model cannot execute masked edits")).toBe("当前模型不支持此编辑操作");
   });

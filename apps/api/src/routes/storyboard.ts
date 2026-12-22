@@ -8,6 +8,7 @@ import {
   CreateGenerationJobInput,
   DEFAULT_DRESS_FORM_COLOR_MATCH_PROP,
   DRESS_FORM_COLOR_MATCH_VIEW,
+  DRESS_FORM_RECIPE_VERSION,
   UpdateStoryboardItemInput,
   IMAGE_ASPECT_RATIOS,
   IMAGE_OUTPUT_FORMATS,
@@ -197,6 +198,7 @@ export function registerStoryboardRoutes(app: FastifyInstance, ctx: ApiContext):
         // 有效 Provider/模型参与指纹：切换 Provider 或模型必须产生新任务，不能复用旧结果
         const effectiveProviderId = overrideProviderId ?? item.imageProviderId;
         const effectiveModelId = overrideModelId ?? item.imageModelId;
+        const dressFormShot = dressFormShotFromAssetType(item.assetType);
         for (let index = 0; index < candidateCount; index++) {
           const input = {
             revision,
@@ -206,7 +208,8 @@ export function registerStoryboardRoutes(app: FastifyInstance, ctx: ApiContext):
             imageAspectRatio: overrideAspect ?? item.imageAspectRatio,
             quality: overrideQuality,
             outputFormat: overrideOutputFormat,
-            ...(dressFormShotFromAssetType(item.assetType)?.view === DRESS_FORM_COLOR_MATCH_VIEW
+            ...(dressFormShot ? { dressFormRecipeVersion: DRESS_FORM_RECIPE_VERSION } : {}),
+            ...(dressFormShot?.view === DRESS_FORM_COLOR_MATCH_VIEW
               ? { dressFormColorMatchProp: dressFormColorMatchProp(item.templateVariant)?.id ?? DEFAULT_DRESS_FORM_COLOR_MATCH_PROP.id }
               : {}),
             ...(item.series ? { series: item.series, finalPrompt: item.promptInstruction } : {}),

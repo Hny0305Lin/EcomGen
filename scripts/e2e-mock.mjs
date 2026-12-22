@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { crc32, deflateSync, gzipSync } from "node:zlib";
 import { mockSeriesImages, mockSeriesPlan, testReferenceSeries } from "./e2e-reference-series.mjs";
-import { PROVIDER_BASE_URL } from "../packages/contracts/dist/index.js";
+import { DRESS_FORM_RECIPE_VERSION, PROVIDER_BASE_URL } from "../packages/contracts/dist/index.js";
 
 const root = resolve(import.meta.dirname, "..");
 const dataDir = mkdtempSync(join(root, "data-e2e-mock-"));
@@ -168,13 +168,13 @@ try {
           mode: "CREATIVE",
           promptInstruction: direction === "accessories"
             ? "保持原款服装，侧边低台陈列一根点亮的蜡烛。"
-            : "保持商品原图的服装款式、颜色和结构，用黑底弱斜光拍摄实体人台。",
+            : "保持商品原图的服装款式、颜色和结构，保留黑底暗红龙纹与系带，按指定角度拍摄实体人台。",
           dressFormAccessoryEvidence: direction === "accessories" ? { source: "PROJECT", cue: "成人情趣服饰" } : null,
           factClaims: [],
           sortOrder: index,
         }));
         response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
-        for (const [delta, finish_reason] of [[{ content: JSON.stringify({ campaignStyleLock: "matte black studio with a dim oblique key", items }) }, null], [{}, "stop"]]) {
+        for (const [delta, finish_reason] of [[{ content: JSON.stringify({ campaignStyleLock: "warm ivory form on walnut, soft upper-left light", items }) }, null], [{}, "stop"]]) {
           response.write(`data: ${JSON.stringify({ id: "mock-dress-form", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
         }
         response.end("data: [DONE]\n\n");
@@ -668,9 +668,12 @@ try {
   assert.deepEqual(dressFormItems.map((item) => item.assetType), ["dress-form/front", "dress-form/left", "dress-form/right", "dress-form/back", "dress-form/front-left-45", "dress-form/front-right-45"]);
   const requiredShotDeletion = await fetch(`${base}/storyboard-items/${dressFormItems[1].id}`, { method: "DELETE" });
   assert.equal(requiredShotDeletion.status, 409);
+  // 已保存的旧版分镜也应能直接重做，不把衣料的黑底当成布景改色。
+  await requestJson(`${base}/storyboard-items/${dressFormItems[2].id}`, "PATCH", { promptInstruction: "保持原款服装黑底暗红龙纹与系带，人台带落地底座。使用哑黑无缝影棚弧幕。" });
   await requestJson(`${base}/projects/${customProject.id}/storyboard/confirm`, "POST", { version: dressFormStoryboard.storyboard.version });
   const dressFormGeneration = await requestJson(`${base}/projects/${customProject.id}/generation-jobs`, "POST", { storyboardItemIds: dressFormItems.map((item) => item.id) });
   assert.equal(dressFormGeneration.jobs.length, 6);
+  assert.ok(dressFormGeneration.jobs.every((job) => job.input.dressFormRecipeVersion === DRESS_FORM_RECIPE_VERSION));
   const dressFormResults = await Promise.all(dressFormGeneration.jobs.map((job) => waitJob(base, job.id)));
   assert.ok(dressFormResults.every((job) => job.status === "SUCCEEDED"), JSON.stringify(dressFormResults));
   const rightRemake = await requestJson(`${base}/projects/${customProject.id}/generation-jobs`, "POST", { storyboardItemIds: [dressFormItems[5].id], revision: "改用更柔和的灯光" });
@@ -679,8 +682,13 @@ try {
   const dressFormOutputs = await requestJson(`${base}/projects/${customProject.id}/outputs`, "GET");
   const rightRemakeOutput = dressFormOutputs.find((output) => output.jobId === rightRemake.jobs[0].id);
   assert.match(rightRemakeOutput.generationSnapshot.compiledPrompt, /人台自身的右侧转 45°.*胸前轮廓朝画面右方/);
-  assert.match(rightRemakeOutput.generationSnapshot.compiledPrompt, /哑光黑无缝棚景与低亮度左上斜侧柔光/);
-  assert.match(rightRemakeOutput.generationSnapshot.compiledPrompt, /落地支架的米白色哑光塑料/);
+  for (const job of [...dressFormGeneration.jobs, rightRemake.jobs[0]]) {
+    const prompt = dressFormOutputs.find((output) => output.jobId === job.id).generationSnapshot.compiledPrompt;
+    assert.match(prompt, /平底直接坐落在深胡桃木桌面上.*接触阴影.*暖米白色 #E8DFD1.*5000 K.*虚化.*花瓶/);
+    assert.match(prompt, /80%.*可见桌面/);
+    assert.doesNotMatch(prompt, /落地支架|落地底座|哑黑无缝影棚/);
+    if (job.id !== rightRemake.jobs[0].id) assert.match(prompt, /黑底暗红龙纹与系带/);
+  }
   assert.match(rightRemakeOutput.generationSnapshot.compiledPrompt, /用更柔和的灯光拍摄实体人台/);
   const dressFormGallery = await requestJson(`${base}/gallery/albums/${customProject.id}/images?view=MANNEQUIN`, "GET");
   assert.equal(dressFormGallery.total, 7);
@@ -726,7 +734,8 @@ try {
     const storyboardItemId = propItems[index].id;
     const output = accessoryOutputs.find((item) => item.storyboardItemId === storyboardItemId);
     assert.match(output.generationSnapshot.compiledPrompt, prompt);
-    assert.match(output.generationSnapshot.compiledPrompt, /哑光黑无缝棚景与低亮度左上斜侧柔光/);
+    assert.match(output.generationSnapshot.compiledPrompt, /胡桃木桌面.*暖米白色 #E8DFD1.*花瓶/);
+    assert.doesNotMatch(output.generationSnapshot.compiledPrompt, /落地支架|腿段及支架|哑光黑无缝棚景/);
     assert.ok(accessoryGallery.items.some((item) => item.storyboardItemId === storyboardItemId && item.tags.includes(tag)));
   }
   const colorMatchOutputs = [["十字扣", accessoryOutputs.find((output) => output.storyboardItemId === colorMatchItem.id).id]];

@@ -85,7 +85,7 @@ function parseDeepLink(text: string, scheme: string): ProviderConnectionDraft | 
   }
 }
 
-/** 逐行扫描：环境变量对、http(s) 地址、sk-/AIza/长令牌样式的密钥。 */
+/** 逐行扫描：环境变量对、http(s) 地址、带前缀的 sk- 密钥、AIza 密钥和长令牌。 */
 function scanPlainConnectionText(text: string): ProviderConnectionDraft | null {
   let apiKey: string | undefined;
   let baseUrl: string | undefined;
@@ -110,7 +110,9 @@ function scanPlainConnectionText(text: string): ProviderConnectionDraft | null {
   if (!apiKey) {
     // 在剔除 URL 片段后的文本里找密钥，避免把 URL 里的 base64 参数误当密钥
     const urlFree = urlMatches.reduce((remaining, match) => remaining.replaceAll(match, " "), text);
-    const skStyle = /\bsk-[A-Za-z0-9_-]{8,}/.exec(urlFree);
+    // tmr-sk-、oho-sk- 等前缀属于密钥；连字符也能形成单词边界，不能用 \bsk- 从中间截取。
+    // 按 RFC 6750 的 Bearer 令牌字符集匹配，保留分段符号和末尾填充。
+    const skStyle = /(?<![\w-])(?:[A-Za-z0-9_]+-)*sk-[A-Za-z0-9._~+/-]{8,}=*/.exec(urlFree);
     const googleStyle = /\bAIza[A-Za-z0-9_-]{30,}/.exec(urlFree);
     // 兜底长令牌：JWT/自定义前缀密钥；用显式边界而不是 \b（- 不是单词字符）
     const bareToken = /(^|[^A-Za-z0-9_-])([A-Za-z0-9_-]{40,})(?![A-Za-z0-9_-])/.exec(urlFree);

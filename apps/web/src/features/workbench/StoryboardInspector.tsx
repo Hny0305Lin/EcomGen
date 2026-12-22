@@ -170,7 +170,7 @@ export function StoryboardInspector({
         ]}
         onChange={(value) => setDraftField({ mode: value as Draft["mode"] })}
       />
-      {dressFormShot ? <p className={styles.protectHint}>生图时锁定{dressFormShot.label}方向和实体人台棚拍布置。</p> : null}
+      {dressFormShot ? <p className={styles.protectHint}>按「{dressFormShot.label}」取景，整组沿用同一具暖米白人台、木桌和背景花瓶。</p> : null}
       {draft.mode === "PIXEL_PROTECTED" ? (
         <p className={styles.protectHint}>
           <ShieldCheck size={14} strokeWidth={1.75} aria-hidden />

@@ -138,7 +138,7 @@ export function WorkbenchPage() {
               <span className={styles.railLabel}>配置面板</span>
             </div>
           ) : (
-            <SetupPanel detail={detail} selectedFixedShotIds={selectedFixedShotIds} onFixedShotIdsChange={setSelectedFixedShotIds} />
+            <SetupPanel detail={detail} selectedFixedShotIds={selectedFixedShotIds} onFixedShotIdsChange={setSelectedFixedShotIds} onPlanCompleted={(autoGenerate) => { if (autoGenerate) setView("results"); else setView("storyboard"); }} />
           )}
         </aside>
         <main className={styles.preview}>

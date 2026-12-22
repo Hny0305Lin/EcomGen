@@ -9,7 +9,7 @@ export interface StructuredOutputSchema {
 
 const noAdditionalProperties = { additionalProperties: false } as const;
 
-export function storyboardOutputSchema(includeTextCreative: boolean, includeDressFormAccessoryEvidence: boolean): StructuredOutputSchema {
+export function storyboardOutputSchema(includeTextCreative: boolean, includeDressFormAccessoryEvidence: boolean, recipeIds: readonly string[] = []): StructuredOutputSchema {
   const itemProperties = {
     assetType: { type: "string" },
     displayName: { type: "string" },
@@ -21,6 +21,7 @@ export function storyboardOutputSchema(includeTextCreative: boolean, includeDres
     promptInstruction: { type: "string" },
     factClaims: { type: "array", items: { type: "string" } },
     riskFlags: { type: "array", items: { type: "string" } },
+    ...(recipeIds.length > 1 ? { recipeId: { type: "string", enum: recipeIds } } : {}),
     sortOrder: { type: "integer", minimum: 0 },
     ...(includeTextCreative ? { textCreative: { anyOf: [TEXT_CREATIVE_COPY, { type: "null" }] } } : {}),
     ...(includeDressFormAccessoryEvidence ? { dressFormAccessoryEvidence: { anyOf: [{

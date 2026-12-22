@@ -2216,6 +2216,8 @@ export interface components {
         };
         CreatePlanningJobInput: {
             referenceSeries?: components["schemas"]["ReferenceSeriesInput"];
+            /** @description 规划成功后仅为本次新增分镜自动创建生图任务，默认关闭。 */
+            autoGenerate?: boolean;
             planningMode?: components["schemas"]["PlanningMode"];
             requestedTypes?: string[];
             /** @description 套图分镜 assetType 列表（<suiteId>::<shotId>，仅手动规划使用）；每个分镜生成一条分镜，可与 requestedTypes 混选。 */
@@ -2228,7 +2230,7 @@ export interface components {
             userInstruction?: string;
             candidatesPerType?: number;
             targetImageCount?: number;
-            /** @description 确认成人情趣主题并安排人台道具氛围图，仅适用于人台 AI 规划且图片上限至少为 9。 */
+            /** @description 确认成人情趣主题并安排人台道具氛围图，仅适用于单选人台 AI 规划且图片上限至少为 9。 */
             dressFormAdultProps?: boolean;
             imageResolution?: components["schemas"]["ImageResolution"];
             imageAspectRatio?: components["schemas"]["ImageAspectRatio"];
@@ -3020,6 +3022,8 @@ export interface components {
             nextCursor: string | null;
         };
         AiPlanningInput: {
+            /** @description 规划成功后仅为本次新增分镜自动创建生图任务，默认关闭。 */
+            autoGenerate?: boolean;
             planningMode?: components["schemas"]["PlanningMode"];
             requestedTypes?: string[];
             requestedSuiteShots?: string[];
@@ -3029,7 +3033,7 @@ export interface components {
             userInstruction?: string;
             candidatesPerType?: number;
             targetImageCount?: number;
-            /** @description 确认成人情趣主题并安排人台道具氛围图，仅适用于人台 AI 规划且图片上限至少为 9。 */
+            /** @description 确认成人情趣主题并安排人台道具氛围图，仅适用于单选人台 AI 规划且图片上限至少为 9。 */
             dressFormAdultProps?: boolean;
             imageResolution?: components["schemas"]["ImageResolution"];
             imageAspectRatio?: components["schemas"]["ImageAspectRatio"];
@@ -3206,6 +3210,8 @@ export interface components {
             jobs: components["schemas"]["Job"][];
         };
         ManualPlanningInput: {
+            /** @description 规划成功后仅为本次新增分镜自动创建生图任务，默认关闭。 */
+            autoGenerate?: boolean;
             /** @constant */
             planningMode: "MANUAL";
             requestedTypes?: string[];

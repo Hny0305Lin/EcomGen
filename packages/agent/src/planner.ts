@@ -3,7 +3,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import type { CompositePolicy, EditExecutionMode, EditOperation, PlanningMode, PlatformTarget, PromptLanguage, StoryboardMode, StoryboardShotRole, TargetMarket } from "@ecomgen/contracts";
 import { DEFAULT_TARGET_IMAGE_COUNT, EDIT_EXECUTION_MODES, EDIT_OPERATIONS, EDIT_OPERATION_CAPABILITIES, FIXED_STORYBOARD_SHOTS, MAX_CANDIDATES_PER_TYPE, MAX_GENERATION_REFERENCE_IMAGES, MAX_TARGET_IMAGE_COUNT, MIN_TARGET_IMAGE_COUNT, TEXT_CREATIVE_SHOT_ID, compositePolicyFor, fixedShotAssetType, requiresConfirmationFor } from "@ecomgen/contracts";
 import { DEFAULT_DRESS_FORM_COLOR_MATCH_PROP, DRESS_FORM_ADULT_PROP_SHOTS, DRESS_FORM_COLOR_MATCH_VIEW, DRESS_FORM_RECIPE_ID, DRESS_FORM_SHOTS, DRESS_FORM_STANDARD_SHOTS, MIN_DRESS_FORM_ACCESSORY_LIMIT, MIN_DRESS_FORM_EXTENDED_LIMIT, MIN_DRESS_FORM_SHOTS, dressFormShotFromAssetType } from "@ecomgen/contracts";
-import { DRESS_FORM_STUDIO_LIGHTING, ECOM_DETAILS_IMAGE_SOURCE, ECOM_TEMPLATES, dressFormShotComposition, getTemplate, resolveTemplatesWithUser, type EcomTemplate } from "@ecomgen/ecom-skill";
+import { DRESS_FORM_TABLETOP, ECOM_DETAILS_IMAGE_SOURCE, ECOM_TEMPLATES, allocateRecipeShots, dressFormShotComposition, dressFormShotNotes, getTemplate, resolveTemplatesWithUser, type EcomTemplate } from "@ecomgen/ecom-skill";
 import type { SuiteDefinition } from "@ecomgen/ecom-suite";
 import { createPlanningTools, type WebResearchConfig } from "./tools.js";
 import { createAgent, type ReasoningModel } from "./runtime.js";
@@ -54,6 +54,7 @@ export interface PlannerInput {
 }
 
 export interface PlannedStoryboardItem {
+  ecommerceSkillRecipeIds?: string[];
   assetType: string;
   displayName: string;
   shotRole: StoryboardShotRole;
@@ -68,7 +69,7 @@ export interface PlannedStoryboardItem {
 }
 export interface PlannedStoryboard { campaignStyleLock: string; items: PlannedStoryboardItem[]; }
 type StoryboardModelOutput = Omit<PlannedStoryboard, "items"> & {
-  items: Array<PlannedStoryboardItem & { textCreative?: unknown; dressFormAccessoryEvidence?: { source: string; cue: string } | null }>;
+  items: Array<PlannedStoryboardItem & { recipeId?: string; textCreative?: unknown; dressFormAccessoryEvidence?: { source: string; cue: string } | null }>;
 };
 
 // 大项目（多图、多分镜）的规划轮次可能持续数分钟；pi-ai 默认无超时且 maxRetries=0，
@@ -92,7 +93,7 @@ Output only valid JSON matching the requested schema. No Markdown.
 # Storyboard structure
 - assetType must be one of the supplied template IDs, requested fixed-shot IDs, or selected suite-shot IDs. For a fixed shot, use its exact supplied assetType ID. For a template item, templateVariant must be null or a declared variant key for that template. Use requested IDs exactly when present; otherwise select a conversion-oriented mix from the supplied catalog using the product category first and the platform only to shape hero/feed frames.
 - displayName is a human-facing Chinese scene title. For a fixed shot, copy its supplied fixed label exactly. For other items, derive a concise, specific title from the actual product, viewpoint, setting, and conversion purpose. Do not rename fixed shots or copy catalog template names, internal IDs, generic scene labels, numbered labels, platform names, or unsupported product facts.
-- candidateCount is how many image candidates to generate for that type; keep it between 1 and the supplied candidatesPerType.
+- Set candidateCount to the supplied candidatesPerType for each item.
 - referencedAssets lists image handles this item should consider. Inspect the supplied visionAttachments and use only those real handles; prefer PRODUCT handles as product truth and REFERENCE handles only as style or layout hints.
 - Apply platform hero/text rules by template role (for example hero-image vs infographic), not by list index.
 
@@ -114,7 +115,8 @@ Output only valid JSON matching the requested schema. No Markdown.
 - campaignStyleLock is one reusable sentence that anchors the whole suite: name 2-3 concrete colors by exact shade name or hex code, one surface or material treatment, and lighting direction with color temperature.
 - Derive the palette from the supplied inputs only, in priority order: explicit brandGuidelines entries, colors actually visible on the product in PRODUCT images, then the palette and lighting hints returned by the template guidance. When no source gives a color direction, keep a restrained neutral studio palette; do not invent decorative colors. A disciplined monochrome direction is a valid choice when it fits the product and brand.
 - Reuse the exact shade wording from campaignStyleLock in every promptInstruction; never paraphrase a shade between items.
-- Vary within the locked palette, not beyond it: rotate background shade, lighting angle, and camera angle across items so adjacent items are clearly distinguishable while still reading as one suite. Keep marketplace packshots on their reserved white background; place richer background or color treatment only on scene and creative types (lifestyle, poster, social, editorial, seasonal, detail-macro) and only when the product category and platform rules allow it.
+- For physical dress form shots, keep the recipe's set, form color, light and camera distance fixed across views, including hero shots. Change the orientation of the dressed form or crop a detail.
+- For other shots, rotate background shade, lighting angle and camera angle within the locked palette so adjacent items are clearly distinguishable while still reading as one suite. Keep marketplace packshots on their reserved white background. Use richer settings only on scene and creative types when the product category and platform rules allow it.
 - Never use unquantified color or quality words (colorful, vibrant, eye-catching, beautiful, high quality) without a named shade or observable detail; replace them with concrete visual nouns.
 - Do not derive scene, palette, or layout from the selected market and do not introduce stereotypes, landmarks, holidays, or cultural symbols unless explicitly supplied as verified input.
 
@@ -140,22 +142,21 @@ export async function planStoryboard(input: PlannerInput): Promise<PlannedStoryb
   const manualMode = input.planningMode === "MANUAL";
   const selectedSuiteShots = manualMode ? resolveRequestedSuiteShots(input.requestedSuiteShots, input.suites ?? []) : [];
   const selectedFixedShots = manualMode ? resolveRequestedFixedShots(input.requestedFixedShotIds) : [];
-  const dressFormSelected = input.ecommerceSkillRecipeIds?.includes(DRESS_FORM_RECIPE_ID) ?? false;
-  const targetImageCount = manualMode ? undefined : requiredTargetImageCount(input.targetImageCount, dressFormSelected);
-  const dressForm = dressFormSelected ? dressFormPlanningScope(targetImageCount, input.dressFormAdultProps) : undefined;
+  const { recipeIds, allocations, targetCount: targetImageCount, dressForm } = planningScope(input);
   const modelTargetCount = dressForm?.adultPropShots.length ? dressForm.required.length : targetImageCount;
   // 工具目录只保留被选分镜：模型即使用 read_ecom_suite 自查，也看不到同套图里未选中的分镜。
   const suiteToolCatalog = pruneSuitesToShots(input.suites ?? [], new Set(selectedSuiteShots.map(({ shot }) => shot.assetType)));
   const tools = createPlanningTools(marketContext, input.webResearch, manualMode ? input.userTemplates ?? [] : [], manualMode ? suiteToolCatalog : [], input.ecommerceSkillRecipeIds ?? []);
   const includeTextCreative = selectedFixedShots.some((shot) => shot.id === TEXT_CREATIVE_SHOT_ID);
   const systemPrompt = includeTextCreative ? `${SYSTEM_PROMPT}\n\n${TEXT_CREATIVE_PLANNING_PROMPT}` : SYSTEM_PROMPT;
-  const agent = createAgent({ workflow: "PLAN", model: input.model, apiKey: input.apiKey, systemPrompt, tools, outputSchema: storyboardOutputSchema(includeTextCreative, dressForm?.allowAccessories ?? false) });
+  const agent = createAgent({ workflow: "PLAN", model: input.model, apiKey: input.apiKey, systemPrompt, tools, outputSchema: storyboardOutputSchema(includeTextCreative, dressForm?.allowAccessories ?? false, recipeIds) });
   const payload = {
     ...input,
     apiKey: undefined,
     model: undefined,
     referenceImages: undefined,
     targetImageCount: modelTargetCount,
+    recipeAllocations: allocations,
     // 套图目录按需注入：完整定义只留在 worker 的工具上下文，payload 仅带被选分镜的摘要，避免整套目录挤占上下文。
     suites: undefined,
     // 剥离素材真实 ID：模型上下文只保留 handle 指代，id 仅用于输出解析。
@@ -168,7 +169,7 @@ export async function planStoryboard(input: PlannerInput): Promise<PlannedStoryb
     webResearch: input.webResearch ? { sources: input.webResearch.sources.map(({ id, name, kind, baseUrl }) => ({ id, name, kind, baseUrl })), maxResults: input.webResearch.maxResults, timeoutMs: input.webResearch.timeoutMs } : undefined,
     upstream: ECOM_DETAILS_IMAGE_SOURCE,
     allowedTemplateIds: [...new Set([
-      ...(dressForm ? (manualMode ? selectedTemplates : []) : selectedTemplates.length ? selectedTemplates : ECOM_TEMPLATES).map((template) => template.id),
+      ...(dressForm && !allocations ? (manualMode ? selectedTemplates : []) : selectedTemplates.length ? selectedTemplates : ECOM_TEMPLATES).map((template) => template.id),
       ...selectedFixedShots.map((shot) => shot.template),
     ])],
     requestedSuiteShots: selectedSuiteShots.length ? selectedSuiteShots.map(({ suite, shot }) => ({ assetType: shot.assetType, suiteId: suite.id, suiteName: suite.name, shotId: shot.shotId, order: shot.order, shotRole: shot.shotRole, displayName: shot.displayName, promptTemplate: shot.promptTemplate, styleLock: suite.styleLock.lockText })) : undefined,
@@ -189,27 +190,31 @@ export async function planStoryboard(input: PlannerInput): Promise<PlannedStoryb
   };
   const recipeInstruction = input.ecommerceSkillRecipeIds?.length
     ? "Call read_ecommerce_skill_recipes with every selected recipe ID. Apply the requested workflows. Keep verifiedFacts, prohibitedClaims, PRODUCT_TRUTH identity, reference roles, and PIXEL_PROTECTED constraints authoritative."
+      + (recipeIds.length > 1 ? " Assign each item one selected recipeId. Apply its guidance and required assets to that item only. Only dress-form views can use the dress-form recipe. Never apply its physical form or set to other recipes." : "")
     : "";
   const dressFormInstruction = dressForm
     ? [
-      "Include every dressFormShots entry marked required exactly once, in the supplied order. Each is one photo of one physical dress form from that specific angle. No grids, split panels, mirrored copies, or live models. These shots take priority over generic shot-count, background, platform and camera-variation guidance. Use each supplied role, null templateVariant, CREATIVE mode, and at least one actual PRODUCT handle per shot. Obey dressFormMaxInputImages. Reuse the same garment and physical form throughout. Prioritize true product photos of each angle and list unobserved garment construction in a Chinese riskFlag for review.",
-      `Use this lighting for all dress form shots and in the applicable campaign style lock. ${DRESS_FORM_STUDIO_LIGHTING.ENGLISH}`,
+      "For dressFormShots only, follow these rules. Include every dressFormShots entry marked required exactly once, in the supplied order. Each is one photo of one physical dress form from that specific angle. No grids, split panels, mirrored copies, or live models. These shots take priority over generic shot-count, background, platform and camera-variation guidance. Use each supplied role, null templateVariant, CREATIVE mode, and at least one actual PRODUCT handle per shot. Obey dressFormMaxInputImages. Reuse the same garment and physical form throughout. Prioritize true product photos of each angle and list unobserved garment construction in a Chinese riskFlag for review.",
+      `Use this fixed set in the dress form style lock. The application supplies it to every dress form prompt. Focus each shot on the garment, reference details and angle. The vase is permanent background decor, separate from optional foreground props. ${DRESS_FORM_TABLETOP.ENGLISH}`,
       dressForm.adultPropShots.length
-        ? "Return only the eight listed views, with no styling props. The application appends the selected adult prop scenes after these views."
-        : "Use the available slots for distinct, source-visible details. Use detail-upper for an upper edge or closure, detail-fabric for a fabric surface, detail-hem for a lower edge, and detail for a separate visible construction feature. Skip any detail that would duplicate another crop or require inventing product construction. Keep standard angles and garment detail frames free of styling props, allowing only documented garment components and accessories.",
+        ? "Return only the eight listed views, without extra foreground props. The application appends the selected adult prop scenes after these views."
+        : "Use the available slots for distinct, source-visible details. Use detail-upper for an upper edge or closure, detail-fabric for a fabric surface, detail-hem for a lower edge, and detail for a separate visible construction feature. Skip any detail that would duplicate another crop or require inventing product construction. Keep the foreground of standard and detail frames limited to the dressed form and documented garment accessories.",
       dressForm.allowAccessories
         ? `${DRESS_FORM_PROP_PLANNING} Include dress-form/accessories when project product metadata or a supplied PRODUCT photo clearly establishes that the garment is intentionally adult-themed. Costume, lace, conventional lingerie, a short hem or revealing cuts alone are insufficient. A request to add props or a STYLE_REFERENCE alone is insufficient. If unclear, omit the scene. For this shot only, return dressFormAccessoryEvidence with source PROJECT and a verbatim cue from the project category, name, description or verified facts, or use the actual attached PRODUCT handle as source and describe a specific visible adult-themed cue. Bind that PRODUCT handle to the shot. For all other shots set dressFormAccessoryEvidence to null.`
         : "",
     ].join(" ")
     : "";
   const modeInstruction = input.planningMode === "MANUAL"
-    ? `Manual selection is authoritative: generate one planned item for every requested template, every requested fixed shot, and every requested suite shot. ${dressFormSelected ? "Include the dressFormShots required below. Among non-requested shots, only justified optional dressFormShots may be added." : "Do not add other shots or a platform feed extra."} Read the platform guidance once and call read_ecom_template once if there are matching templateIds. For each fixed shot, copy its exact assetType, displayName, and shotRole, set templateVariant to null, and use its supplied intent to write a complete final prompt for the product. For each requested suite shot, use its exact assetType, set templateVariant to null, keep its shotRole, and expand its promptTemplate with every placeholder replaced. Then write each promptInstruction as the final image-model prompt using product-category tips and platform occupancy/text rules for that template or shot role.`
+    ? `Manual selection is authoritative: generate one planned item for every requested template, every requested fixed shot, and every requested suite shot. ${dressForm ? "Include the dressFormShots required below. Among non-requested shots, only justified optional dressFormShots may be added." : "Do not add other shots or a platform feed extra."} Read the platform guidance once and call read_ecom_template once if there are matching templateIds. For each fixed shot, copy its exact assetType, displayName, and shotRole, set templateVariant to null, and use its supplied intent to write a complete final prompt for the product. For each requested suite shot, use its exact assetType, set templateVariant to null, keep its shotRole, and expand its promptTemplate with every placeholder replaced. Then write each promptInstruction as the final image-model prompt using product-category tips and platform occupancy/text rules for that template or shot role.`
+    : allocations
+      ? `Return exactly ${targetImageCount} items. Follow each recipeAllocations count exactly. For the dress-form allocation use only the required dressFormShots. For all other allocations choose from allowedTemplateIds and apply their distinct visual tasks. Read platform guidance before writing final prompts.`
     : dressForm
       ? `Plan solely from dressFormShots. Return between ${dressForm.required.length} and ${modelTargetCount} dress form items, including every required view. Treat the upper bound as a limit. If other recipe guidance applies, adapt it within the dress form views. Read platform guidance before writing the final prompts.`
       : `Use the catalog and project context to choose a conversion-oriented storyboard with exactly ${targetImageCount} planned items. Choose image types from the product category/family first (what this product must show), then adapt hero and feed frames to the selected platform. Do not pick types from the platform alone. Read the current market and platform guidance with the business tool before writing final prompts.`;
-  const copyOutputField = (includeTextCreative ? ',"textCreative":object|null' : "")
+  const copyOutputField = (recipeIds.length > 1 ? ',"recipeId":string' : "")
+    + (includeTextCreative ? ',"textCreative":object|null' : "")
     + (dressForm?.allowAccessories ? ',"dressFormAccessoryEvidence":{"source":string,"cue":string}|null' : "");
-  await agent.prompt(`Plan this project. ${modeInstruction} ${recipeInstruction} ${dressFormInstruction} Return {"campaignStyleLock":string,"items":[{"assetType":string,"displayName":string,"shotRole":"HERO"|"PAIN_POINT"|"COMPARISON"|"SCENE"|"DETAIL"|"TRUST"|"VARIANT"|"CTA","templateVariant":string|null,"candidateCount":number,"referencedAssets":string[],"mode":"CREATIVE"|"PIXEL_PROTECTED","promptInstruction":string,"factClaims":string[],"riskFlags":string[],"sortOrder":number${copyOutputField}}]}. Every promptInstruction must explicitly instruct the image model to preserve exact product identity and not redesign the product.\n${JSON.stringify(payload)}`, input.model.input.includes("image") ? input.referenceImages : undefined);
+  await agent.prompt(`Plan this project. ${modeInstruction} ${recipeInstruction} ${dressFormInstruction} Return {"campaignStyleLock":string,"items":[{"assetType":string,"recipeId":string|null,"displayName":string,"shotRole":"HERO"|"PAIN_POINT"|"COMPARISON"|"SCENE"|"DETAIL"|"TRUST"|"VARIANT"|"CTA","templateVariant":string|null,"candidateCount":number,"referencedAssets":string[],"mode":"CREATIVE"|"PIXEL_PROTECTED","promptInstruction":string,"factClaims":string[],"riskFlags":string[],"sortOrder":number${copyOutputField}}]}. Every promptInstruction must explicitly instruct the image model to preserve exact product identity and not redesign the product.\n${JSON.stringify(payload)}`, input.model.input.includes("image") ? input.referenceImages : undefined);
   if (agent.state.errorMessage) throw new Error(`Planning model request failed: ${agent.state.errorMessage}`);
   // 一次规划动辄数分钟，JSON 解析或校验失败时先带着错误回传给模型修复一轮，避免整体作废。
   const firstFailure = planFailureReason(assistantText(agent), input);
@@ -285,7 +290,14 @@ export interface PlannedEdit {
 }
 
 export async function planImageEdit(input: EditPlannerInput): Promise<PlannedEdit> {
-  const agent = createAgent({ workflow: "EDIT_PLAN", model: input.model, apiKey: input.apiKey, systemPrompt: "You are an image-editing planner for an e-commerce workspace. Return only a JSON object matching the requested schema. Preserve product truth, user-protected areas, mask semantics, reference purposes, and provider capability constraints. The prompt must be a complete final image-edit prompt.", tools: [], outputSchema: EDIT_PLAN_OUTPUT_SCHEMA });
+  const agent = createAgent({
+    workflow: "EDIT_PLAN", model: input.model, apiKey: input.apiKey, tools: [], outputSchema: EDIT_PLAN_OUTPUT_SCHEMA,
+    systemPrompt: `You are an image-editing planner for an e-commerce workspace. Return only a JSON object matching the requested schema. Preserve product truth, user-protected areas, mask semantics, reference purposes, and provider capability constraints. The prompt must be a complete final image-edit prompt.
+Use hasEditMask from the current turn. Previous edits and memory cannot supply a selection.
+With a mask, use MASKED and MASK_LOCKED and limit the prompt to the selected area. Keep OUTPAINT separate.
+Without a mask, use MODEL_DIRECTED for a clear visual target when exact boundaries are unnecessary. PRECISE_INPAINT always requires a mask.
+Use NEED_INPUT to ask for a missing selection or clarification.`,
+  });
   const annotationIds = annotationIdList(input.annotations);
   await agent.prompt(`Plan this edit. Any supplied ecommerce recipe guidance is visual workflow advice only. Keep project facts, source product identity, selected reference purposes, masks, and PIXEL_PROTECTED regions authoritative. Return {"operation":string,"executionMode":string,"userSummary":string,"prompt":string,"targetAnnotationIds":string[],"targetDescription":string,"targetConfidence":number,"clarification":string|null,"requiresConfirmation":boolean,"compositePolicy":string,"memoryPatch":{"summary":string,"constraints":string[]}}. For NEED_INPUT, prompt may be empty but clarification must explain the missing decision.\n${JSON.stringify({ ...input, model: undefined, apiKey: undefined, sourceImage: undefined, annotationIds })}`, input.model.input.includes("image") ? [input.sourceImage].filter((image): image is ImageContent => Boolean(image)) : undefined);
   if (agent.state.errorMessage) throw new Error(`Edit planning model request failed: ${agent.state.errorMessage}`);
@@ -301,23 +313,27 @@ function annotationIdList(annotations: Record<string, unknown>): string[] {
 }
 
 function validateEditPlan(plan: PlannedEdit, input: EditPlannerInput, annotationIds: string[]): PlannedEdit {
-  // 操作清单与执行方式清单来自契约枚举，规则来自能力注册表；校验顺序决定多个约束同时
-  // 被违反时报出哪一个错误码，前端按错误码给提示，因此顺序不可调整。
+  // 先校验模型返回的枚举，避免用本轮选区掩盖非法计划。
   if (!plan || !EDIT_OPERATIONS.includes(plan.operation) || !EDIT_EXECUTION_MODES.includes(plan.executionMode) || !plan.userSummary?.trim() || typeof plan.targetDescription !== "string" || typeof plan.targetConfidence !== "number" || !Number.isFinite(plan.targetConfidence) || plan.targetConfidence < 0 || plan.targetConfidence > 1) throw new Error("Edit planning model returned an invalid plan");
   const capability = EDIT_OPERATION_CAPABILITIES[plan.operation];
   const targets = Array.isArray(plan.targetAnnotationIds) ? plan.targetAnnotationIds.filter((id): id is string => typeof id === "string" && annotationIds.includes(id)) : [];
   if (capability.requiresReferenceAssets && input.referenceAssets.length === 0) throw new Error("REFERENCE_ASSET_REQUIRED");
-  if (capability.requiresCanvasExpansion && !input.hasCanvasExpansion) throw new Error("OUTPAINT_CANVAS_REQUIRED");
-  if (input.hasEditMask && plan.executionMode !== "MASKED") throw new Error("EDIT_PLAN_MASK_REQUIRED");
-  if (capability.requiresMaskedExecution && plan.executionMode !== "MASKED") throw new Error("EDIT_PLAN_MASK_REQUIRED");
-  if (plan.executionMode === "MASKED" && !input.hasEditMask) throw new Error("EDIT_TARGET_REQUIRED");
-  if (plan.executionMode === "OUTPAINT" && !input.hasCanvasExpansion) throw new Error("OUTPAINT_CANVAS_REQUIRED");
-  if (plan.executionMode === "MODEL_DIRECTED" && !input.hasEditMask && !input.sourceImage) throw new Error("EDIT_VISION_REQUIRED");
-  if (plan.executionMode === "NEED_INPUT" && !plan.clarification?.trim()) throw new Error("Edit planning model returned an invalid plan");
-  if (plan.executionMode !== "NEED_INPUT" && !plan.prompt?.trim()) throw new Error("Edit planning model returned an invalid plan");
-  const requiresConfirmation = requiresConfirmationFor(plan.operation, plan.executionMode);
-  const compositePolicy = compositePolicyFor(plan.executionMode);
-  return { operation: plan.operation, executionMode: plan.executionMode, userSummary: plan.userSummary.trim(), prompt: plan.prompt?.trim() ?? "", targetAnnotationIds: targets, targetDescription: plan.targetDescription.trim(), targetConfidence: plan.targetConfidence, clarification: plan.clarification?.trim() || null, requiresConfirmation, compositePolicy, memoryPatch: plan.memoryPatch ?? {} };
+  const outpaint = capability.requiresCanvasExpansion || plan.executionMode === "OUTPAINT";
+  if (outpaint && !input.hasCanvasExpansion) throw new Error("OUTPAINT_CANVAS_REQUIRED");
+  let executionMode = plan.executionMode;
+  if (executionMode === "NEED_INPUT") {
+    if (!plan.clarification?.trim()) throw new Error("Edit planning model returned an invalid plan");
+  } else {
+    // 只对可执行计划应用本轮选区。扩图会另建蒙版，不能覆盖用户标记的范围。
+    if (input.hasEditMask && outpaint) throw new Error("EDIT_MASK_OUTPAINT_CONFLICT");
+    if (input.hasEditMask) executionMode = "MASKED";
+    else if (capability.requiresMaskedExecution || executionMode === "MASKED") throw new Error("EDIT_TARGET_REQUIRED");
+    if (executionMode === "MODEL_DIRECTED" && !input.sourceImage) throw new Error("EDIT_VISION_REQUIRED");
+    if (!plan.prompt?.trim()) throw new Error("Edit planning model returned an invalid plan");
+  }
+  const requiresConfirmation = requiresConfirmationFor(plan.operation, executionMode);
+  const compositePolicy = compositePolicyFor(executionMode);
+  return { operation: plan.operation, executionMode, userSummary: plan.userSummary.trim(), prompt: plan.prompt?.trim() ?? "", targetAnnotationIds: targets, targetDescription: plan.targetDescription.trim(), targetConfidence: plan.targetConfidence, clarification: plan.clarification?.trim() || null, requiresConfirmation, compositePolicy, memoryPatch: plan.memoryPatch ?? {} };
 }
 
 function stripJsonFence(value: string): string { return value.trim().replace(/^```json\s*/i, "").replace(/\s*```$/, ""); }
@@ -334,10 +350,8 @@ function validatePlan(plan: StoryboardModelOutput, input: PlannerInput): Planned
   const suiteShotByAssetType = new Map<string, { suite: SuiteDefinition; shot: SuiteDefinition["shots"][number] }>();
   for (const { suite, shot } of requestedSuiteShots) suiteShotByAssetType.set(shot.assetType, { suite, shot });
   const fixedShotByAssetType = new Map(requestedFixedShots.map((shot) => [fixedShotAssetType(shot.id), shot]));
-  const dressFormSelected = input.ecommerceSkillRecipeIds?.includes(DRESS_FORM_RECIPE_ID) ?? false;
   const manualMode = input.planningMode === "MANUAL";
-  const targetCount = manualMode ? undefined : requiredTargetImageCount(input.targetImageCount, dressFormSelected);
-  const dressForm = dressFormSelected ? dressFormPlanningScope(targetCount, input.dressFormAdultProps) : undefined;
+  const { recipeIds, allocations, targetCount, dressForm } = planningScope(input);
   const dressFormByAssetType = new Map(dressForm?.available.map((shot) => [shot.assetType, shot]));
   // 显式道具镜由配方补入，过滤模型多排的人台工艺镜头，避免覆盖预留的位置。
   const modelItems = dressForm?.adultPropShots.length
@@ -353,7 +367,7 @@ function validatePlan(plan: StoryboardModelOutput, input: PlannerInput): Planned
     }
   }
   if (dressForm) {
-    if (!manualMode && nonDressFormItems.length) {
+    if (!manualMode && !allocations && nonDressFormItems.length) {
       throw new Error(`AI dress form planning only accepts the supplied dressFormShots. Remove these out-of-scope items: ${nonDressFormItems.join(", ")}`);
     }
     for (const shot of dressForm.available) {
@@ -361,13 +375,25 @@ function validatePlan(plan: StoryboardModelOutput, input: PlannerInput): Planned
       if (count > 1 || (dressForm.required.includes(shot.assetType) && count !== 1)) throw new Error(`The dress form recipe requires distinct shots; ${shot.assetType} returned ${count} item(s)`);
     }
   }
+  if (recipeIds.length > 1) {
+    for (const item of modelItems) {
+      if (!item.recipeId || !recipeIds.includes(item.recipeId)) throw new Error("Every shot needs exactly one selected recipeId");
+      if ((item.recipeId === DRESS_FORM_RECIPE_ID) !== dressFormByAssetType.has(item.assetType)) {
+        throw new Error(`Only assigned dressFormShots may use ${DRESS_FORM_RECIPE_ID}. Correct ${item.assetType}`);
+      }
+    }
+    for (const { recipeId, count } of allocations ?? []) {
+      const actual = modelItems.filter((item) => item.recipeId === recipeId).length;
+      if (actual !== count) throw new Error(`Recipe ${recipeId} needs exactly ${count} shots, received ${actual}. Follow recipeAllocations.`);
+    }
+  }
   if (manualMode) {
     const expected = [...requestedTemplates.map((template) => template.id), ...suiteShotByAssetType.keys(), ...fixedShotByAssetType.keys()];
     if ((!dressForm && expected.length === 0) || nonDressFormItems.length !== expected.length || new Set(nonDressFormItems).size !== nonDressFormItems.length || nonDressFormItems.some((id) => !expected.includes(id))) {
       throw new Error("Manual planning must return exactly one item for each requested template, fixed shot, and suite shot");
     }
-  } else if (targetCount !== undefined && (dressForm ? modelItems.length > targetCount : modelItems.length !== targetCount)) {
-    throw new Error(dressForm ? `Dress form planning allows at most ${targetCount} storyboard items` : `AI planning must return exactly ${targetCount} storyboard items`);
+  } else if (targetCount !== undefined && (recipeIds.length === 1 && dressForm ? modelItems.length > targetCount : modelItems.length !== targetCount)) {
+    throw new Error(recipeIds.length === 1 && dressForm ? `Dress form planning allows at most ${targetCount} storyboard items` : `AI planning must return exactly ${targetCount} storyboard items`);
   }
   // 模型只见过 handle；无法解析的引用与旧行为一致地静默丢弃，不进入修复回环。
   const assetsByHandle = new Map(input.assets.map((asset) => [asset.handle, asset]));
@@ -430,9 +456,13 @@ function validatePlan(plan: StoryboardModelOutput, input: PlannerInput): Planned
       shotRole: item.shotRole,
       templateVariant: item.templateVariant ?? null,
       candidateCount: clampCandidates(item.candidateCount ?? defaultCandidates),
+      ecommerceSkillRecipeIds: recipeIds.length > 1 ? [item.recipeId!]
+        : !dressFormShot && recipeIds[0] === DRESS_FORM_RECIPE_ID ? [] : recipeIds,
       referencedAssets,
       mode: item.mode,
-      promptInstruction,
+      promptInstruction: dressFormShot && (recipeIds.length === 1 || item.recipeId === DRESS_FORM_RECIPE_ID)
+        ? [dressFormShotNotes(promptInstruction), DRESS_FORM_TABLETOP[input.promptLanguage]].join("\n")
+        : promptInstruction,
       sortOrder: index,
       factClaims: item.factClaims ?? [],
       riskFlags: item.riskFlags ?? []
@@ -449,8 +479,8 @@ function validatePlan(plan: StoryboardModelOutput, input: PlannerInput): Planned
   if (dressForm?.adultPropShots.length) {
     const front = items[0]!;
     const setup = input.promptLanguage === "ENGLISH"
-      ? "Preserve the exact garment from the supplied product photos on a headless matte ivory plastic dress form with a grounded stand. Styling props are secondary. No on-image copy."
-      : "以商品原图为准，在有落地支架的米白色哑光塑料无头人台上保留原款服装。服装为主体，道具作静态搭配，画面无文案。";
+      ? "Preserve the exact garment from the supplied product photos on the same dress form. Styling props are secondary. No on-image copy."
+      : "以商品原图为准，在同一具人台上保留原款服装。服装为主体，道具作静态搭配，画面无文案。";
     for (const shot of dressForm.adultPropShots) {
       items.push({
         ...front,
@@ -458,7 +488,7 @@ function validatePlan(plan: StoryboardModelOutput, input: PlannerInput): Planned
         displayName: `人台 · ${shot.label}`,
         shotRole: shot.role,
         templateVariant: shot.view === DRESS_FORM_COLOR_MATCH_VIEW ? DEFAULT_DRESS_FORM_COLOR_MATCH_PROP.id : null,
-        promptInstruction: [setup, dressFormShotComposition(shot, input.promptLanguage), DRESS_FORM_STUDIO_LIGHTING[input.promptLanguage]].join("\n"),
+        promptInstruction: [setup, dressFormShotComposition(shot, input.promptLanguage), DRESS_FORM_TABLETOP[input.promptLanguage]].join("\n"),
         sortOrder: items.length,
         factClaims: [],
       });
@@ -469,6 +499,19 @@ function validatePlan(plan: StoryboardModelOutput, input: PlannerInput): Planned
 
 const DRESS_FORM_REAR_VIEWS = DRESS_FORM_SHOTS.filter((shot) => shot.view === "back-left-45" || shot.view === "back-right-45");
 const DRESS_FORM_PROP_PLANNING = "In a dress-form/accessories prompt, name and place one or two coordinated prop groups. Consider a collar, bells, a candle, a leg ring, a small color-matched adult toy or a coiled display whip. Keep the props static and secondary to the garment. Seat a chosen leg ring on a visible plastic thigh. If a candle is lit, localize its warm light near the prop stand with natural falloff. Keep the shot free of people, activity and product inclusion claims.";
+
+// 提示与返回校验使用同一份名额。仅单选人台时才把 AI 图片数提升到四镜。
+function planningScope(input: PlannerInput) {
+  const recipeIds = input.ecommerceSkillRecipeIds ?? [];
+  const hasForm = recipeIds.includes(DRESS_FORM_RECIPE_ID);
+  const targetCount = input.planningMode === "MANUAL" ? undefined
+    : requiredTargetImageCount(input.targetImageCount, hasForm && recipeIds.length === 1);
+  if (targetCount !== undefined && targetCount < recipeIds.length) throw new Error("规划图片数不能少于所选配方数");
+  const allocations = targetCount !== undefined && recipeIds.length > 1 ? allocateRecipeShots(recipeIds, targetCount) : undefined;
+  const formCount = allocations?.find(({ recipeId }) => recipeId === DRESS_FORM_RECIPE_ID)?.count ?? targetCount;
+  const dressForm = hasForm ? dressFormPlanningScope(formCount, !allocations && input.dressFormAdultProps) : undefined;
+  return { recipeIds, allocations, targetCount, dressForm };
+}
 
 function dressFormPlanningScope(targetCount: number | undefined, adultProps: boolean | undefined) {
   const required = DRESS_FORM_STANDARD_SHOTS.slice(0, targetCount ?? MIN_DRESS_FORM_SHOTS).map((shot) => shot.assetType);

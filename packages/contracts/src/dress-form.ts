@@ -1,7 +1,7 @@
 import type { StoryboardShotRole } from "./enums.js";
 
 export const DRESS_FORM_RECIPE_ID = "dress-form-multi-view";
-export const DRESS_FORM_RECIPE_VERSION = 5;
+export const DRESS_FORM_RECIPE_VERSION = 6;
 
 export const DRESS_FORM_COLOR_MATCH_VIEW = "accessories-color-match";
 const COLOR_MATCH_LABEL = "同色道具搭配";

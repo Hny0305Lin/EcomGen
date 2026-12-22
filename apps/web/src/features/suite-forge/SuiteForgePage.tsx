@@ -1,4 +1,4 @@
-import { App, Button, Empty, Input, Progress, Select, Tag, Tooltip } from "antd";
+import { App, Button, Empty, Input, Modal, Progress, Select, Tag, Tooltip } from "antd";
 import {
   AlertTriangle,
   ArrowDown,
@@ -7,6 +7,7 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  Download,
   ImagePlus,
   Images,
   Info,
@@ -194,7 +195,8 @@ export function SuiteForgePage() {
   const [modelKey, setModelKey] = useState<string>();
   const [instruction, setInstruction] = useState("");
   const [jobId, setJobId] = useState<string | undefined>(loadForgeJobId);
-  const [justCommittedId, setJustCommittedId] = useState<string | null>(null);
+  const [justCommitted, setJustCommitted] = useState<SuiteForgeResult | null>(null);
+  const [showTemplate, setShowTemplate] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const filesRef = useRef<File[]>([]);
 
@@ -209,10 +211,9 @@ export function SuiteForgePage() {
   const job = jobQuery.data;
   const jobStatus = job?.status;
   const resultQuery = useSuiteForgeResult(jobId, jobStatus === "SUCCEEDED");
-  const result = resultQuery.data;
-
-  // 本地记住刚入库的 ID，避免 commit 后结果查询还没回源就掉回 review 阶段。
-  const committedSuiteId = justCommittedId ?? (result?.status === "COMMITTED" ? result.suiteId ?? null : null);
+  // 回查期间也要展示入库时最终保存的版本，避免下载到编辑前的旧草稿。
+  const result = justCommitted && justCommitted.jobId === jobId ? justCommitted : resultQuery.data;
+  const committedSuiteId = result?.status === "COMMITTED" ? result.suiteId : null;
 
   const phase: "compose" | "running" | "failed" | "review" | "done" = committedSuiteId
     ? "done"
@@ -305,7 +306,8 @@ export function SuiteForgePage() {
     filesRef.current = [];
     setJobId(undefined);
     clearForgeJobId();
-    setJustCommittedId(null);
+    setJustCommitted(null);
+    setShowTemplate(false);
     // 保留 modelKey：模型是操作者偏好而非本次产品的属性，重开一套时不必重选。
     setName("");
     setLeaf("");
@@ -349,8 +351,8 @@ export function SuiteForgePage() {
     if (!jobId) return;
     try {
       const committed = await commit.mutateAsync({ jobId, suite });
-      setJustCommittedId(committed.suiteId ?? null);
-      notification.success({ title: "套图已入库", description: "现在可以在工作台的套图模式里选用了。" });
+      setJustCommitted(committed);
+      notification.success({ title: "已保存到套图库", description: "进入项目，点「套图」和「选择分镜」即可使用。" });
     } catch (error: unknown) {
       notification.error({ title: "入库失败", description: errorText(error) });
     }
@@ -405,7 +407,7 @@ export function SuiteForgePage() {
         : phase === "review"
           ? "反推完成，请确认后入库"
           : phase === "done"
-            ? "套图已入库"
+            ? "已保存到套图库"
             : "";
 
   const recentItems = recentQuery.data?.items ?? [];
@@ -667,7 +669,7 @@ export function SuiteForgePage() {
                     items={recentItems}
                     activeJobId={jobId}
                     onOpen={(id) => {
-                      setJustCommittedId(null);
+                      setJustCommitted(null);
                       setJobId(id);
                       saveForgeJobId(id);
                     }}
@@ -721,19 +723,29 @@ export function SuiteForgePage() {
                   </Button>
                 )}
               </div>
-            ) : phase === "done" ? (
+            ) : phase === "done" && result ? (
               <div className={styles.done}>
                 <div className={styles.doneMark}><Check size={22} strokeWidth={2.5} aria-hidden /></div>
-                <p className={styles.doneTitle}>套图已入库</p>
-                <p className={styles.doneHint}>「{result?.suite.name ?? name ?? "新套图"}」</p>
+                <p className={styles.doneTitle}>已保存到套图库</p>
+                <p className={styles.doneHint}>「{result.suite.name}」 · {result.suite.shots.length} 个分镜</p>
+                <p className={styles.doneHint}>反推保存的是分镜模板。此操作不会新建项目，源图也不会出现在资产库。</p>
+                <p className={styles.doneHint}>在项目中点「套图」→「选择分镜」，搜索模板名称即可使用。</p>
                 <div className={styles.doneActions}>
-                  <Tooltip title="入库的套图可在项目工作台的套图模式里按分镜选用">
-                    <Button type="primary" icon={<LibraryBig size={15} strokeWidth={1.75} />} onClick={() => void navigate("/library")}>
-                      去资产库
-                    </Button>
-                  </Tooltip>
+                  <Button type="primary" icon={<LibraryBig size={15} strokeWidth={1.75} />} onClick={() => setShowTemplate(true)}>查看已保存的模板</Button>
+                  <Button onClick={() => void navigate("/")}>去项目</Button>
                   <Button icon={<Images size={15} strokeWidth={1.75} />} onClick={reset}>再反推一套</Button>
                 </div>
+                <Modal title={result.suite.name} open={showTemplate} onCancel={() => setShowTemplate(false)} footer={
+                  <Button type="primary" icon={<Download size={16} />} onClick={() => downloadTemplate(result.suite)}>下载模板备份</Button>
+                }>
+                  <p>可在「选择分镜」中点「导入」，粘贴备份文件的内容。</p>
+                  {result.suite.shots.map((shot, index) => (
+                    <details key={shot.shotId} className={styles.savedShot}>
+                      <summary>{index + 1}. {shot.displayName}</summary>
+                      <p>{shot.promptTemplate}</p>
+                    </details>
+                  ))}
+                </Modal>
               </div>
             ) : (
               <ReviewPanel
@@ -749,6 +761,15 @@ export function SuiteForgePage() {
       </motion.main>
     </div>
   );
+}
+
+function downloadTemplate(suite: CommitSuiteBody) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(suite, null, 2)], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = (suite.id ?? "template") + ".suite.json";
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 interface RecentForgeListProps {

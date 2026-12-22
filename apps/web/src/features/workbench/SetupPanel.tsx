@@ -31,6 +31,9 @@ import { DEFAULT_TARGET_IMAGE_COUNT, DRESS_FORM_RECIPE_ID, MARKET_GUIDANCE, MAX_
 import { ECOMMERCE_SKILL_RECIPES } from "@ecomgen/ecom-skill";
 import styles from "./workbench.module.css";
 
+// 规划成功后自动出图的总开关。关闭后恢复生成分镜与手动确认生图的两步流程。
+export const AUTO_GENERATE_AFTER_PLAN = true;
+
 function toLines(value: string[] | null | undefined): string {
   return (value ?? []).join("\n");
 }
@@ -63,10 +66,12 @@ export function SetupPanel({
   detail,
   selectedFixedShotIds,
   onFixedShotIdsChange,
+  onPlanCompleted,
 }: {
   detail: ProjectDetail;
   selectedFixedShotIds?: string[];
   onFixedShotIdsChange?: Dispatch<SetStateAction<string[]>>;
+  onPlanCompleted?: (autoGenerate: boolean) => void;
 }) {
   const fixedShotIds = selectedFixedShotIds ?? [];
   const setFixedShotIds = onFixedShotIdsChange ?? (() => undefined);
@@ -103,6 +108,7 @@ export function SetupPanel({
   const [instruction, setInstruction] = useState("");
   const [managerOpen, setManagerOpen] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | undefined>(undefined);
+  const autoNavigateAfterPlan = useRef(false);
   const [activeCopywritingJob, setActiveCopywritingJob] = useState<{ id: string; target: CopywritingTarget } | undefined>(undefined);
   const effectiveLanguage = detail.copyLanguage ?? marketLanguage(detail.targetMarket);
   const [copyLanguage, setCopyLanguage] = useState(copyLanguageLabel(effectiveLanguage));
@@ -253,6 +259,11 @@ export function SetupPanel({
   const seedJob = latestPlanJob(detail.jobs);
   const liveJob = useJob(detail.id, activeJobId ?? seedJob?.id);
   const job = liveJob.data ?? seedJob;
+  useEffect(() => {
+    if (!autoNavigateAfterPlan.current || job?.status !== "SUCCEEDED") return;
+    autoNavigateAfterPlan.current = false;
+    onPlanCompleted?.(true);
+  }, [job?.status, onPlanCompleted]);
   const planning = isActiveJob(job);
   const productCount = detail.assets.filter((asset) => asset.role === "PRODUCT_TRUTH" && asset.mimeType.startsWith("image/")).length;
   const pixelProtectionUnavailable = defaultMode === "PIXEL_PROTECTED" && productCount === 0;
@@ -366,6 +377,7 @@ export function SetupPanel({
     }
     try {
       const created = await createPlan.mutateAsync({
+        autoGenerate: AUTO_GENERATE_AFTER_PLAN,
         planningMode: aiMode ? "AI" : "MANUAL",
         requestedTypes: manualMode && selected.length > 0 ? selected : undefined,
         requestedFixedShotIds: fixedShotsSelected ? fixedShotIds : undefined,
@@ -383,6 +395,8 @@ export function SetupPanel({
       if (selectedSuiteShots.length > 0) saveSuiteShots(detail.id, selectedSuiteShots);
       saveFixedShotIds(detail.id, fixedShotIds);
       setActiveJobId(created.id);
+      if (AUTO_GENERATE_AFTER_PLAN) autoNavigateAfterPlan.current = true;
+      else onPlanCompleted?.(false);
       if (created.reused) {
         notification.info({
           title: "已使用已有规划",
@@ -688,7 +702,7 @@ export function SetupPanel({
                 return <button key={recipe.id} type="button" className={styles.chip} data-on={on} aria-pressed={on} title={recipe.description} onClick={() => setSelectedSkillRecipes((current) => on ? current.filter((id) => id !== recipe.id) : [...current, recipe.id])}>{recipe.name}</button>;
               })}
             </div>
-            {dressFormSelected ? <p className={styles.hint}>黑底弱斜光棚拍，保留正面、左侧面、右侧面和背面。左右以人台自身为准，至少需要一张商品原图。</p> : null}
+            {dressFormSelected ? <p className={styles.hint}>暖米白人台直接放在胡桃木桌上，后方用虚化花瓶点缀。至少上传一张商品原图，默认拍正面、左右侧面和背面。左右以人台自身为准。</p> : null}
           </div>
         ) : null}
         {selectionMode === "SUITE" ? (
@@ -775,7 +789,7 @@ export function SetupPanel({
           </>
         ) : (
           <>
-            <p className={styles.hint}>{dressFormSelected ? "第 5、6 镜补左右前 45°。上限为 9 张及以上时安排左右后 45°，并按原图补工艺细节。" : "Agent 会根据卖点和素材自动选择一组有转化逻辑的图片类型。"}</p>
+            <p className={styles.hint}>{selectedSkillRecipes.length > 1 ? `已选 ${selectedSkillRecipes.length} 个配方，${planningCount} 镜将按选择顺序平均分配，每个配方至少 1 镜。` : dressFormSelected ? "第 5、6 镜补左右前 45°。上限为 9 张及以上时安排左右后 45°，并按原图补工艺细节。" : "Agent 会根据卖点和素材自动选择一组有转化逻辑的图片类型。"}</p>
             <div className={styles.stepper}>
               <span>{dressFormSelected ? "规划图片上限" : "规划图片数"}</span>
               <button
@@ -854,7 +868,7 @@ export function SetupPanel({
         </Button>
       ) : (
         <Button type="primary" disabled={pixelProtectionUnavailable} loading={createPlan.isPending || planning} onClick={() => void submitPlan()}>
-          生成分镜
+          {AUTO_GENERATE_AFTER_PLAN ? "生成分镜并出图" : "生成分镜"}
         </Button>
       )}
 

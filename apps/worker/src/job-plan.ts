@@ -1,5 +1,7 @@
-import type { JobRecord } from "@ecomgen/core";
-import { DRESS_FORM_ASPECT_RATIO, DRESS_FORM_RECIPE_ID, dressFormShotFromAssetType, fixedShotFromAssetType, imageModelInputLimit, userAssetKindForRole } from "@ecomgen/contracts";
+import { randomUUID } from "node:crypto";
+import { requestFingerprint, type JobRecord } from "@ecomgen/core";
+import { enqueue } from "@ecomgen/jobs";
+import { DRESS_FORM_RECIPE_VERSION, DRESS_FORM_ASPECT_RATIO, DRESS_FORM_RECIPE_ID, dressFormShotFromAssetType, fixedShotFromAssetType, imageModelInputLimit, userAssetKindForRole } from "@ecomgen/contracts";
 import type { CreatePlanningJobInput } from "@ecomgen/contracts";
 import { planStoryboard } from "@ecomgen/agent";
 import { buildReasoningModel } from "@ecomgen/providers";
@@ -8,8 +10,16 @@ import { assignImageHandles, imageHandle, selectVisionAssets, visionAttachmentMe
 import type { WorkerContext } from "./context.js";
 
 export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<void> {
-  const { repository, suiteCatalog, secrets, events, updateJob, throwIfCancelled, projectFor, providerFor, visionImageContents, compiledUserTemplates, configuredWebResearch } = ctx;
+  const { repository, suiteCatalog, secrets, events, executionQueue, updateJob, throwIfCancelled, projectFor, providerFor, visionImageContents, compiledUserTemplates, configuredWebResearch } = ctx;
   throwIfCancelled(job);
+  if (job.input.autoGenerate === true) {
+    const existing = repository.listJobs(job.projectId!).filter((child) => child.type === "GENERATE" && child.input.autoPlanJobId === job.id);
+    if (existing.length) {
+      for (const child of existing.filter((entry) => entry.status === "QUEUED")) await enqueue(executionQueue, { jobId: child.id, kind: "generate" });
+      await events.publish(job.projectId!, "storyboard.updated", { storyboard: repository.getStoryboard(job.projectId!), items: repository.listStoryboardItems(job.projectId!) });
+      return;
+    }
+  }
   // 计划阶段重新扫描套图目录与用户套图，保证刚导入的竞图套图立即对规划可见。
   await suiteCatalog.refresh();
   const project = projectFor(job); const provider = providerFor(project.reasoningProviderId); const model = provider.models.find((candidate) => candidate.id === project.reasoningModelId);
@@ -95,13 +105,15 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
   });
   throwIfCancelled(job);
   const effectiveAspectRatio = input.imageAspectRatio ?? project.imageAspectRatio;
-  const storyboard = repository.saveStoryboard(project.id, plan.campaignStyleLock, "DRAFT", plan.items.map((item) => {
+  const autoGenerate = job.input.autoGenerate === true;
+  const persisted = repository.writeTransaction(() => {
+  const storyboard = repository.saveStoryboard(project.id, plan.campaignStyleLock, autoGenerate ? "CONFIRMED" : "DRAFT", plan.items.map((item) => {
     const shotAspectRatio = dressFormShotFromAssetType(item.assetType) ? DRESS_FORM_ASPECT_RATIO : fixedShotFromAssetType(item.assetType)?.ratio;
     return {
       ...item,
       ...(shotAspectRatio ? { imageAspectRatio: effectiveAspectRatio === "AUTO" ? shotAspectRatio : effectiveAspectRatio } : {}),
-      ecommerceSkillRecipeIds: input.ecommerceSkillRecipeIds ?? [],
-      status: "DRAFT",
+      ecommerceSkillRecipeIds: item.ecommerceSkillRecipeIds ?? [],
+      status: autoGenerate ? "CONFIRMED" : "DRAFT",
       compiledPrompt: null,
     };
   }));
@@ -126,5 +138,21 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
       },
     },
   });
-  await updateJob(job, { progress: 90 }); await events.publish(project.id, "storyboard.updated", { storyboard, items: repository.listStoryboardItems(project.id) });
+  const items = repository.listStoryboardItems(project.id).filter((item) => item.storyboardVersion === storyboard.version);
+  const children = autoGenerate ? items.flatMap((item) => Array.from({ length: item.candidateCount }, (_, index) => {
+    const generationBatchId = job.id;
+    const generationInput = { generationBatchId, candidateIndex: index + 1, imageResolution: input.imageResolution ?? project.imageResolution, imageAspectRatio: item.imageAspectRatio, autoPlanJobId: job.id,
+      ...(dressFormShotFromAssetType(item.assetType) ? { dressFormRecipeVersion: DRESS_FORM_RECIPE_VERSION } : {}) };
+    const { autoPlanJobId: _autoPlanJobId, generationBatchId: _generationBatchId, ...fingerprintInput } = generationInput;
+    return repository.createJob({ id: randomUUID(), projectId: project.id, storyboardItemId: item.id, type: "GENERATE", input: generationInput,
+      requestFingerprint: requestFingerprint({ type: "GENERATE", projectId: project.id, itemId: item.id, storyboardVersion: storyboard.version, itemUpdatedAt: item.updatedAt, providerId: item.imageProviderId, modelId: item.imageModelId, input: fingerprintInput }),
+      providerId: item.imageProviderId, modelId: item.imageModelId, estimatedCost: { status: "UNKNOWN", unit: "provider-defined" } });
+  })) : [];
+  return { storyboard, items, children };
+  });
+  if (autoGenerate) {
+    for (const child of persisted.children) await enqueue(executionQueue, { jobId: child.id, kind: "generate" });
+  }
+  await updateJob(job, { progress: 90 });
+  await events.publish(project.id, "storyboard.updated", { storyboard: persisted.storyboard, items: persisted.items });
 }

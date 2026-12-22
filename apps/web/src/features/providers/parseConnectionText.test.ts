@@ -83,6 +83,14 @@ describe("parseConnectionText", () => {
     expect(parseConnectionText("sk-abc123def45678")).toEqual({ apiKey: "sk-abc123def45678" });
   });
 
+  it.each(["tmr-sk-", "oho-sk-", "sk-"])("粘贴密钥和连接信息时保留 %s 前缀", (prefix) => {
+    const apiKey = prefix + "abc123def45678.a+b/c~d==";
+    const baseUrl = "https://api.toumingren.xyz/v1";
+    expect(parseConnectionText(apiKey)).toEqual({ apiKey });
+    expect(parseConnectionText([baseUrl, apiKey].join("\n"))).toEqual({ baseUrl, apiKey });
+    expect(parseConnectionText("Authorization: Bearer " + apiKey)).toEqual({ apiKey });
+  });
+
   it("URL 查询参数里的长 base64 不会被误判为密钥", () => {
     const draft = parseConnectionText("https://relay.test/callback?state=abcdefghijabcdefghijabcdefghijabcdefghij");
     expect(draft).toEqual({ baseUrl: "https://relay.test/callback?state=abcdefghijabcdefghijabcdefghijabcdefghij" });

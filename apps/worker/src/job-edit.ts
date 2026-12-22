@@ -96,7 +96,7 @@ export async function executeEditPlan(ctx: WorkerContext, job: JobRecord): Promi
       message: turn.message,
       annotations: turn.annotations,
       hasEditMask: Boolean(turn.editMaskPath),
-      hasCanvasExpansion: Boolean((turn.annotations as Record<string, unknown>).canvasExpansion),
+      hasCanvasExpansion: Boolean(canvasExpansionFor(turn)),
       referenceAssets: references,
       memorySummary: effectiveEditMemory(repository, session, turn.baseOutputId),
       projectFacts: project.verifiedFacts,
@@ -106,7 +106,7 @@ export async function executeEditPlan(ctx: WorkerContext, job: JobRecord): Promi
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (["REFERENCE_ASSET_REQUIRED", "EDIT_TARGET_REQUIRED", "OUTPAINT_CANVAS_REQUIRED", "EDIT_VISION_REQUIRED"].includes(message)) {
+    if (["REFERENCE_ASSET_REQUIRED", "EDIT_TARGET_REQUIRED", "EDIT_MASK_OUTPAINT_CONFLICT", "OUTPAINT_CANVAS_REQUIRED", "EDIT_VISION_REQUIRED"].includes(message)) {
       const updated = repository.updateEditTurn(turn.id, { status: "NEED_INPUT", error: { message } });
       if (updated) await events.publish(project.id, "edit-turn.updated", { turn: updated });
       await updateJob(job, { progress: 90 });

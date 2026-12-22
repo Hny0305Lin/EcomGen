@@ -1,20 +1,19 @@
-import { App, Button, Input, Modal } from "antd";
+import { App, Button, Input, Modal, Select } from "antd";
 import { FIXED_STORYBOARD_SHOTS, dressFormShotFromAssetType, fixedShotFromAssetType } from "@ecomgen/contracts";
+import { ECOMMERCE_SKILL_RECIPES } from "@ecomgen/ecom-skill";
 import { motion } from "motion/react";
 import { Check, Trash2, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import type { ProjectDetail, StoryboardItem } from "../../api/adapters/projectDetail";
+import type { Output, ProjectDetail, StoryboardItem } from "../../api/adapters/projectDetail";
 import { useCreateGenerationJobs } from "../../api/hooks/useGeneration";
 import { useConfirmStoryboard, useDeleteStoryboardItem, useStoryboard, useUpdateStoryboardItem } from "../../api/hooks/useStoryboard";
 import { useTemplateNames } from "../../api/hooks/useTemplates";
-import { ModeBadge } from "../../components/ModeBadge";
-import { EcommerceRecipeBadges } from "../../components/EcommerceRecipeBadges";
 import { isApiError } from "../../api/errors";
 import { transition } from "../../design/motion";
 import { errorText } from "../../lib/errorText";
-import { ITEM_STATUS_LABEL } from "../../lib/factClaims";
 import { itemDisplayName } from "../../lib/itemName";
+import { outputPreviewUrl, outputThumbnailUrl } from "../../lib/assetUrl";
 import { isGenerationLocked } from "../../lib/generateSelection";
 import { StoryboardInspector } from "./StoryboardInspector";
 import styles from "./workbench.module.css";
@@ -39,12 +38,22 @@ export function StoryboardStage({
   const update = useUpdateStoryboardItem(detail.id);
   const generate = useCreateGenerationJobs(detail.id);
   const templateNames = useTemplateNames();
-  const items = board.data?.items ?? detail.items;
   const storyboard = board.data?.storyboard ?? detail.storyboard;
+  const allItems = board.data?.items ?? detail.items;
+  const latestVersion = storyboardVersion(allItems, storyboard?.version);
+  const [activeVersion, setActiveVersion] = useState<number | null>(latestVersion);
+  useEffect(() => { setActiveVersion((current) => current && allItems.some((item) => (item.storyboardVersion ?? latestVersion) === current) ? current : latestVersion); }, [allItems, latestVersion]);
+  const items = allItems.filter((item) => (item.storyboardVersion ?? latestVersion) === (activeVersion ?? latestVersion));
+  const outputsByItem = new Map<string, typeof detail.outputs[number]>();
+  for (const output of detail.outputs) {
+    if (output.editSessionId) continue;
+    const current = outputsByItem.get(output.storyboardItemId);
+    if (!current || output.createdAt > current.createdAt) outputsByItem.set(output.storyboardItemId, output);
+  }
   const locked = storyboard?.status === "CONFIRMED";
   const [editingId, setEditingId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const editing = items.find((item) => item.id === editingId);
+  const editing = allItems.find((item) => item.id === editingId);
   const expected = items.reduce((sum, item) => sum + item.candidateCount, 0);
   const selectedItems = items.filter((item) => selectedIds.includes(item.id));
   const selectedExpected = selectedItems.reduce((sum, item) => sum + item.candidateCount, 0);
@@ -121,11 +130,17 @@ export function StoryboardStage({
           ))}
         </div>
       </section>
+      {versionOptions(allItems).length > 1 ? (
+        <div className={styles.storyboardHistory} aria-label="分镜批次">
+          <span>查看分镜批次</span>
+          <Select size="small" value={activeVersion ?? latestVersion} options={versionOptions(allItems).map((version) => ({ value: version, label: version === latestVersion ? `第 ${version} 批 · 最新` : `第 ${version} 批` }))} onChange={setActiveVersion} />
+        </div>
+      ) : null}
 
       {items.length === 0 ? (
         <div className={styles.placeholder}>
           <h2>还没有分镜</h2>
-          <p>先在左侧完成配置并生成分镜。Agent 不会自动生图。</p>
+          <p>先在左侧完成配置并生成分镜。开启自动出图后，规划完成会直接生成本批图片。</p>
         </div>
       ) : (
         <div className={styles.boardWrap}>
@@ -135,7 +150,10 @@ export function StoryboardStage({
             animate={locked ? { opacity: [0.96, 1] } : { opacity: 1 }}
             transition={transition.fast}
           >
-            {items.map((item) => {
+            {groupStoryboardItems(items).map((group) => (
+              <section className={styles.storyboardGroup} key={group.key} aria-label={group.label}>
+                <div className={styles.storyboardGroupHeader}><h2>{group.label}</h2><span>{group.items.length} 个分镜</span></div>
+                <div className={styles.storyboardGroupGrid}>{group.items.map((item) => {
               const label = itemDisplayName(item, templateNames);
               const fixedShot = fixedShotFromAssetType(item.assetType);
               return (
@@ -150,9 +168,11 @@ export function StoryboardStage({
                   onSelect={() => setEditingId(item.id)}
                   onToggle={() => toggleSelection(item.id)}
                   onDelete={() => requestDelete(item)}
+                  preview={outputsByItem.get(item.id)}
                 />
               );
-            })}
+            })}</div></section>
+            ))}
           </motion.div>
 
           <div className={styles.confirmBar}>
@@ -263,6 +283,7 @@ function StoryboardCard({
   onSelect,
   onToggle,
   onDelete,
+  preview,
 }: {
   item: StoryboardItem;
   label: string;
@@ -273,6 +294,7 @@ function StoryboardCard({
   onSelect: () => void;
   onToggle: () => void;
   onDelete: () => void;
+  preview?: Pick<Output, "id" | "hash" | "url">;
 }) {
   const risks = item.riskFlags.length;
   return (
@@ -297,6 +319,7 @@ function StoryboardCard({
         onClick={onSelect}
       >
         <div className={styles.shotHero} data-mode={item.mode}>
+          {preview ? <img src={outputThumbnailUrl(preview) ?? outputPreviewUrl(preview)} alt="" className={styles.shotPreview} loading="lazy" /> : null}
           <span className={styles.shotType}>{label}</span>
           {risks > 0 ? (
             <span className={styles.riskMark} aria-label={`${risks} 条风险`}>
@@ -304,12 +327,6 @@ function StoryboardCard({
               {risks}
             </span>
           ) : null}
-        </div>
-        <div className={styles.shotMeta}>
-          <span className={styles.scopeChip}>{item.candidateCount} 张候选</span>
-          <ModeBadge mode={item.mode} />
-          <span className={styles.statusPill}>{ITEM_STATUS_LABEL[item.status]}</span>
-          <EcommerceRecipeBadges ids={item.ecommerceSkillRecipeIds} className={styles.recipeBadges} />
         </div>
       </button>
       {deletable ? (
@@ -329,4 +346,25 @@ function StoryboardCard({
       ) : null}
     </div>
   );
+}
+
+function groupStoryboardItems(items: readonly StoryboardItem[]): Array<{ key: string; label: string; items: StoryboardItem[] }> {
+  const groups: Array<{ key: string; label: string; items: StoryboardItem[] }> = [];
+  for (const item of items) {
+    const recipe = item.ecommerceSkillRecipeIds?.[0] ? ECOMMERCE_SKILL_RECIPES.find((entry) => entry.id === item.ecommerceSkillRecipeIds?.[0]) : undefined;
+    const label = recipe?.name ?? (dressFormShotFromAssetType(item.assetType) ? "服装人台多视角" : item.shotRole === "HERO" ? "主图" : item.shotRole === "DETAIL" ? "商品细节" : item.shotRole === "SCENE" ? "使用场景" : "其他分镜");
+    const key = recipe?.id ?? `role:${item.shotRole ?? "OTHER"}`;
+    let group = groups.find((entry) => entry.key === key);
+    if (!group) { group = { key, label, items: [] }; groups.push(group); }
+    group.items.push(item);
+  }
+  return groups;
+}
+
+function storyboardVersion(items: readonly StoryboardItem[], fallback?: number): number {
+  return fallback ?? Math.max(1, ...items.map((item) => item.storyboardVersion ?? 1));
+}
+
+function versionOptions(items: readonly StoryboardItem[]): number[] {
+  return [...new Set(items.map((item) => item.storyboardVersion).filter((version): version is number => typeof version === "number"))].sort((a, b) => b - a);
 }

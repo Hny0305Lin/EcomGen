@@ -27,15 +27,44 @@ const enter = invite => request('/enter',{ method:'POST', headers:{origin}, body
 const gate = await request('/');
 assert.match(await gate.text(),/粘贴朋友发来的邀请码/);
 const rejected = await enter('wrong');
+const recoveryGate = await request('/recover/');
+assert.ok((await recoveryGate.text()).includes('action="/enter?next=recover"'));
+const checkLogin = (invite, next) => request('/enter?next='+next,{method:'POST',headers:{origin},body:new URLSearchParams({invite})});
+assert.match(await (await checkLogin('wrong','recover')).text(),/本机数据检查/);
+assert.equal((await checkLogin(token,'recover')).headers.get('location'),'/recover/');
+assert.equal((await checkLogin(token,'other')).headers.get('location'),'/');
+assert.equal((await request('/records.js')).status,403);
 assert.equal(rejected.status,403);
 assert.match(await rejected.text(),/邀请码有误/);
 assert.equal((await request('/runtime.js')).status,403);
+const extra = [randomBytes(18).toString('base64url'), randomBytes(18).toString('base64url')];
+env.ECOMGEN_EXTRA_INVITE_HASHES = extra.map(digest).join(',');
+assert.equal((await enter(randomBytes(18).toString('base64url'))).status,403);
+for (const invite of extra) {
+  const login = await enter(invite);
+  assert.equal(login.status,303);
+  const cookie = login.headers.get('Set-Cookie').split(';')[0];
+  assert.equal((await request('/runtime.js',{headers:{cookie}})).status,200);
+}
 const entered = await enter(token);
 assert.equal(entered.status,303);
 const setCookie=entered.headers.get('Set-Cookie');
 assert.match(setCookie,/Secure; HttpOnly; SameSite=Strict/);
 const headers={origin,cookie:setCookie.split(';')[0],authorization:'Bearer test-key','x-ecomgen':'studio'};
 assert.equal(await (await request('/',{headers})).text(),'workbench');
+for (const path of ['/recover/','/recover','/recover/index.html']) {
+  const checked = await request(path,{headers:{...headers,'Sec-Fetch-Mode':'navigate'}});
+  assert.equal(checked.status,200);
+  const page = await checked.text();
+  assert.match(page,/src="\/inspect\.js"/);
+  assert.doesNotMatch(page,/bootstrap.js/);
+  assert.ok(page.includes("connect-src 'none'"));
+}
+assert.equal((await request('/inspect.js')).status,403);
+delete env.ECOMGEN_EXTRA_INVITE_HASHES;
+assert.equal((await enter(extra[0])).status,403);
+assert.equal((await request('/runtime.js',{headers:{cookie:'__Host-studio='+extra[0]}})).status,403);
+assert.equal((await request('/runtime.js',{headers})).status,200);
 assert.equal((await request('/api/v1/projects',{headers})).status,404);
 assert.equal((await request('/relay/v1/models',{headers:{...headers,cookie:''}})).status,403);
 assert.equal((await request('/relay/v1/images/edits',{method:'POST',headers:{...headers,origin:'https://other.example'}})).status,403);

@@ -699,9 +699,20 @@
 
 .doneActions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 10px;
   margin-top: 8px;
 }
+
+.savedShot {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line-1);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.savedShot summary { cursor: pointer; }
 
 /* ---------- 草稿预览 ---------- */
 
