@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "kind": "ecomgen.suite",
+  "id": "custom-suite-slate-stone-flat-lay",
+  "name": "岩灰石面极简平铺款",
+  "description": "石纹桌面、柔和定向光，保留商品真实颜色与整件轮廓。",
+  "category": {
+    "l1": "女装",
+    "l2": "上衣",
+    "leaf": "女装平铺实拍",
+    "leafKeywords": [
+      "女装",
+      "平铺",
+      "服饰摄影"
+    ]
+  },
+  "productFamily": "fashion",
+  "keywords": [
+    "石纹桌面",
+    "极简",
+    "女装",
+    "平铺"
+  ],
+  "styleLock": {
+    "direction": "clean contemporary boutique fashion flat-lay editorial photography",
+    "palette": [
+      {
+        "name": "warm gray",
+        "hex": "#9B9995"
+      },
+      {
+        "name": "deep slate",
+        "hex": "#3C4144"
+      },
+      {
+        "name": "pearl pink",
+        "hex": "#EDC5B4"
+      },
+      {
+        "name": "cool ivory",
+        "hex": "#EEEAE5"
+      }
+    ],
+    "temperature": "neutral",
+    "backgroundSystem": "large deep warm-gray and slate matte-stone surface with natural unobtrusive fine texture",
+    "lightingSystem": "soft directional window light from upper-left, gentle low-contrast form shadows",
+    "surfaceSystem": "dark charcoal gray stone, low-sheen unobtrusive surface",
+    "typography": "no rendered typography",
+    "iconSystem": "none",
+    "presentationRules": "camera directly overhead at a true 90-degree angle, item complete, product centered or confidently slightly offset, tonal contrast, realistic accurate color",
+    "noDrift": [
+      "do not alter garment pattern, trim, straps, labels, silhouette, stitching or color",
+      "do not copy an inspiration-reference garment",
+      "do not invent unseen seam or back details",
+      "do not obstruct the full silhouette with props",
+      "no generated typography or claims",
+      "no watermark"
+    ],
+    "lockText": "Consistent refined neutral slate-on-stone flat-lay photo art direction. Show the EXACT actual uploaded product alone on a subdued natural charcoal-gray stone surface under diffuse directional window light. Preserve all actual color, seams, texture, buttons, proportions and edge shape. Truthful textile detail and well controlled soft shadows. Minimal, crisp, natural, professional online boutique photography. No graphical text."
+  },
+  "shots": [
+    {
+      "shotId": "shot-01",
+      "order": 1,
+      "shotRole": "HERO",
+      "displayName": "石纹桌面整件主图",
+      "intent": "以灰石质感衬托轮廓明确的完整单品。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "正上方90度俯拍，全衣平铺",
+      "lighting": "左上方柔和自然窗光",
+      "background": "深浅拼接暖灰石面 #777773",
+      "props": "无",
+      "productOccupancy": "72%",
+      "whitespace": "全衣露出",
+      "textZone": "none",
+      "promptTemplate": "Produce a photorealistic 3:4 Chinese boutique-fashion overhead flat-lay of the exact product {product}. {product_identity_lock}. {style_lock}. Fully display the whole garment on clean muted charcoal-gray slate. Camera directly above at 90 degrees. Balance the item's edges cleanly against the background. Soft daylight from upper left. No competing accessories, no change to neckline, sleeves, length, pattern, color, hem, seams or labels, no text, no decorative additions.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-02",
+      "order": 2,
+      "shotRole": "DETAIL",
+      "displayName": "织纹做工微距",
+      "intent": "聚焦上传照片实际可辨的布面与走线。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "接近垂直的微距，真实面料表面近景",
+      "lighting": "低反差定向光",
+      "background": "石灰灰底，依实际商品景深",
+      "props": "无",
+      "productOccupancy": "86%",
+      "whitespace": "自然留边",
+      "textZone": "none",
+      "promptTemplate": "Photorealistic close-up of a genuinely visible textile region on the exact garment {product}. {product_identity_lock}. {style_lock}. Use only real visible garment detail from the supplied reference. Preserve existing weave, seams, color and surface. No replacement texture, fake folds, fabricated stitching, extra lace or invented tags. Slate background softly out of focus. No label or text. For any indistinct feature, leave it unembellished.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-03",
+      "order": 3,
+      "shotRole": "SCENE",
+      "displayName": "自然留白日光陈列",
+      "intent": "提供整件单品的轻场景版本。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "顶视90度全衣陈列",
+      "lighting": "柔和斜向窗光及轻柔接触影",
+      "background": "素净暖灰石面 #777773",
+      "props": "最多一片无标记中性色织物，远离服装",
+      "productOccupancy": "70%",
+      "whitespace": "四边通透",
+      "textZone": "none",
+      "promptTemplate": "Minimal realistic 3:4 product-only fashion flat lay of {product}. {product_identity_lock}. {style_lock}. A complete softly arranged exact garment on naturally textured warm-gray stone, diffuse daylight and subtle contact shadows. At most one tiny neutral fabric swatch far away from the product edges. Keep garment fully visible, exactly true in color, proportion and construction. No reference garment attributes, no lettering, sale signage, branding, icons or watermark.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-04",
+      "order": 4,
+      "shotRole": "VARIANT",
+      "displayName": "干净单色款式图",
+      "intent": "完整清晰展示确认过的真实颜色和版型。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "90度俯拍，居中水平构图",
+      "lighting": "自然中性散射光",
+      "background": "中性石灰纹理底 #777773",
+      "props": "无",
+      "productOccupancy": "74%",
+      "whitespace": "完整",
+      "textZone": "none",
+      "promptTemplate": "Create a faithfully colored 3:4 overhead image of the exact uploaded item in {product}. {product_identity_lock}. {style_lock}. Preserve the product's actual dye, graphic, material, edges and fit. Keep all details in focus on neutral stone, and keep entire item inside the frame. Neutral daylight. Do not create alternate colors or unseen sides; no product embellishment, printed graphics, logos or text.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-05",
+      "order": 5,
+      "shotRole": "CTA",
+      "displayName": "极简轮廓收尾图",
+      "intent": "以无多余陈设的完整产品视觉收尾。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "顶视全衣单品构图，轻微偏心但轮廓全部呈现",
+      "lighting": "平衡柔光",
+      "background": "深炭灰纹理台面 #555754",
+      "props": "无",
+      "productOccupancy": "70%",
+      "whitespace": "完整边缘",
+      "textZone": "none",
+      "promptTemplate": "A clean realistic final portrait flat-lay catalog image of the complete authentic product {product}. {product_identity_lock}. {style_lock}. Overhead on muted textured charcoal stone, full garment in frame, crisp true edges and true textile color. Keep original shape and every original visible construction detail. No props, no text, no marketing promises, no added logos, no colored edge lighting and no added product features.",
+      "supportsImageReference": true
+    }
+  ],
+  "provenance": {
+    "sourceKind": "original-scene-template",
+    "sourceImageCount": 3,
+    "detached": true,
+    "notes": "以暗灰纹理桌面和正上方俯拍构图为布景参考。请以商品实拍为准，保留原有轮廓、接缝和装饰。"
+  }
+}

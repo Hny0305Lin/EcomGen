@@ -1,0 +1,1431 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>衣着小志 · 小红书服饰配图</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f1efec;
+        color: #282923;
+        font:
+          14px/1.7 "Microsoft YaHei",
+          "Noto Sans SC",
+          sans-serif;
+      }
+      .top {
+        height: 54px;
+        background: #242521;
+        color: #f7f4ee;
+        padding: 0 23px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .top strong {
+        letter-spacing: 0.8px;
+      }
+      .dot {
+        width: 9px;
+        height: 9px;
+        background: #c6a16c;
+        border-radius: 50%;
+        display: inline-block;
+      }
+      .subtop {
+        margin-left: auto;
+        color: #c8c3ba;
+        font-size: 11px;
+      }
+      .wrap {
+        max-width: 1120px;
+        margin: 24px auto;
+        padding: 0 20px;
+      }
+      .intro {
+        display: flex;
+        justify-content: space-between;
+        align-items: end;
+        margin-bottom: 14px;
+      }
+      .kicker {
+        font-size: 10px;
+        color: #907650;
+        letter-spacing: 1.4px;
+        font-weight: bold;
+      }
+      .intro h1 {
+        font-size: 26px;
+        margin: 2px 0;
+        font-weight: 650;
+      }
+      .tip {
+        font-size: 11px;
+        color: #77746d;
+        background: white;
+        border: 1px solid #e7e3dd;
+        border-radius: 7px;
+        padding: 6px 10px;
+      }
+      .references {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+        margin-bottom: 14px;
+      }
+      .ref {
+        padding: 12px 14px;
+        border-radius: 7px;
+        background: #494b48;
+        color: #fffefa;
+        font-size: 12px;
+      }
+      .ref:nth-child(2) {
+        background: #e8decc;
+        color: #503f2e;
+      }
+      .ref:nth-child(3) {
+        background: #eee0df;
+        color: #653c3d;
+      }
+      .ref b {
+        display: block;
+        font-size: 13px;
+        margin-bottom: 3px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: 295px minmax(300px, 1fr) 245px;
+        gap: 13px;
+        align-items: start;
+      }
+      .card {
+        background: white;
+        border: 1px solid #e6e3de;
+        border-radius: 10px;
+      }
+      .left,
+      .right {
+        padding: 14px;
+      }
+      .title {
+        font-size: 12px;
+        font-weight: 650;
+        margin-bottom: 7px;
+      }
+      .help {
+        font-size: 10px;
+        color: #827f78;
+        line-height: 1.8;
+        margin: 7px 0;
+      }
+      .drop {
+        height: 96px;
+        border: 1px dashed #d3d0c9;
+        border-radius: 7px;
+        background: #faf9f7;
+        display: grid;
+        place-items: center;
+        text-align: center;
+        cursor: pointer;
+      }
+      .drop b {
+        font-size: 11px;
+        display: block;
+      }
+      .drop small {
+        font-size: 9px;
+        color: #88867f;
+      }
+      .plus {
+        font-size: 21px;
+        color: #ad8957;
+        line-height: 1;
+      }
+      .strip {
+        display: flex;
+        gap: 5px;
+        overflow: auto;
+        margin-top: 7px;
+      }
+      .thumb {
+        height: 48px;
+        width: 46px;
+        flex: none;
+        object-fit: cover;
+        border: 1px solid #e6e3de;
+        border-radius: 5px;
+        cursor: pointer;
+      }
+      .sep {
+        height: 1px;
+        background: #efede9;
+        margin: 12px 0;
+      }
+      .scenes {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+      }
+      .scene {
+        border: 1px solid #e7e4df;
+        border-radius: 6px;
+        background: white;
+        padding: 7px;
+        text-align: left;
+        cursor: pointer;
+      }
+      .scene.on {
+        border-color: #a58657;
+        background: #faf7f1;
+      }
+      .scene b {
+        display: block;
+        font-size: 10px;
+      }
+      .scene small {
+        display: block;
+        color: #87837d;
+        font-size: 9px;
+      }
+      .line {
+        display: flex;
+        justify-content: space-between;
+        font-size: 10px;
+        margin-top: 9px;
+      }
+      .line output {
+        color: #897752;
+      }
+      input[type="range"] {
+        width: 100%;
+        height: 3px;
+        accent-color: #a58657;
+      }
+      .field {
+        display: block;
+        margin-top: 8px;
+        font-size: 10px;
+      }
+      .field input {
+        display: block;
+        width: 100%;
+        height: 29px;
+        border: 1px solid #e5e2dc;
+        border-radius: 5px;
+        padding: 0 7px;
+        font-size: 10px;
+        margin-top: 4px;
+      }
+      .buttons {
+        display: flex;
+        gap: 6px;
+        margin-top: 11px;
+      }
+      .btn {
+        border: 1px solid #dedbd4;
+        background: white;
+        border-radius: 6px;
+        height: 33px;
+        padding: 0 9px;
+        font-size: 10px;
+        cursor: pointer;
+      }
+      .btn.main {
+        flex: 1;
+        background: #292a26;
+        color: white;
+        border-color: #292a26;
+        font-weight: bold;
+      }
+      .btn:disabled {
+        opacity: 0.4;
+      }
+      .stage {
+        background: #e8e5e0;
+        min-height: 590px;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        flex-direction: column;
+        padding: 12px;
+        gap: 7px;
+      }
+      .frame {
+        width: min(100%, 360px);
+        aspect-ratio: 3/4;
+        background: #e4e1dc;
+        box-shadow: 0 5px 18px #00000012;
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .frame canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+        cursor: grab;
+        touch-action: none;
+      }
+      .status {
+        font-size: 9px;
+        color: #78746d;
+      }
+      .ratios {
+        display: flex;
+        gap: 5px;
+      }
+      .ratio {
+        border: 1px solid #d8d4cc;
+        background: white;
+        padding: 3px 8px;
+        border-radius: 4px;
+        font-size: 9px;
+        cursor: pointer;
+      }
+      .ratio.on {
+        background: #31322e;
+        color: white;
+      }
+      .right h2 {
+        font-size: 11px;
+        margin: 0;
+      }
+      .right p {
+        font-size: 9.5px;
+        color: #7e7b74;
+        line-height: 1.7;
+      }
+      .links button {
+        display: block;
+        background: none;
+        border: 0;
+        border-bottom: 1px solid #f0eeea;
+        text-align: left;
+        width: 100%;
+        padding: 6px 0;
+        font-size: 9px;
+        color: #45443f;
+        cursor: pointer;
+      }
+      .links button:hover {
+        color: #967344;
+      }
+      .code {
+        font:
+          9px/1.7 Consolas,
+          monospace;
+        background: #f7f5f1;
+        border-radius: 6px;
+        padding: 8px;
+        white-space: pre-wrap;
+        max-height: 186px;
+        overflow: auto;
+      }
+      .notice {
+        font-size: 9px !important;
+        background: #faf7f0;
+        padding: 7px;
+        border-radius: 5px;
+        color: #827252 !important;
+      }
+      .footer {
+        text-align: center;
+        color: #89867f;
+        font-size: 9px;
+        margin-top: 12px;
+      }
+      .toast {
+        position: fixed;
+        bottom: 18px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: #272824;
+        color: white;
+        padding: 8px 13px;
+        border-radius: 7px;
+        opacity: 0;
+        transition: 0.2s;
+        font-size: 11px;
+      }
+      .toast.show {
+        opacity: 1;
+      }
+      @media (max-width: 880px) {
+        .grid {
+          grid-template-columns: 270px minmax(260px, 1fr);
+        }
+        .right {
+          grid-column: 1/-1;
+          display: block;
+        }
+        .stage {
+          min-height: 500px;
+        }
+      }
+      @media (max-width: 580px) {
+        .wrap {
+          padding: 0 10px;
+        }
+        .intro h1 {
+          font-size: 20px;
+        }
+        .tip {
+          display: none;
+        }
+        .references {
+          grid-template-columns: 1fr;
+          gap: 5px;
+        }
+        .ref {
+          font-size: 11px;
+          padding: 6px 9px;
+        }
+        .ref b {
+          display: inline;
+          font-size: 11px;
+          margin-right: 8px;
+        }
+        .grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .stage {
+          grid-row: 1;
+          min-height: 0;
+          padding: 9px;
+        }
+        .frame {
+          max-width: 330px;
+        }
+        .left {
+          grid-row: 2;
+          min-width: 0;
+        }
+        .right {
+          grid-row: 3;
+        }
+        .subtop {
+          font-size: 9px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="top">
+      <span class="dot"></span><strong>衣着小志</strong
+      ><span style="font-size: 10px; color: #bbb">女装平铺 · 灵感出图</span
+      ><span class="subtop">本地处理 · 商品照片只留在此设备</span>
+    </header>
+    <main class="wrap">
+      <div class="intro">
+        <div>
+          <div class="kicker">PHOTO STUDIO · 小红书配图工作台</div>
+          <h1>先拍好商品，再搭对氛围。</h1>
+        </div>
+        <span class="tip">本地排版导出 PNG · 可选用 EcomGen 批量生图</span>
+      </div>
+      <div class="references">
+        <div class="ref">
+          <b>01　深灰石面</b>正上方俯拍，留出完整的袖口和下摆。
+        </div>
+        <div class="ref"><b>02　暖窗床品</b>靠窗铺浅色棉布，关掉室内黄灯。</div>
+        <div class="ref">
+          <b>03　玫瑰礼物</b>白玫瑰放在画面边缘，避开领口和缝线。
+        </div>
+      </div>
+      <div class="grid">
+        <section class="card left">
+          <div class="title">01　上传自己的商品照片</div>
+          <div id="drop" class="drop">
+            <div>
+              <span class="plus">＋</span><b>选择图片，或拖进这里</b
+              ><small>JPG · PNG · WEBP　｜　最多 8 张</small>
+            </div>
+            <input hidden id="files" type="file" multiple accept="image/*" />
+          </div>
+          <div id="strip" class="strip"></div>
+          <p class="help">
+            切换主图会重置擦除和位置，请先下载当前图片。优先用衣服完整、正上方拍摄的实拍图。透明背景
+            PNG 最容易换布景。
+          </p>
+          <div class="sep"></div>
+          <div class="title">02　选择布景风格</div>
+          <div class="scenes" id="scenes"></div>
+          <div class="line">商品大小 <output id="sizeout">72%</output></div>
+          <input type="range" id="size" min="42" max="88" value="72" />
+          <div class="line">背景暖光 <output id="lightout">35%</output></div>
+          <input type="range" id="light" min="0" max="75" value="35" /><label
+            class="field"
+            >封面标题（选填）<input
+              id="titleText"
+              maxlength="18"
+              placeholder="例：最近很喜欢的日常小裙子" /></label
+          ><label class="field"
+            >副标题（选填）<input
+              id="subText"
+              maxlength="20"
+              placeholder="例：周末穿搭记录"
+          /></label>
+          <div class="buttons">
+            <button class="btn" id="eraser" disabled>擦背景</button
+            ><button class="btn" id="undo" disabled>撤销笔画</button
+            ><button class="btn main" id="download" disabled>
+              下载高清 PNG
+            </button>
+          </div>
+          <p class="help">
+            可拖动商品位置。点击「擦背景」后按住鼠标涂抹原图，按住 Shift
+            可恢复。所有操作均在浏览器内完成。
+          </p>
+        </section>
+        <section class="card stage">
+          <div class="frame">
+            <canvas id="canvas" width="900" height="1200"></canvas>
+          </div>
+          <div class="status" id="status">上传照片，选好布景即可开始。</div>
+          <div class="ratios">
+            <button class="ratio on" data-r="3:4">3:4 竖图</button
+            ><button class="ratio" data-r="1:1">1:1 方图</button
+            ><button class="ratio" data-r="4:5">4:5 竖图</button>
+          </div>
+        </section>
+        <aside class="card right">
+          <h2>03　AI 套图模板</h2>
+          <p>为现有 EcomGen 工作台准备的女装平铺分镜。点选下载 JSON。</p>
+          <div class="links">
+            <button data-id="custom-suite-slate-stone-flat-lay">
+              岩灰石面极简平铺款　·　5 镜</button
+            ><button data-id="custom-suite-cream-coffee-window-fashion">
+              暖窗咖啡生活感陈列　·　5 镜</button
+            ><button data-id="custom-suite-red-gift-flat-lay">
+              赤绒节日礼物桌面款　·　6 镜
+            </button>
+          </div>
+          <p class="notice">
+            模板可直接下载和导入 EcomGen 套图库。请在 EcomGen
+            中上传自己的商品实拍，再选择分镜生成。
+          </p>
+          <h2 style="margin-top: 14px">AI 修图提示词</h2>
+          <pre class="code" id="prompt">请用自己的商品实拍。</pre>
+          <button class="btn" id="copy">复制商品专用提示词</button>
+        </aside>
+      </div>
+      <div class="footer">
+        独立商户拍摄助手　·　商品资料以本人实拍为准　·　不虚构服饰细节和卖点
+      </div>
+    </main>
+    <div class="toast" id="toast"></div>
+    <script type="application/json" id="custom-suite-cream-coffee-window-fashion">
+{
+  "schemaVersion": 1,
+  "kind": "ecomgen.suite",
+  "id": "custom-suite-cream-coffee-window-fashion",
+  "name": "暖窗咖啡生活感陈列",
+  "description": "浅暖床品与自然窗光，展示商品真色和实际纹理。",
+  "category": {
+    "l1": "女装",
+    "l2": "裙装",
+    "leaf": "连衣裙与睡衣平铺",
+    "leafKeywords": [
+      "裙装",
+      "睡裙",
+      "连衣裙"
+    ]
+  },
+  "productFamily": "fashion",
+  "keywords": [
+    "暖窗光",
+    "生活方式",
+    "床品",
+    "服装"
+  ],
+  "styleLock": {
+    "direction": "quiet modern lifestyle clothing editorial product still life",
+    "palette": [
+      {
+        "name": "coffee brown",
+        "hex": "#81583E"
+      },
+      {
+        "name": "oat linen",
+        "hex": "#E2DBD0"
+      },
+      {
+        "name": "warm ivory",
+        "hex": "#F5F0E8"
+      },
+      {
+        "name": "natural foliage",
+        "hex": "#68735C"
+      }
+    ],
+    "temperature": "warm-neutral",
+    "backgroundSystem": "tidy cream rumpled cotton bedding or neutral warm upholstered surface",
+    "lightingSystem": "natural soft window light from upper left with subdued soft shadow, never dark or muddy",
+    "surfaceSystem": "pale ivory bed linen with restrained realistic folds",
+    "typography": "no text in rendered product photograph",
+    "iconSystem": "none",
+    "presentationRules": "product remains dominant, recognizable, fully visible, product color and authentic garment details accurate; only slight natural textile arrangement",
+    "noDrift": [
+      "never transfer details from reference products",
+      "no invented bow, lace, print, button, strap or cut",
+      "keep product visible and true to source color",
+      "props stay well away from the item",
+      "no letters, pseudo-text, fake claims or watermarks"
+    ],
+    "lockText": "A refined candid high-quality warm-window light clothing product flat lay. Soft natural window daylight, quiet light-ivory natural bedding and a few tasteful organic foreground-edge elements, with crisp accurate textile texture and delicate neutral shadows. Ensure the exact photographed item always stays the hero. Product identity, textile, shape, color and craftsmanship remain faithful to the user's own product photo. Calm, polished and plausible as an authentic retail editorial image. No graphic typography."
+  },
+  "shots": [
+    {
+      "shotId": "shot-01",
+      "order": 1,
+      "shotRole": "HERO",
+      "displayName": "窗边暖光全衣主图",
+      "intent": "温柔的卧室自然光中完整呈现单件服装。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "正上方俯拍，整衣平放于床品",
+      "lighting": "一侧柔和暖窗光和轻浅接触影",
+      "background": "浅米色自然棉质床品 #EAE4DA",
+      "props": "一枝枝头花或纯色缎带放置在边缘",
+      "productOccupancy": "72%",
+      "whitespace": "完整露出四边",
+      "textZone": "none",
+      "promptTemplate": "Photorealistic 3:4 warm lifestyle product photo of the exact real garment {product}. {product_identity_lock}. {style_lock}. Arrange the complete authentic item naturally on lightly folded warm-ivory bedding. Soft natural side-window light. Optional one small foliage stem placed well away from the clothing. Keep the whole item visible with all actual details unchanged. No textile replacement, no logo, no sale copy, no extra garment, no invented detail and no changes to original color.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-02",
+      "order": 2,
+      "shotRole": "DETAIL",
+      "displayName": "原有花纹或织纹细节",
+      "intent": "呈现已由商品照证实的表面视觉特征。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "俯拍微距，对焦一个真实有证据的区域",
+      "lighting": "柔和自然窗光，清楚还原细节",
+      "background": "暖色棉麻背景虚化",
+      "props": "无",
+      "productOccupancy": "84%",
+      "whitespace": "少量",
+      "textZone": "none",
+      "promptTemplate": "Close realistic product detail photograph of a clearly visible authentic surface feature of {product}. {product_identity_lock}. {style_lock}. Show only the original visible textile, pattern, construction or edge that is explicitly present in the uploaded source photo. Preserve its real hue, texture and weave without alteration. Soft warm daylight, shallow depth of field, quiet ivory background. No invented ornament or claims. Do not guess hidden construction.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-03",
+      "order": 3,
+      "shotRole": "DETAIL",
+      "displayName": "原始拼缝边缘细节",
+      "intent": "放大一个真实可辨的结构边缘供选购核对。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "顶视微距，靠近真实的肩线、衣摆或接缝",
+      "lighting": "自然漫射窗光",
+      "background": "暖白布面",
+      "props": "无",
+      "productOccupancy": "80%",
+      "whitespace": "轻微",
+      "textZone": "none",
+      "promptTemplate": "A genuine macro view of one clearly visible original clothing construction detail from {product}. {product_identity_lock}. {style_lock}. Select only authentic seams, hems, neckline, cuff or closures that can genuinely be seen in the provided product photo. Do not add or reconstruct missing information. Keep original color and textile true. Soft neutral-warm light. No typography, no price, no pseudo-brand, no altered or extra stitching.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-04",
+      "order": 4,
+      "shotRole": "SCENE",
+      "displayName": "淡咖啡色系静物",
+      "intent": "用自然色系提供适合内容种草的陈列配图。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "高位俯拍，整件服装完整且清晰",
+      "lighting": "柔和从侧面进入的暖自然光",
+      "background": "浅米暖灰床品 #EAE4DA",
+      "props": "最多一杯无字素面咖啡杯和一两枝简单绿植放于上方角落且远离衣服",
+      "productOccupancy": "68%",
+      "whitespace": "清晰空间",
+      "textZone": "none",
+      "promptTemplate": "Create a tasteful lifestyle-oriented warm-window clothing flat-lay product photograph for {product}. {product_identity_lock}. {style_lock}. Photograph the exact item completely laid out, clearly in focus, on pale natural bedding. One plain unprinted matte coffee cup and one tiny foliage cutting may sit far in the topmost corner. The authentic exact clothing must remain dominant. No cup near, on, beneath or covering fabric. No added closures, straps, knit, pocket, labels, colors, seller copy, caption or icon. Capture natural, plausible sunlight without heavy amber tint.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-05",
+      "order": 5,
+      "shotRole": "CTA",
+      "displayName": "淡暖布面纯净收尾",
+      "intent": "以安静的完整单品展示收尾。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "完全俯视，完整商品居中",
+      "lighting": "柔和且颜色准确的窗光",
+      "background": "纯净浅暖米布纹 #F1ECE5",
+      "props": "无",
+      "productOccupancy": "72%",
+      "whitespace": "完整四周",
+      "textZone": "none",
+      "promptTemplate": "Photorealistic full item flat-lay image of the exact original {product}. {product_identity_lock}. {style_lock}. Put the full authentic clothing item on quiet pale ivory-beige cotton, camera directly overhead, clean clear edges and generous margin. Daylight must be neutral enough to preserve the original garment color. Original detail and fabric only, never invent or erase buttons, strap, seams, print, lace or trim. No typography, badges, watermark or accessory.",
+      "supportsImageReference": true
+    }
+  ],
+  "provenance": {
+    "sourceKind": "original-scene-template",
+    "sourceImageCount": 3,
+    "detached": true,
+    "notes": "以浅色床品、柔和窗光和少量道具为布景参考。请按商品实拍核对颜色、版型和面料。"
+  }
+}
+    </script>
+    <script type="application/json" id="custom-suite-red-gift-flat-lay">
+{
+  "schemaVersion": 1,
+  "kind": "ecomgen.suite",
+  "id": "custom-suite-red-gift-flat-lay",
+  "name": "赤绒节日礼物桌面款",
+  "description": "用奶油色绒毯和白玫瑰营造节日氛围，保留商品版型与细节。",
+  "category": {
+    "l1": "内衣家居服",
+    "l2": "女士内衣",
+    "leaf": "女士节日套装",
+    "leafKeywords": [
+      "睡衣",
+      "内衣",
+      "节日套装"
+    ]
+  },
+  "productFamily": "fashion",
+  "keywords": [
+    "平铺拍摄",
+    "节日",
+    "家居服",
+    "女士内衣"
+  ],
+  "styleLock": {
+    "direction": "warm editorial intimate apparel product photography, luxurious holiday gift flat lay",
+    "palette": [
+      {
+        "name": "ivory",
+        "hex": "#F4F1EF"
+      },
+      {
+        "name": "ruby",
+        "hex": "#8F1526"
+      },
+      {
+        "name": "rose gold",
+        "hex": "#D7B8A8"
+      },
+      {
+        "name": "cream",
+        "hex": "#EEE8E0"
+      }
+    ],
+    "temperature": "warm",
+    "backgroundSystem": "plush ivory fleece, tactile neutral bedding, sparse real white roses",
+    "lightingSystem": "large soft overhead diffused daylight from upper-left, soft delicate contact shadows",
+    "surfaceSystem": "clean ivory fleece throw, neutral matte bedding; keep garment fabric true-to-life",
+    "typography": "no text in the rendered photo",
+    "iconSystem": "none",
+    "presentationRules": "90-degree overhead flat lay, fully visible garment gently arranged and facing camera, natural realistic fabric texture, product occupies 65 to 78 percent, real product color and construction prioritized",
+    "noDrift": [
+      "change the exact product cut, color, proportions or straps",
+      "add lace, bows, charms, lettering or fabric absent from source",
+      "partially hide a key garment edge",
+      "beautify, recolor or reconstruct garment hardware",
+      "text, logo, watermark or promotional badge"
+    ],
+    "lockText": "Maintain the identical exact supplied product construction, visible details, real color, shape and fabric. A quiet intimate-apparel fashion editorial shot using soft ivory tactile fleece, restrained ivory styling, diffused warm-neutral daylight and clean overhead flat lay. Only add the background and props specified in each shot. Realistic natural cloth, precise original product details. No graphic typography."
+  },
+  "shots": [
+    {
+      "shotId": "shot-01",
+      "order": 1,
+      "shotRole": "HERO",
+      "displayName": "奶油玫瑰节日主图",
+      "intent": "快速展示完整款式和温柔礼物氛围。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "正上方90度俯拍，完整服装铺展，中心构图，衣服占画面70%",
+      "lighting": "左上方柔和散射日光，细腻贴合阴影",
+      "background": "象牙白短绒毯 #F4F1EF",
+      "props": "最多三朵稀疏奶油白玫瑰和两片花瓣，只放画面角缘，不遮商品",
+      "productOccupancy": "70%",
+      "whitespace": "完整四周",
+      "textZone": "none",
+      "promptTemplate": "Create a photorealistic Xiaohongshu-ready 3:4 flat-lay editorial photograph of the EXACT real garment in {product}. {product_identity_lock}. {style_lock}. True 90-degree overhead camera, the full garment neatly but naturally laid out on ivory plush fleece. Place only a few loose white roses and pale petals near the outer corners. Keep every seam, neckline, strap, lace edge, actual color and original construction identical to the source photograph. Soft upper-left diffused daylight. Absolutely no invented garment details, added bow, jewelry, lettering, branding, cropped hem or hidden edges. Product truth outranks decoration.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-02",
+      "order": 2,
+      "shotRole": "DETAIL",
+      "displayName": "领口蕾丝细节",
+      "intent": "展示实际领口和蕾丝工艺。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "90度俯拍，中近景裁切商品真值领口",
+      "lighting": "柔和侧向漫射日光",
+      "background": "奶油白细绒面 #F4F1EF",
+      "props": "none",
+      "productOccupancy": "82%",
+      "whitespace": "边缘留少许环境",
+      "textZone": "none",
+      "promptTemplate": "Photorealistic 3:4 product detail photograph based on {product}. {product_identity_lock}. {style_lock}. Closely frame ONLY the true neckline, lace, stitching or edge that is visibly present in the uploaded product photo. Match the photograph, not an imagined design. Soft overhead daylight, macro-real textile detail, cream fleece surroundings, no hands, no labels, no fabricated lace, no text. If the requested detail is absent or unclear in the actual source, do not fabricate it: show the verifiable portion accurately.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-03",
+      "order": 3,
+      "shotRole": "DETAIL",
+      "displayName": "腰身结构细节",
+      "intent": "近距离交代真实接缝和腰部构造。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "90度俯拍，腰身区域中近景",
+      "lighting": "柔和侧向漫射日光",
+      "background": "奶油白细绒面 #F4F1EF",
+      "props": "none",
+      "productOccupancy": "78%",
+      "whitespace": "边缘留少许环境",
+      "textZone": "none",
+      "promptTemplate": "Photorealistic 3:4 macro product-detail photograph of the exact garment in {product}. {product_identity_lock}. {style_lock}. Select one clearly visible real construction detail such as an existing seam, button or panel. Respect the uploaded photo and do not invent parts not supported by it. Accurate textile weave and original color. Soft cream textile background and quiet daylight. No text, no watermark, no extra hardware, no added lace or decorative trimming.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-04",
+      "order": 4,
+      "shotRole": "SCENE",
+      "displayName": "床品礼物氛围",
+      "intent": "补一张温暖的日常礼物场景构图。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "正上方90度俯拍，整件服装完整平铺",
+      "lighting": "柔和自然窗光，低反差暖中性色",
+      "background": "奶油色床品 #EEE8E0",
+      "props": "最多一朵白玫瑰和一小段无标识缎带，只靠近边缘",
+      "productOccupancy": "72%",
+      "whitespace": "不裁切商品",
+      "textZone": "none",
+      "promptTemplate": "Quiet realistic Chinese lifestyle-commerce flat-lay photograph of the EXACT product {product}. {product_identity_lock}. {style_lock}. Arrange the complete genuine garment on lightly rumpled warm ivory bedding. Exactly one understated white rose and a short blank ribbon at the edge only. Do not change the actual garment shape, color, materials, seams, straps or decoration. No packaging, brand, seller badges, lettering, claim, fake texture or extra garment elements. Product occupies about 70 percent and is fully visible.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-05",
+      "order": 5,
+      "shotRole": "VARIANT",
+      "displayName": "实拍色款平铺",
+      "intent": "以留白构图展示一种已提供的真实颜色。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "顶视90度，同款独立完整平铺",
+      "lighting": "准确中性散射日光",
+      "background": "中性奶白背景 #F4F1EF",
+      "props": "none",
+      "productOccupancy": "74%",
+      "whitespace": "完整",
+      "textZone": "none",
+      "promptTemplate": "An accurate 3:4 color-variant flat-lay product photo. Display only the exact actual garment visible in {product}. {product_identity_lock}. {style_lock}. Honor true original fabric hue, silhouette, stitching, trims and geometry. Neutral daylight and uncluttered warm cream background. Generate only the color and variant visible in the product source. Do not assume color variants that were not uploaded, do not recolor and do not add any graphic text.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-06",
+      "order": 6,
+      "shotRole": "CTA",
+      "displayName": "简洁商品收尾",
+      "intent": "以清楚的全款式图收尾，不擅自添加促销话术。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "正上方90度俯拍，整件商品铺平并居中",
+      "lighting": "柔和均匀的自然光",
+      "background": "哑光奶油米色 #F4F1EF",
+      "props": "none",
+      "productOccupancy": "72%",
+      "whitespace": "四边完整",
+      "textZone": "none",
+      "promptTemplate": "Create a minimal photorealistic product-led 3:4 portrait image showing the COMPLETE authentic garment in {product}. {product_identity_lock}. {style_lock}. Center the original garment on a quiet clean ivory matte flat-lay surface. Accurate original textile, shape, color, components and stitching. Leave comfortable negative space but never crop the garment. No added copy, promotion, logo, tags, symbol, fake claim, fabric embellishment, or changed neckline.",
+      "supportsImageReference": true
+    }
+  ],
+  "provenance": {
+    "sourceKind": "original-scene-template",
+    "sourceImageCount": 3,
+    "detached": true,
+    "notes": "以奶油白绒面和玫瑰为节日布景参考。请按商品实拍核对版型、颜色、面料与工艺。"
+  }
+}
+    </script>
+    <script type="application/json" id="custom-suite-slate-stone-flat-lay">
+{
+  "schemaVersion": 1,
+  "kind": "ecomgen.suite",
+  "id": "custom-suite-slate-stone-flat-lay",
+  "name": "岩灰石面极简平铺款",
+  "description": "石纹桌面、柔和定向光，保留商品真实颜色与整件轮廓。",
+  "category": {
+    "l1": "女装",
+    "l2": "上衣",
+    "leaf": "女装平铺实拍",
+    "leafKeywords": [
+      "女装",
+      "平铺",
+      "服饰摄影"
+    ]
+  },
+  "productFamily": "fashion",
+  "keywords": [
+    "石纹桌面",
+    "极简",
+    "女装",
+    "平铺"
+  ],
+  "styleLock": {
+    "direction": "clean contemporary boutique fashion flat-lay editorial photography",
+    "palette": [
+      {
+        "name": "warm gray",
+        "hex": "#9B9995"
+      },
+      {
+        "name": "deep slate",
+        "hex": "#3C4144"
+      },
+      {
+        "name": "pearl pink",
+        "hex": "#EDC5B4"
+      },
+      {
+        "name": "cool ivory",
+        "hex": "#EEEAE5"
+      }
+    ],
+    "temperature": "neutral",
+    "backgroundSystem": "large deep warm-gray and slate matte-stone surface with natural unobtrusive fine texture",
+    "lightingSystem": "soft directional window light from upper-left, gentle low-contrast form shadows",
+    "surfaceSystem": "dark charcoal gray stone, low-sheen unobtrusive surface",
+    "typography": "no rendered typography",
+    "iconSystem": "none",
+    "presentationRules": "camera directly overhead at a true 90-degree angle, item complete, product centered or confidently slightly offset, tonal contrast, realistic accurate color",
+    "noDrift": [
+      "do not alter garment pattern, trim, straps, labels, silhouette, stitching or color",
+      "do not copy an inspiration-reference garment",
+      "do not invent unseen seam or back details",
+      "do not obstruct the full silhouette with props",
+      "no generated typography or claims",
+      "no watermark"
+    ],
+    "lockText": "Consistent refined neutral slate-on-stone flat-lay photo art direction. Show the EXACT actual uploaded product alone on a subdued natural charcoal-gray stone surface under diffuse directional window light. Preserve all actual color, seams, texture, buttons, proportions and edge shape. Truthful textile detail and well controlled soft shadows. Minimal, crisp, natural, professional online boutique photography. No graphical text."
+  },
+  "shots": [
+    {
+      "shotId": "shot-01",
+      "order": 1,
+      "shotRole": "HERO",
+      "displayName": "石纹桌面整件主图",
+      "intent": "以灰石质感衬托轮廓明确的完整单品。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "正上方90度俯拍，全衣平铺",
+      "lighting": "左上方柔和自然窗光",
+      "background": "深浅拼接暖灰石面 #777773",
+      "props": "无",
+      "productOccupancy": "72%",
+      "whitespace": "全衣露出",
+      "textZone": "none",
+      "promptTemplate": "Produce a photorealistic 3:4 Chinese boutique-fashion overhead flat-lay of the exact product {product}. {product_identity_lock}. {style_lock}. Fully display the whole garment on clean muted charcoal-gray slate. Camera directly above at 90 degrees. Balance the item's edges cleanly against the background. Soft daylight from upper left. No competing accessories, no change to neckline, sleeves, length, pattern, color, hem, seams or labels, no text, no decorative additions.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-02",
+      "order": 2,
+      "shotRole": "DETAIL",
+      "displayName": "织纹做工微距",
+      "intent": "聚焦上传照片实际可辨的布面与走线。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "接近垂直的微距，真实面料表面近景",
+      "lighting": "低反差定向光",
+      "background": "石灰灰底，依实际商品景深",
+      "props": "无",
+      "productOccupancy": "86%",
+      "whitespace": "自然留边",
+      "textZone": "none",
+      "promptTemplate": "Photorealistic close-up of a genuinely visible textile region on the exact garment {product}. {product_identity_lock}. {style_lock}. Use only real visible garment detail from the supplied reference. Preserve existing weave, seams, color and surface. No replacement texture, fake folds, fabricated stitching, extra lace or invented tags. Slate background softly out of focus. No label or text. For any indistinct feature, leave it unembellished.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-03",
+      "order": 3,
+      "shotRole": "SCENE",
+      "displayName": "自然留白日光陈列",
+      "intent": "提供整件单品的轻场景版本。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "顶视90度全衣陈列",
+      "lighting": "柔和斜向窗光及轻柔接触影",
+      "background": "素净暖灰石面 #777773",
+      "props": "最多一片无标记中性色织物，远离服装",
+      "productOccupancy": "70%",
+      "whitespace": "四边通透",
+      "textZone": "none",
+      "promptTemplate": "Minimal realistic 3:4 product-only fashion flat lay of {product}. {product_identity_lock}. {style_lock}. A complete softly arranged exact garment on naturally textured warm-gray stone, diffuse daylight and subtle contact shadows. At most one tiny neutral fabric swatch far away from the product edges. Keep garment fully visible, exactly true in color, proportion and construction. No reference garment attributes, no lettering, sale signage, branding, icons or watermark.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-04",
+      "order": 4,
+      "shotRole": "VARIANT",
+      "displayName": "干净单色款式图",
+      "intent": "完整清晰展示确认过的真实颜色和版型。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "90度俯拍，居中水平构图",
+      "lighting": "自然中性散射光",
+      "background": "中性石灰纹理底 #777773",
+      "props": "无",
+      "productOccupancy": "74%",
+      "whitespace": "完整",
+      "textZone": "none",
+      "promptTemplate": "Create a faithfully colored 3:4 overhead image of the exact uploaded item in {product}. {product_identity_lock}. {style_lock}. Preserve the product's actual dye, graphic, material, edges and fit. Keep all details in focus on neutral stone, and keep entire item inside the frame. Neutral daylight. Do not create alternate colors or unseen sides; no product embellishment, printed graphics, logos or text.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-05",
+      "order": 5,
+      "shotRole": "CTA",
+      "displayName": "极简轮廓收尾图",
+      "intent": "以无多余陈设的完整产品视觉收尾。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "顶视全衣单品构图，轻微偏心但轮廓全部呈现",
+      "lighting": "平衡柔光",
+      "background": "深炭灰纹理台面 #555754",
+      "props": "无",
+      "productOccupancy": "70%",
+      "whitespace": "完整边缘",
+      "textZone": "none",
+      "promptTemplate": "A clean realistic final portrait flat-lay catalog image of the complete authentic product {product}. {product_identity_lock}. {style_lock}. Overhead on muted textured charcoal stone, full garment in frame, crisp true edges and true textile color. Keep original shape and every original visible construction detail. No props, no text, no marketing promises, no added logos, no colored edge lighting and no added product features.",
+      "supportsImageReference": true
+    }
+  ],
+  "provenance": {
+    "sourceKind": "original-scene-template",
+    "sourceImageCount": 3,
+    "detached": true,
+    "notes": "以暗灰纹理桌面和正上方俯拍构图为布景参考。请以商品实拍为准，保留原有轮廓、接缝和装饰。"
+  }
+}
+    </script>
+    <script>
+      const S = [
+        {
+          id: "slate",
+          n: "深灰石面",
+          d: "凸显廓形 · 干净专业",
+          a: "#747570",
+          b: "#454742",
+          t: "#fbf6ec",
+        },
+        {
+          id: "cream",
+          n: "暖窗床品",
+          d: "浅暖床品 · 自然松弛",
+          a: "#eee7da",
+          b: "#d5ccbd",
+          t: "#493d33",
+        },
+        {
+          id: "rose",
+          n: "玫瑰礼物",
+          d: "象牙绒面 · 节日精致",
+          a: "#f2eeea",
+          b: "#ddd5cf",
+          t: "#56483e",
+        },
+        {
+          id: "linen",
+          n: "冷调亚麻",
+          d: "低饱和度 · 轻盈清透",
+          a: "#e5e4e0",
+          b: "#c8c8c0",
+          t: "#464943",
+        },
+      ];
+      let files = [],
+        sel = S[0],
+        ratio = "3:4",
+        pct = 72,
+        hot = 35,
+        offset = { x: 0, y: 0 },
+        erasing = false,
+        undos = [],
+        moving = null;
+      const $ = (x) => document.getElementById(x),
+        c = $("canvas"),
+        g = c.getContext("2d"),
+        photo = document.createElement("canvas"),
+        p = photo.getContext("2d");
+      const toast = (t) => {
+        let e = $("toast");
+        e.textContent = t;
+        e.classList.add("show");
+        setTimeout(() => e.classList.remove("show"), 1900);
+      };
+      S.forEach((s) => {
+        let b = document.createElement("button");
+        b.className = "scene" + (s === sel ? " on" : "");
+        b.innerHTML = "<b>" + s.n + "</b><small>" + s.d + "</small>";
+        b.onclick = () => {
+          sel = s;
+          document
+            .querySelectorAll(".scene")
+            .forEach((x) => x.classList.remove("on"));
+          b.classList.add("on");
+          updatePrompt();
+          paint();
+        };
+        $("scenes").appendChild(b);
+      });
+      function resize() {
+        let [a, b] = ratio.split(":").map(Number);
+        c.parentElement.style.aspectRatio = a + "/" + b;
+        c.width = 900;
+        c.height = Math.round((900 * b) / a);
+        paint();
+      }
+      function bg() {
+        let w = c.width,
+          h = c.height,
+          a = g.createLinearGradient(0, 0, w * 0.43, h);
+        a.addColorStop(0, sel.a);
+        a.addColorStop(1, sel.b);
+        g.fillStyle = a;
+        g.fillRect(0, 0, w, h);
+        g.save();
+        g.globalAlpha = 0.15;
+        g.strokeStyle = sel.id === "rose" ? "#fff" : "#8c8578";
+        g.lineWidth = 1;
+        for (let i = 0; i < 12; i++) {
+          g.beginPath();
+          let y = ((i + 1) * h) / 13;
+          g.moveTo(0, y);
+          g.bezierCurveTo(w * 0.27, y - 13, w * 0.69, y + 15, w, y - 8);
+          g.stroke();
+        }
+        g.restore();
+        if (sel.id === "rose") {
+          flower(w * 0.12, h * 0.15, 22);
+          flower(w * 0.87, h * 0.22, 14);
+          flower(w * 0.85, h * 0.86, 19);
+        }
+        if (sel.id === "cream") {
+          g.save();
+          g.globalAlpha = 0.18;
+          g.fillStyle = "#fff";
+          for (let i = 0; i < 4; i++) {
+            g.beginPath();
+            g.ellipse(
+              w * (0.12 + i * 0.26),
+              h * (0.11 + i * 0.22),
+              w * 0.18,
+              12,
+              0.06,
+              0,
+              7,
+            );
+            g.fill();
+          }
+          g.restore();
+        }
+        let v = g.createRadialGradient(
+          w * 0.4,
+          h * 0.4,
+          0,
+          w * 0.48,
+          h * 0.48,
+          w * 0.76,
+        );
+        v.addColorStop(0, "rgba(255,255,245," + hot / 190 + ")");
+        v.addColorStop(1, "rgba(255,255,245,0)");
+        g.fillStyle = v;
+        g.fillRect(0, 0, w, h);
+      }
+      function flower(x, y, r) {
+        g.save();
+        g.globalAlpha = 0.8;
+        for (let i = 0; i < 6; i++) {
+          g.fillStyle = i % 2 ? "#fff" : "#fdf9f5";
+          g.beginPath();
+          g.ellipse(
+            x + Math.cos((i * Math.PI) / 3) * r * 0.59,
+            y + Math.sin((i * Math.PI) / 3) * r * 0.59,
+            r * 0.55,
+            r * 0.28,
+            (i * Math.PI) / 3,
+            0,
+            7,
+          );
+          g.fill();
+        }
+        g.fillStyle = "#c2a679";
+        g.beginPath();
+        g.arc(x, y, r * 0.19, 0, 7);
+        g.fill();
+        g.restore();
+      }
+      function box() {
+        if (!files.length) return null;
+        let im = files[0].img,
+          z = Math.min(
+            (c.width * 0.72 * pct) / 72 / im.naturalWidth,
+            (c.height * 0.72 * pct) / 72 / im.naturalHeight,
+          ),
+          w = im.naturalWidth * z,
+          h = im.naturalHeight * z;
+        return {
+          x: (c.width - w) / 2 + offset.x,
+          y: (c.height - h) / 2 + offset.y,
+          w,
+          h,
+        };
+      }
+      function paint() {
+        if (!c.width) return;
+        bg();
+        let b = box();
+        if (b && files.length) {
+          g.save();
+          g.shadowColor = "rgba(0,0,0,.18)";
+          g.shadowBlur = c.width * 0.018;
+          g.shadowOffsetY = 8;
+          g.drawImage(photo, b.x, b.y, b.w, b.h);
+          g.restore();
+        }
+        let t = $("titleText").value,
+          u = $("subText").value;
+        if (t || u) {
+          g.save();
+          g.textAlign = "center";
+          g.fillStyle = sel.t;
+          g.shadowColor = "rgba(0,0,0,.2)";
+          g.shadowBlur = 6;
+          if (t) {
+            g.font =
+              "bold " +
+              Math.round(c.width * 0.032) +
+              'px "Microsoft YaHei",sans-serif';
+            g.fillText(t, c.width / 2, c.height * 0.07, c.width * 0.88);
+          }
+          if (u) {
+            g.font =
+              Math.round(c.width * 0.016) + 'px "Microsoft YaHei",sans-serif';
+            g.fillText(u, c.width / 2, c.height * 0.095, c.width * 0.82);
+          }
+          g.restore();
+        }
+        $("status").textContent = files.length
+          ? ratio + " · " + c.width + " × " + c.height + " px · 原商品照片"
+          : "上传照片，选好布景即可开始。";
+      }
+      function selectPhoto(item) {
+        if (files[0] === item && !$("download").disabled) return;
+        files.splice(files.indexOf(item), 1);
+        files.unshift(item);
+        undos = [];
+        $("undo").disabled = true;
+        offset = { x: 0, y: 0 };
+        photo.width = item.img.naturalWidth;
+        photo.height = item.img.naturalHeight;
+        p.drawImage(item.img, 0, 0);
+        $("download").disabled = false;
+        $("eraser").disabled = false;
+        paint();
+      }
+      let pending = 0;
+      function add(list) {
+        [...list]
+          .filter((f) => f && f.type.startsWith("image/"))
+          .slice(0, 8 - files.length - pending)
+          .forEach((file) => {
+            pending++;
+            let img = new Image();
+            img.onload = () => {
+              pending--;
+              URL.revokeObjectURL(img.src);
+              const item = { img };
+              files.push(item);
+              img.className = "thumb";
+              img.alt = "设为主图 " + file.name;
+              img.onclick = () => selectPhoto(item);
+              $("strip").append(img);
+              if (files.length === 1) selectPhoto(item);
+            };
+            img.onerror = () => {
+              pending--;
+              URL.revokeObjectURL(img.src);
+              toast("图片读取失败，请使用 JPG、PNG 或 WebP");
+            };
+            img.src = URL.createObjectURL(file);
+          });
+      }
+      $("drop").onclick = (e) => {
+        if (e.target !== $("files")) $("files").click();
+      };
+      $("files").onchange = (e) => add(e.target.files);
+      $("drop").ondragover = (e) => e.preventDefault();
+      $("drop").ondrop = (e) => {
+        e.preventDefault();
+        add(e.dataTransfer.files);
+      };
+      [
+        ["size", "sizeout", (v) => (pct = v)],
+        ["light", "lightout", (v) => (hot = v)],
+      ].forEach(
+        ([i, o, fn]) =>
+          ($(i).oninput = (e) => {
+            fn(+e.target.value);
+            $(o).textContent = e.target.value + "%";
+            paint();
+          }),
+      );
+      $("titleText").oninput = paint;
+      $("subText").oninput = paint;
+      document.querySelectorAll(".ratio").forEach(
+        (b) =>
+          (b.onclick = () => {
+            ratio = b.dataset.r;
+            document
+              .querySelectorAll(".ratio")
+              .forEach((q) => q.classList.remove("on"));
+            b.classList.add("on");
+            resize();
+          }),
+      );
+      c.onpointerdown = (e) => {
+        if (!files.length) return;
+        c.setPointerCapture(e.pointerId);
+        if (erasing) {
+          undos.push(p.getImageData(0, 0, photo.width, photo.height));
+          if (undos.length > 8) undos.shift();
+          document.getElementById("undo").disabled = false;
+          erase(e);
+        } else {
+          let r = c.getBoundingClientRect();
+          moving = {
+            x: e.clientX,
+            y: e.clientY,
+            ox: offset.x,
+            oy: offset.y,
+            rw: r.width,
+            rh: r.height,
+          };
+        }
+      };
+      c.onpointermove = (e) => {
+        if (e.buttons === 0) return;
+        if (erasing) {
+          erase(e);
+          return;
+        }
+        if (moving) {
+          let r = c.getBoundingClientRect();
+          offset.x = moving.ox + ((e.clientX - moving.x) * c.width) / r.width;
+          offset.y = moving.oy + ((e.clientY - moving.y) * c.height) / r.height;
+          paint();
+        }
+      };
+      c.onpointerup = c.onpointercancel = () => (moving = null);
+      function erase(e) {
+        let r = c.getBoundingClientRect(),
+          b = box();
+        if (!b) return;
+        let x = ((e.clientX - r.left) * c.width) / r.width,
+          y = ((e.clientY - r.top) * c.height) / r.height,
+          xx = ((x - b.x) / b.w) * photo.width,
+          yy = ((y - b.y) / b.h) * photo.height;
+        if (xx < 0 || yy < 0 || xx > photo.width || yy > photo.height) return;
+        p.save();
+        p.beginPath();
+        p.arc(xx, yy, photo.width * 0.028, 0, Math.PI * 2);
+        if (e.shiftKey) {
+          p.clip();
+          p.clearRect(0, 0, photo.width, photo.height);
+          p.drawImage(files[0].img, 0, 0);
+        } else {
+          p.globalCompositeOperation = "destination-out";
+          p.fill();
+        }
+        p.restore();
+        paint();
+      }
+      $("eraser").onclick = () => {
+        erasing = !erasing;
+        $("eraser").textContent = erasing ? "完成擦除" : "擦背景";
+        c.style.cursor = erasing ? "crosshair" : "grab";
+      };
+      $("undo").onclick = () => {
+        let d = undos.pop();
+        if (d) {
+          document.getElementById("undo").disabled = undos.length === 0;
+          p.putImageData(d, 0, 0);
+          paint();
+        } else toast("没有可撤销的笔画");
+      };
+      $("download").onclick = () => {
+        paint();
+        c.toBlob((blob) => {
+          let a = document.createElement("a"),
+            u = URL.createObjectURL(blob);
+          a.href = u;
+          a.download = "小红书服饰配图-" + Date.now() + ".png";
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(u), 1600);
+          toast("高清配图已保存");
+        }, "image/png");
+      };
+      function updatePrompt() {
+        let s = sel;
+        $("prompt").textContent =
+          "采用“" +
+          s.n +
+          "”布景，参考图仅用于光线和构图。用我上传的衣服实拍作为唯一商品依据，从正上方90度俯拍，完整展示整件衣服。保持商品的真实颜色、领口、衣摆、肩带、缝线、图案和原始装饰与实拍一致。只替换背景，用柔和自然光，保留真实阴影。不要复制参考图中别件衣服的设计细节，不要补画原图没有的蕾丝、蝴蝶结、纽扣和配件，不要猜测看不到的结构。不要添加商标、水印、售价或未经核实的面料卖点。";
+      }
+      document.querySelectorAll("[data-id]").forEach(
+        (b) =>
+          (b.onclick = () => {
+            const name = b.dataset.id + ".suite.json";
+            const a = document.createElement("a");
+            a.download = name;
+            if (location.protocol === "file:") {
+              // 本地文件链接可能被浏览器直接打开，改用内嵌副本以保留当前画布。
+              const source = document.getElementById(b.dataset.id).textContent.trim() + "\n";
+              const url = URL.createObjectURL(new Blob([source], { type: "application/json" }));
+              a.href = url;
+              setTimeout(() => URL.revokeObjectURL(url), 30000);
+            } else {
+              a.href = "suites/" + name;
+            }
+            a.click();
+            toast("已请求下载 JSON 模板");
+          }),
+      );
+      $("copy").onclick = async () => {
+        try {
+          await navigator.clipboard.writeText($("prompt").textContent);
+          toast("提示词已复制");
+        } catch (e) {
+          toast("选中提示词后按 Ctrl+C 复制");
+        }
+      };
+      document.addEventListener("paste", (e) => {
+        let a = [...e.clipboardData.items]
+          .filter((x) => x.type.startsWith("image/"))
+          .map((x) => x.getAsFile());
+        if (a.length) add(a);
+      });
+      resize();
+      updatePrompt();
+    </script>
+  </body>
+</html>

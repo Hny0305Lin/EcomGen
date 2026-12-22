@@ -1,0 +1,176 @@
+{
+  "schemaVersion": 1,
+  "kind": "ecomgen.suite",
+  "id": "custom-suite-red-gift-flat-lay",
+  "name": "赤绒节日礼物桌面款",
+  "description": "用奶油色绒毯和白玫瑰营造节日氛围，保留商品版型与细节。",
+  "category": {
+    "l1": "内衣家居服",
+    "l2": "女士内衣",
+    "leaf": "女士节日套装",
+    "leafKeywords": [
+      "睡衣",
+      "内衣",
+      "节日套装"
+    ]
+  },
+  "productFamily": "fashion",
+  "keywords": [
+    "平铺拍摄",
+    "节日",
+    "家居服",
+    "女士内衣"
+  ],
+  "styleLock": {
+    "direction": "warm editorial intimate apparel product photography, luxurious holiday gift flat lay",
+    "palette": [
+      {
+        "name": "ivory",
+        "hex": "#F4F1EF"
+      },
+      {
+        "name": "ruby",
+        "hex": "#8F1526"
+      },
+      {
+        "name": "rose gold",
+        "hex": "#D7B8A8"
+      },
+      {
+        "name": "cream",
+        "hex": "#EEE8E0"
+      }
+    ],
+    "temperature": "warm",
+    "backgroundSystem": "plush ivory fleece, tactile neutral bedding, sparse real white roses",
+    "lightingSystem": "large soft overhead diffused daylight from upper-left, soft delicate contact shadows",
+    "surfaceSystem": "clean ivory fleece throw, neutral matte bedding; keep garment fabric true-to-life",
+    "typography": "no text in the rendered photo",
+    "iconSystem": "none",
+    "presentationRules": "90-degree overhead flat lay, fully visible garment gently arranged and facing camera, natural realistic fabric texture, product occupies 65 to 78 percent, real product color and construction prioritized",
+    "noDrift": [
+      "change the exact product cut, color, proportions or straps",
+      "add lace, bows, charms, lettering or fabric absent from source",
+      "partially hide a key garment edge",
+      "beautify, recolor or reconstruct garment hardware",
+      "text, logo, watermark or promotional badge"
+    ],
+    "lockText": "Maintain the identical exact supplied product construction, visible details, real color, shape and fabric. A quiet intimate-apparel fashion editorial shot using soft ivory tactile fleece, restrained ivory styling, diffused warm-neutral daylight and clean overhead flat lay. Only add the background and props specified in each shot. Realistic natural cloth, precise original product details. No graphic typography."
+  },
+  "shots": [
+    {
+      "shotId": "shot-01",
+      "order": 1,
+      "shotRole": "HERO",
+      "displayName": "奶油玫瑰节日主图",
+      "intent": "快速展示完整款式和温柔礼物氛围。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "正上方90度俯拍，完整服装铺展，中心构图，衣服占画面70%",
+      "lighting": "左上方柔和散射日光，细腻贴合阴影",
+      "background": "象牙白短绒毯 #F4F1EF",
+      "props": "最多三朵稀疏奶油白玫瑰和两片花瓣，只放画面角缘，不遮商品",
+      "productOccupancy": "70%",
+      "whitespace": "完整四周",
+      "textZone": "none",
+      "promptTemplate": "Create a photorealistic Xiaohongshu-ready 3:4 flat-lay editorial photograph of the EXACT real garment in {product}. {product_identity_lock}. {style_lock}. True 90-degree overhead camera, the full garment neatly but naturally laid out on ivory plush fleece. Place only a few loose white roses and pale petals near the outer corners. Keep every seam, neckline, strap, lace edge, actual color and original construction identical to the source photograph. Soft upper-left diffused daylight. Absolutely no invented garment details, added bow, jewelry, lettering, branding, cropped hem or hidden edges. Product truth outranks decoration.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-02",
+      "order": 2,
+      "shotRole": "DETAIL",
+      "displayName": "领口蕾丝细节",
+      "intent": "展示实际领口和蕾丝工艺。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "90度俯拍，中近景裁切商品真值领口",
+      "lighting": "柔和侧向漫射日光",
+      "background": "奶油白细绒面 #F4F1EF",
+      "props": "none",
+      "productOccupancy": "82%",
+      "whitespace": "边缘留少许环境",
+      "textZone": "none",
+      "promptTemplate": "Photorealistic 3:4 product detail photograph based on {product}. {product_identity_lock}. {style_lock}. Closely frame ONLY the true neckline, lace, stitching or edge that is visibly present in the uploaded product photo. Match the photograph, not an imagined design. Soft overhead daylight, macro-real textile detail, cream fleece surroundings, no hands, no labels, no fabricated lace, no text. If the requested detail is absent or unclear in the actual source, do not fabricate it: show the verifiable portion accurately.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-03",
+      "order": 3,
+      "shotRole": "DETAIL",
+      "displayName": "腰身结构细节",
+      "intent": "近距离交代真实接缝和腰部构造。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "90度俯拍，腰身区域中近景",
+      "lighting": "柔和侧向漫射日光",
+      "background": "奶油白细绒面 #F4F1EF",
+      "props": "none",
+      "productOccupancy": "78%",
+      "whitespace": "边缘留少许环境",
+      "textZone": "none",
+      "promptTemplate": "Photorealistic 3:4 macro product-detail photograph of the exact garment in {product}. {product_identity_lock}. {style_lock}. Select one clearly visible real construction detail such as an existing seam, button or panel. Respect the uploaded photo and do not invent parts not supported by it. Accurate textile weave and original color. Soft cream textile background and quiet daylight. No text, no watermark, no extra hardware, no added lace or decorative trimming.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-04",
+      "order": 4,
+      "shotRole": "SCENE",
+      "displayName": "床品礼物氛围",
+      "intent": "补一张温暖的日常礼物场景构图。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "正上方90度俯拍，整件服装完整平铺",
+      "lighting": "柔和自然窗光，低反差暖中性色",
+      "background": "奶油色床品 #EEE8E0",
+      "props": "最多一朵白玫瑰和一小段无标识缎带，只靠近边缘",
+      "productOccupancy": "72%",
+      "whitespace": "不裁切商品",
+      "textZone": "none",
+      "promptTemplate": "Quiet realistic Chinese lifestyle-commerce flat-lay photograph of the EXACT product {product}. {product_identity_lock}. {style_lock}. Arrange the complete genuine garment on lightly rumpled warm ivory bedding. Exactly one understated white rose and a short blank ribbon at the edge only. Do not change the actual garment shape, color, materials, seams, straps or decoration. No packaging, brand, seller badges, lettering, claim, fake texture or extra garment elements. Product occupies about 70 percent and is fully visible.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-05",
+      "order": 5,
+      "shotRole": "VARIANT",
+      "displayName": "实拍色款平铺",
+      "intent": "以留白构图展示一种已提供的真实颜色。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "顶视90度，同款独立完整平铺",
+      "lighting": "准确中性散射日光",
+      "background": "中性奶白背景 #F4F1EF",
+      "props": "none",
+      "productOccupancy": "74%",
+      "whitespace": "完整",
+      "textZone": "none",
+      "promptTemplate": "An accurate 3:4 color-variant flat-lay product photo. Display only the exact actual garment visible in {product}. {product_identity_lock}. {style_lock}. Honor true original fabric hue, silhouette, stitching, trims and geometry. Neutral daylight and uncluttered warm cream background. Generate only the color and variant visible in the product source. Do not assume color variants that were not uploaded, do not recolor and do not add any graphic text.",
+      "supportsImageReference": true
+    },
+    {
+      "shotId": "shot-06",
+      "order": 6,
+      "shotRole": "CTA",
+      "displayName": "简洁商品收尾",
+      "intent": "以清楚的全款式图收尾，不擅自添加促销话术。",
+      "aspectRatio": "3:4",
+      "resolution": "2K",
+      "camera": "正上方90度俯拍，整件商品铺平并居中",
+      "lighting": "柔和均匀的自然光",
+      "background": "哑光奶油米色 #F4F1EF",
+      "props": "none",
+      "productOccupancy": "72%",
+      "whitespace": "四边完整",
+      "textZone": "none",
+      "promptTemplate": "Create a minimal photorealistic product-led 3:4 portrait image showing the COMPLETE authentic garment in {product}. {product_identity_lock}. {style_lock}. Center the original garment on a quiet clean ivory matte flat-lay surface. Accurate original textile, shape, color, components and stitching. Leave comfortable negative space but never crop the garment. No added copy, promotion, logo, tags, symbol, fake claim, fabric embellishment, or changed neckline.",
+      "supportsImageReference": true
+    }
+  ],
+  "provenance": {
+    "sourceKind": "original-scene-template",
+    "sourceImageCount": 3,
+    "detached": true,
+    "notes": "以奶油白绒面和玫瑰为节日布景参考。请按商品实拍核对版型、颜色、面料与工艺。"
+  }
+}
