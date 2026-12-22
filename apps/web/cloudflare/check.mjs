@@ -23,9 +23,11 @@ globalThis.fetch = async (url,init) => {
 };
 // 固定 Worker 的上游为模拟服务，工作台的 fetch 则走真实的同源转发逻辑。
 const {default: worker} = await import('data:text/javascript;base64,'+Buffer.from('const fetch=globalThis.fetch;\n'+code).toString('base64'));
-const enter = invite => request('/enter',{ method:'POST', headers:{origin}, body:new URLSearchParams({invite}) });
+const enter = (invite, remember = true) => request('/enter',{ method:'POST', headers:{origin}, body:new URLSearchParams({invite,...(remember ? {remember:'1'} : {})}) });
 const gate = await request('/');
-assert.match(await gate.text(),/粘贴朋友发来的邀请码/);
+const gateHtml = await gate.text();
+assert.match(gateHtml,/粘贴朋友发来的邀请码/);
+assert.match(gateHtml,/name="remember"[^>]*checked/);
 const rejected = await enter('wrong');
 const recoveryGate = await request('/recover/');
 assert.ok((await recoveryGate.text()).includes('action="/enter?next=recover"'));
@@ -43,6 +45,7 @@ assert.equal((await enter(randomBytes(18).toString('base64url'))).status,403);
 for (const invite of extra) {
   const login = await enter(invite);
   assert.equal(login.status,303);
+  assert.match(login.headers.get('Set-Cookie'),/Max-Age=7776000/);
   const cookie = login.headers.get('Set-Cookie').split(';')[0];
   assert.equal((await request('/runtime.js',{headers:{cookie}})).status,200);
 }
@@ -50,6 +53,7 @@ const entered = await enter(token);
 assert.equal(entered.status,303);
 const setCookie=entered.headers.get('Set-Cookie');
 assert.match(setCookie,/Secure; HttpOnly; SameSite=Strict/);
+assert.match(setCookie,/Max-Age=7776000/);
 const headers={origin,cookie:setCookie.split(';')[0],authorization:'Bearer test-key','x-ecomgen':'studio'};
 assert.equal(await (await request('/',{headers})).text(),'workbench');
 for (const path of ['/recover/','/recover','/recover/index.html']) {
@@ -66,6 +70,12 @@ assert.equal((await enter(extra[0])).status,403);
 assert.equal((await request('/runtime.js',{headers:{cookie:'__Host-studio='+extra[0]}})).status,403);
 assert.equal((await request('/runtime.js',{headers})).status,200);
 assert.equal((await request('/api/v1/projects',{headers})).status,404);
+const sessionOnly = await enter(token,false);
+assert.equal(sessionOnly.status,303);
+assert.match(sessionOnly.headers.get('Set-Cookie'),/Secure; HttpOnly; SameSite=Strict; Path=\/$/);
+assert.doesNotMatch(sessionOnly.headers.get('Set-Cookie'),/Max-Age=/);
+assert.match((await request('/leave',{method:'POST',headers})).headers.get('Set-Cookie'),/Max-Age=0/);
+assert.equal((await request('/runtime.js',{headers:{cookie:''}})).status,403);
 assert.equal((await request('/relay/v1/models',{headers:{...headers,cookie:''}})).status,403);
 assert.equal((await request('/relay/v1/images/edits',{method:'POST',headers:{...headers,origin:'https://other.example'}})).status,403);
 assert.equal((await request('/relay/v1/unrecognized',{method:'POST',headers})).status,404);
@@ -147,7 +157,7 @@ for (const fail of [()=>Response.redirect('https://other.example/'),()=>new Resp
   assert.deepEqual(calls.map(({init})=>init.method),['POST','GET']);
 }
 assert.match((await request('/leave',{method:'POST',headers})).headers.get('Set-Cookie'),/Max-Age=0/);
-console.log('PASS invite, protected assets, models, agent, logout, inline image, 7 random UUID images, failed downloads without regeneration');
+console.log('PASS remembered 90-day invite, unchecked session-only login, logout, invite, protected assets, models, agent, inline image, 7 random UUID images and failed downloads without regeneration');
 
 
 // 首次访问可以失败。后续并发重试必须共享下载，且只在真实索引可读后才算成功。

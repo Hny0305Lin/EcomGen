@@ -54,13 +54,17 @@ async function handle(request,env) {
   if (read && ['/enter','/leave'].includes(path)) return error('请使用表单登录',405);
   if (url.pathname === '/enter' || url.pathname === '/leave') {
     let token = '';
+    let remember = false;
     if (url.pathname === '/enter') {
       if (Number(request.headers.get('Content-Length')) > 512 || !request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded')) return inviteScreen(true,returnToRecovery);
-      token = new URLSearchParams(await request.text()).get('invite')?.trim();
+      const form = new URLSearchParams(await request.text());
+      token = form.get('invite')?.trim();
       if (!await validInvite(token, env)) return inviteScreen(true,returnToRecovery);
+      remember = form.get('remember') === '1';
     }
+    const maxAge = token ? (remember ? '; Max-Age=7776000' : '') : '; Max-Age=0';
     return new Response(null, { status:303, headers:{ ...headers, Location:returnToRecovery ? '/recover/' : '/',
-      'Set-Cookie':'__Host-studio=' + token + '; Secure; HttpOnly; SameSite=Strict; Path=/' + (token ? '' : '; Max-Age=0') }});
+      'Set-Cookie':'__Host-studio=' + token + '; Secure; HttpOnly; SameSite=Strict; Path=/' + maxAge }});
   }
   if (!await signedIn(request, env)) return read && (recovery || path==='/'||request.headers.get('Sec-Fetch-Mode')==='navigate') ? inviteScreen(false,recovery) : error('请刷新页面，重新输入邀请码。',403);
   if (read && recovery) return new Response(recoveryPage,{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});
