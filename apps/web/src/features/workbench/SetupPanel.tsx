@@ -260,10 +260,10 @@ export function SetupPanel({
   const liveJob = useJob(detail.id, activeJobId ?? seedJob?.id);
   const job = liveJob.data ?? seedJob;
   useEffect(() => {
-    if (!autoNavigateAfterPlan.current || job?.status !== "SUCCEEDED") return;
+    if (!autoNavigateAfterPlan.current || !job || job.id !== activeJobId || job.status !== "SUCCEEDED") return;
     autoNavigateAfterPlan.current = false;
     onPlanCompleted?.(true);
-  }, [job?.status, onPlanCompleted]);
+  }, [activeJobId, job, onPlanCompleted]);
   const planning = isActiveJob(job);
   const productCount = detail.assets.filter((asset) => asset.role === "PRODUCT_TRUTH" && asset.mimeType.startsWith("image/")).length;
   const pixelProtectionUnavailable = defaultMode === "PIXEL_PROTECTED" && productCount === 0;
