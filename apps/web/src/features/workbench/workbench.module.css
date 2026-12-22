@@ -255,6 +255,26 @@
   color: var(--text-1);
 }
 
+.productTypePicker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  align-items: end;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 10px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-s);
+  background: var(--bg-2);
+}
+
+.productTypePicker .fieldLabel {
+  margin: 0;
+}
+
+.productTypePicker .hint {
+  margin: 0 0 3px;
+}
+
 .paramGrid {
   display: grid;
   grid-template-columns: 1fr 1fr;
