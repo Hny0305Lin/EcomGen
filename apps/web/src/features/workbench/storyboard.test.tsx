@@ -112,7 +112,7 @@ describe("工作台 · 分镜", () => {
     );
     renderBoard();
     expect(await screen.findByRole("button", { name: "白底/纯色底产品主图 分镜" })).toBeInTheDocument();
-    expect(within(screen.getByRole("button", { name: "白底/纯色底产品主图 分镜" })).getByText("卖点主图")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "卖点主图" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "场景化生活图 分镜" })).toBeInTheDocument();
     expect(screen.queryByText("hero-image")).not.toBeInTheDocument();
     expect(screen.queryByText("通用")).not.toBeInTheDocument();

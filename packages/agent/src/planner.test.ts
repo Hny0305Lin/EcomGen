@@ -118,6 +118,55 @@ const rearDressFormItems = dressFormItems.filter((item) => /^dress-form\/back-(l
 const extraDressFormDetails = dressFormItems.filter((item) => item.assetType.startsWith("dress-form/detail-"));
 
 describe("planStoryboard", () => {
+  it("混选人台与普通配方时按选择顺序分配镜头，且人台规则只作用于人台镜头", async () => {
+    const mixedItems = [
+      ...dressFormItems.slice(0, 3).map((item, index) => ({ ...item, recipeId: DRESS_FORM_RECIPE_ID, sortOrder: index })),
+      { assetType: "hero-image", displayName: "普通配方首图", shotRole: "HERO", templateVariant: null, candidateCount: 1, referencedAssets: [], mode: "CREATIVE", promptInstruction: "普通商品首图，保留商品身份。", factClaims: [], riskFlags: [], sortOrder: 3, recipeId: "fission-pattern" },
+      { assetType: "lifestyle-scene", displayName: "普通配方场景", shotRole: "SCENE", templateVariant: null, candidateCount: 1, referencedAssets: [], mode: "CREATIVE", promptInstruction: "普通商品使用场景，保留商品身份。", factClaims: [], riskFlags: [], sortOrder: 4, recipeId: "fission-pattern" },
+      { assetType: "detail-macro", displayName: "普通配方细节", shotRole: "DETAIL", templateVariant: null, candidateCount: 1, referencedAssets: [], mode: "CREATIVE", promptInstruction: "普通商品细节，保留商品身份。", factClaims: [], riskFlags: [], sortOrder: 5, recipeId: "fission-pattern" },
+    ];
+    captured.responseText = JSON.stringify({ campaignStyleLock: "clean", items: mixedItems });
+    const result = await planStoryboard({
+      ...dressFormInput,
+      ecommerceSkillRecipeIds: [DRESS_FORM_RECIPE_ID, "fission-pattern"],
+      targetImageCount: 6,
+    });
+
+    expect(result.items).toHaveLength(6);
+    expect(result.items.slice(0, 3).every((item) => item.assetType.startsWith("dress-form/") && item.ecommerceSkillRecipeIds?.[0] === DRESS_FORM_RECIPE_ID)).toBe(true);
+    expect(result.items.slice(3).every((item) => !item.assetType.startsWith("dress-form/") && item.ecommerceSkillRecipeIds?.[0] === "fission-pattern")).toBe(true);
+    expect(result.items.map((item) => item.assetType)).toEqual([
+      "dress-form/front", "dress-form/left", "dress-form/right", "hero-image", "lifestyle-scene", "detail-macro",
+    ]);
+  });
+
+  it("四个普通配方在六镜上限下按 2、2、1、1 分配", async () => {
+    const recipeIds = ["fission-pattern", "item-detail", "item-selling-point", "flat-lay"];
+    let cursor = 0;
+    const items = recipeIds.flatMap((recipeId, recipeIndex) => Array.from({ length: recipeIndex < 2 ? 2 : 1 }, (_, index) => {
+      const itemIndex = cursor++;
+      return {
+      assetType: ["hero-image", "lifestyle-scene", "detail-macro", "flat-lay", "poster-banner", "social-media"][itemIndex],
+      displayName: "配方 " + (recipeIndex + 1) + " 镜头 " + (index + 1),
+      shotRole: (["HERO", "SCENE", "DETAIL", "TRUST", "VARIANT", "CTA"] as const)[itemIndex],
+      templateVariant: null,
+      candidateCount: 1,
+      referencedAssets: [],
+      mode: "CREATIVE" as const,
+      promptInstruction: "保留商品身份并完成本配方视觉任务。",
+      factClaims: [],
+      riskFlags: [],
+      sortOrder: itemIndex,
+      recipeId,
+      };
+    }));
+    captured.responseText = JSON.stringify({ campaignStyleLock: "clean", items });
+    const result = await planStoryboard({ ...input, requestedTypes: undefined, ecommerceSkillRecipeIds: recipeIds, targetImageCount: 6 });
+
+    expect(result.items).toHaveLength(6);
+    expect(recipeIds.map((recipeId) => result.items.filter((item) => item.ecommerceSkillRecipeIds?.[0] === recipeId).length)).toEqual([2, 2, 1, 1]);
+  });
+
   it("人台配方把 AI 规划下限提至四镜，并为每个镜头保留真实商品素材", async () => {
     captured.responseText = JSON.stringify({ campaignStyleLock: "studio", items: [...requiredDressFormItems].reverse() });
     const result = await planStoryboard(dressFormInput);

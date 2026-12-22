@@ -113,11 +113,11 @@ export class JobRepository {
           "SELECT 1 FROM outputs WHERE job_id=? AND project_id=? AND storyboard_item_id=? AND generation_batch_id=?"
         ).get(row.id, row.project_id, row.storyboard_item_id, input.skuBatchId)) {
           this.db.prepare("UPDATE jobs SET status='SUCCEEDED',retryable=0,provider_task_id=NULL,error_json=NULL WHERE id=?").run(row.id);
-        } else if (input.series || input.referenceSeries || input.skuBatchId) {
+        } else if (input.series || input.referenceSeries || input.skuBatchId || input.autoPlanJobId) {
           this.db.prepare("UPDATE jobs SET error_json=? WHERE id=?").run(
             JSON.stringify({ message: "外部 Provider 请求结果未知，已停止自动重试以避免重复计费" }), row.id);
         }
-        if (row.storyboard_item_id && (input.series || input.skuBatchId)) {
+        if (row.storyboard_item_id && (input.series || input.skuBatchId || input.autoPlanJobId)) {
           this.db.prepare(`UPDATE storyboard_items SET status=CASE WHEN EXISTS (
             SELECT 1 FROM outputs WHERE storyboard_item_id=storyboard_items.id
           ) THEN 'GENERATED' ELSE 'CONFIRMED' END, updated_at=? WHERE id=?`).run(updatedAt, row.storyboard_item_id);

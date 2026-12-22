@@ -59,9 +59,15 @@ export function StoryboardStage({
   const selectedExpected = selectedItems.reduce((sum, item) => sum + item.candidateCount, 0);
   const allSelected = selectedItems.length === items.length;
 
+  const visibleItemIdsKey = items.map((item) => item.id).join("\u0000");
   useEffect(() => {
-    setSelectedIds((current) => current.filter((id) => items.some((item) => item.id === id)));
-  }, [items]);
+    const visibleItemIds = new Set(visibleItemIdsKey ? visibleItemIdsKey.split("\u0000") : []);
+    setSelectedIds((current) => {
+      const next = current.filter((id) => visibleItemIds.has(id));
+      if (next.length === current.length && next.every((id, index) => id === current[index])) return current;
+      return next;
+    });
+  }, [visibleItemIdsKey]);
 
   const requestDelete = (item: StoryboardItem) => {
     Modal.confirm({
@@ -113,7 +119,7 @@ export function StoryboardStage({
           <h2>固定分镜范围</h2>
           <span>常驻选项</span>
         </div>
-        <p className={styles.fixedShotRangeHint}>选择固定镜头后，点击左侧「生成分镜」会将它加入本次规划，随后可确认并生图。</p>
+        <p className={styles.fixedShotRangeHint}>选择固定镜头后，点击左侧规划按钮将它加入本次规划，之后按当前自动出图开关处理。</p>
         <div className={styles.fixedShotRangeChoices} role="group" aria-label="固定分镜选项">
           {FIXED_STORYBOARD_SHOTS.map((shot) => (
             <button

@@ -100,7 +100,11 @@ export function SetupPanel({
   const [selectedSuiteShots, setSelectedSuiteShots] = useState<string[]>(storedSuiteShots);
   const [selectedSkillRecipes, setSelectedSkillRecipes] = useState<string[]>([]);
   const dressFormSelected = selectionMode !== "SUITE" && selectedSkillRecipes.includes(DRESS_FORM_RECIPE_ID);
-  const minPlanningCount = dressFormSelected ? MIN_DRESS_FORM_SHOTS : MIN_TARGET_IMAGE_COUNT;
+  // 多选配方时每个配方至少需要一个分镜，提前抬高下限，避免提交后才收到 API 校验错误。
+  const minPlanningCount = Math.max(
+    dressFormSelected ? MIN_DRESS_FORM_SHOTS : MIN_TARGET_IMAGE_COUNT,
+    selectedSkillRecipes.length,
+  );
   const planningCount = Math.max(targetImageCount, minPlanningCount);
   const [dressFormAdultProps, setDressFormAdultProps] = useState(false);
   const canSelectAdultProps = selectionMode === "AI" && dressFormSelected && planningCount >= MIN_DRESS_FORM_EXTENDED_LIMIT;

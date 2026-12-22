@@ -50,7 +50,7 @@ describe("工作台 · 规划", () => {
     expect(await screen.findByDisplayValue("无线耳机 SPU")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "手动选择" }));
     await user.click(await screen.findByRole("button", { name: "白底/纯色底产品主图" }));
-    await user.click(screen.getByRole("button", { name: "生成分镜" }));
+    await user.click(screen.getByRole("button", { name: /生成分镜/ }));
 
     await waitFor(() => {
       expect(captured).toMatchObject({
@@ -75,7 +75,7 @@ describe("工作台 · 规划", () => {
     expect(screen.getByRole("button", { name: "文字创意内容" })).toHaveAttribute("aria-pressed", "true");
     await user.click(screen.getByRole("button", { name: "1 配置" }));
     expect(await screen.findByText("已选择 1 个固定分镜，本次将按固定范围手动规划。")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "生成分镜" }));
+    await user.click(screen.getByRole("button", { name: /生成分镜/ }));
 
     await waitFor(() => expect(captured).toMatchObject({
       planningMode: "MANUAL",
@@ -92,7 +92,7 @@ describe("工作台 · 规划", () => {
     await user.click(screen.getByRole("button", { name: "手动选择" }));
     await user.click(await screen.findByRole("button", { name: "白底/纯色底产品主图" }));
     await user.click(screen.getByRole("button", { name: "AI 智能规划" }));
-    await user.click(screen.getByRole("button", { name: "生成分镜" }));
+    await user.click(screen.getByRole("button", { name: /生成分镜/ }));
 
     await waitFor(() => expect(captured).toMatchObject({ planningMode: "AI", targetImageCount: 6 }));
     expect(captured).not.toHaveProperty("requestedTypes");
@@ -106,9 +106,23 @@ describe("工作台 · 规划", () => {
     renderSetup();
     await screen.findByDisplayValue("无线耳机 SPU");
     await user.click(screen.getByRole("button", { name: "一图裂变套图" }));
-    await user.click(screen.getByRole("button", { name: "生成分镜" }));
+    await user.click(screen.getByRole("button", { name: /生成分镜/ }));
 
     await waitFor(() => expect(captured.ecommerceSkillRecipeIds).toEqual(["fission-pattern"]));
+  });
+
+  it("多选电商视觉配方时按选择顺序一起提交", async () => {
+    const user = userEvent.setup();
+    const captured = usePlanningCapture();
+
+    renderSetup();
+    await screen.findByDisplayValue("无线耳机 SPU");
+    await user.click(screen.getByRole("button", { name: "一图裂变套图" }));
+    await user.click(screen.getByRole("button", { name: "商品详情模块" }));
+    expect(await screen.findByText("已选 2 个配方，6 镜将按选择顺序平均分配，每个配方至少 1 镜。")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /生成分镜/ }));
+
+    await waitFor(() => expect(captured.ecommerceSkillRecipeIds).toEqual(["fission-pattern", "item-detail"]));
   });
 
   it("开启成人道具氛围图后将开关随人台规划请求提交", async () => {
@@ -120,7 +134,7 @@ describe("工作台 · 规划", () => {
     const increase = screen.getByRole("button", { name: "增加规划图片数" });
     for (let index = 0; index < 3; index += 1) await user.click(increase);
     await user.click(await screen.findByRole("switch", { name: "成人道具氛围图" }));
-    await user.click(screen.getByRole("button", { name: "生成分镜" }));
+    await user.click(screen.getByRole("button", { name: /生成分镜/ }));
 
     await waitFor(() => expect(captured).toMatchObject({
       planningMode: "AI",
@@ -139,7 +153,7 @@ describe("工作台 · 规划", () => {
     const increase = screen.getByRole("button", { name: "增加规划图片数" });
     for (let index = 0; index < 6; index += 1) await user.click(increase);
     expect(increase).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "生成分镜" }));
+    await user.click(screen.getByRole("button", { name: /生成分镜/ }));
 
     await waitFor(() => expect(captured).toMatchObject({ planningMode: "AI", targetImageCount: 12 }));
 
@@ -224,7 +238,7 @@ describe("工作台 · 规划", () => {
     );
     renderSetup();
     expect(await screen.findByText("像素保护需要至少一张产品图，否则生成会失败。")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "生成分镜" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /生成分镜/ })).toBeDisabled();
   });
 
   it("手动选择可勾选自定义模板并随 requestedTypes 提交", async () => {
@@ -235,7 +249,7 @@ describe("工作台 · 规划", () => {
     expect(await screen.findByDisplayValue("无线耳机 SPU")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "手动选择" }));
     await user.click(await screen.findByRole("button", { name: "自定义节日礼盒图" }));
-    await user.click(screen.getByRole("button", { name: "生成分镜" }));
+    await user.click(screen.getByRole("button", { name: /生成分镜/ }));
 
     await waitFor(() => {
       expect(captured.planningMode).toBe("MANUAL");

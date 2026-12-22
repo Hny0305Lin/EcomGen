@@ -412,6 +412,33 @@ describe("EcomRepository", () => {
     database.close();
   });
 
+  it("自动出图子任务的外部请求结果未知时失败并恢复分镜确认态", () => {
+    const database = openDatabase(":memory:");
+    const repository = new EcomRepository(database);
+    const provider = seedProvider(repository);
+    const project = repository.createProject(makeProjectInput(provider));
+    repository.saveStoryboard(project.id, "clean", "CONFIRMED", [storyboardItem({ status: "CONFIRMED" })]);
+    const item = repository.listStoryboardItems(project.id)[0]!;
+    const job = repository.createJob({
+      id: "auto-generate-unknown",
+      projectId: project.id,
+      storyboardItemId: item.id,
+      type: "GENERATE",
+      status: "RUNNING",
+      providerTaskId: EXTERNAL_REQUEST_STARTED,
+      input: { autoPlanJobId: "plan-job-1", generationBatchId: "plan-job-1", candidateIndex: 1 },
+    });
+
+    expect(repository.recoverInterruptedJobs()).toEqual([]);
+    expect(repository.getJob(job.id)).toMatchObject({
+      status: "FAILED",
+      retryable: false,
+      error: { message: "外部 Provider 请求结果未知，已停止自动重试以避免重复计费" },
+    });
+    expect(repository.getStoryboardItem(item.id)?.status).toBe("CONFIRMED");
+    database.close();
+  });
+
   it("全局套图反推任务不绑定项目，指纹按 NULL 隔离且草稿可入库", () => {
     const database = openDatabase(":memory:");
     const repository = new EcomRepository(database);
