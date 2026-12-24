@@ -520,6 +520,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sku-batches/{batchId}/skus/{skuId}/edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batchId: string;
+                skuId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["editSkuBatchSku"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{projectId}/planning-config-snapshots": {
         parameters: {
             query?: never;
@@ -1903,6 +1922,8 @@ export interface components {
         };
         SkuBatchSku: {
             jobId: string | null;
+            source?: components["schemas"]["SkuSource"];
+            requestedAspectRatio?: components["schemas"]["ImageAspectRatio"];
             progress: number;
             retryable: boolean;
             /** Format: uuid */
@@ -1925,9 +1946,10 @@ export interface components {
         CreateSkuBatchInput: {
             category: components["schemas"]["SkuBatchCategory"];
             composition?: components["schemas"]["SkuBatchComposition"];
-            /** @description 可为空，但必须与 sceneReferenceAssetIds 至少提供一种共同场景来源 */
+            /** @description 仅局部编辑时可留空，常规场景生成与 sceneReferenceAssetIds 至少提供一种共同场景来源 */
             sceneDescription: string;
             sceneReferenceAssetIds?: string[];
+            localOnly?: boolean;
             previewSkuCode?: string;
             imageResolution?: components["schemas"]["ImageResolution"];
             imageAspectRatio?: components["schemas"]["ImageAspectRatio"];
@@ -1941,7 +1963,13 @@ export interface components {
         };
         ConfirmSkuBatchInput: {
             /** @enum {string} */
-            action: "PREVIEW" | "DIRECT" | "REMAINING";
+            action: "PREVIEW" | "DIRECT" | "REMAINING" | "TEMPLATE";
+            /** Format: uuid */
+            templateOutputId?: string;
+            /** Format: uuid */
+            requestId?: string;
+            segmentationModelId?: string;
+            expectedAspectRatio?: components["schemas"]["ImageAspectRatio"];
             /** @constant */
             authorizeCharges: true;
             imageCount: number;
@@ -1953,6 +1981,55 @@ export interface components {
             authorizeCharges: true;
             /** Format: uuid */
             previousJobId: string;
+            expectedAspectRatio?: components["schemas"]["ImageAspectRatio"];
+        };
+        SkuEditInput: {
+            /** @enum {string} */
+            sourceKind: "ASSET" | "OUTPUT";
+            /** Format: uuid */
+            sourceId: string;
+            /** Format: uuid */
+            sourceSkuId: string;
+            /** Format: uuid */
+            requestId: string;
+            /** Format: uuid */
+            previousJobId?: string;
+            /** @constant */
+            authorizeCharges: "true";
+            expectedAspectRatio: components["schemas"]["ImageAspectRatio"];
+            message: string;
+            part?: string;
+            segmentationModelId?: string;
+            /** Format: binary */
+            editMask?: string;
+            /** Format: binary */
+            protectMask?: string;
+        };
+        SkuSource: {
+            /** @enum {string} */
+            kind: "TEMPLATE" | "LOCAL";
+            /** Format: uuid */
+            runId: string;
+            /** Format: uuid */
+            skuId: string;
+            skuCode: string;
+            hash: string;
+            /** Format: uuid */
+            outputId?: string;
+            /** Format: uuid */
+            assetId?: string;
+            message?: string;
+            part?: string;
+            maskHash?: string;
+            protectHash?: string;
+            segmentationModelId?: string;
+        };
+        SkuProcessing: {
+            providerWidth: number;
+            providerHeight: number;
+            padded: boolean;
+            /** @enum {string} */
+            protection: "REFERENCE" | "MASK_LOCKED" | "CUTOUT";
         };
         ReferenceSeriesInput: {
             sources: {
@@ -2717,6 +2794,8 @@ export interface components {
                 candidateIndex?: number;
                 revision?: string;
                 compiledPrompt?: string;
+                skuSource?: components["schemas"]["SkuSource"];
+                skuProcessing?: components["schemas"]["SkuProcessing"];
                 /** Format: uuid */
                 skuBatchId?: string;
                 /** Format: uuid */
@@ -5229,6 +5308,36 @@ export interface operations {
         };
         responses: {
             /** @description SKU retry queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        job: components["schemas"]["Job"];
+                        batch: components["schemas"]["SkuBatch"];
+                    };
+                };
+            };
+        };
+    };
+    editSkuBatchSku: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batchId: string;
+                skuId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["SkuEditInput"];
+            };
+        };
+        responses: {
+            /** @description SKU local edit queued. */
             202: {
                 headers: {
                     [name: string]: unknown;

@@ -1,3 +1,4 @@
+import type { SkuSource, SkuProcessing } from "@ecomgen/contracts";
 import { randomUUID } from "node:crypto";
 import type {
   CompositePolicy,
@@ -40,6 +41,8 @@ export interface GenerationSnapshot {
   dressFormColorMatchProp?: DressFormColorMatchProp["id"];
   ecommerceSkillRecipeIds?: string[];
   inputFidelity?: "low" | "high";
+  skuSource?: SkuSource;
+  skuProcessing?: SkuProcessing;
   skuBatchId?: string;
   skuId?: string;
   skuCode?: string;

@@ -871,6 +871,43 @@ paths:
                 required:
                   - job
                   - batch
+  /sku-batches/{batchId}/skus/{skuId}/edit:
+    parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: skuId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: editSkuBatchSku
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/SkuEditInput"
+      responses:
+        "202":
+          description: SKU local edit queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job:
+                    $ref: "#/components/schemas/Job"
+                  batch:
+                    $ref: "#/components/schemas/SkuBatch"
+                required:
+                  - job
+                  - batch
   /projects/{projectId}/planning-config-snapshots:
     parameters:
       - $ref: "#/components/parameters/ProjectId"

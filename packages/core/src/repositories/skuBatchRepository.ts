@@ -1,8 +1,16 @@
+import type { ProjectRecord } from "./projectRepository.js";
 import { randomUUID } from "node:crypto";
 import type { SkuBatch, SkuBatchSku, SkuBatchStatus } from "@ecomgen/contracts";
 import type { SqliteDatabase } from "../database.js";
 import { type Row, json, now, parse } from "./internal.js";
 
+/** 仅供执行端解析的文件位置与已授权的分割配置，公开记录只包含来源和内容摘要。 */
+export interface SkuDerivation {
+  source: NonNullable<SkuBatchSku["source"]>;
+  maskPath?: string;
+  protectPath?: string;
+  segmentation?: NonNullable<ProjectRecord["segmentationModel"]>;
+}
 export type SkuBatchRecord = SkuBatch;
 export type SkuBatchSkuRecord = SkuBatchSku;
 type NewBatch = Omit<SkuBatch, "createdAt" | "updatedAt" | "skus"> & {
@@ -16,7 +24,8 @@ function aggregate(skus: SkuBatchSku[], preview: string | null, confirmed: boole
   if (has("QUEUED")) return "QUEUED";
   if (has("CANCELLED") || has("FAILED")) return has("SUCCEEDED") ? "PARTIAL" : "FAILED";
   if (!has("READY")) return "SUCCEEDED";
-  return preview && !confirmed && has("SUCCEEDED") ? "AWAITING_CONFIRMATION" : "PRECHECKED";
+  if (preview && !confirmed && skus.find((row)=>row.id===preview)?.status==="SUCCEEDED") return "AWAITING_CONFIRMATION";
+  return has("SUCCEEDED") ? "PARTIAL" : "PRECHECKED";
 }
 
 /** 只保存预检和授权映射。运行、取消、恢复及失败统一从 jobs 读取，旧任务不能覆盖新尝试。 */
@@ -85,7 +94,9 @@ export class SkuBatchRepository {
   private map(row: Row): SkuBatchRecord {
     const rows = this.db
       .prepare(
-        `SELECT s.*,j.status AS job_status,j.progress,j.retryable,j.error_json,j.updated_at AS job_at
+        `SELECT s.*,j.status AS job_status,j.progress,j.retryable,j.error_json,j.updated_at AS job_at,
+        json_extract(j.input_json,'$.skuDerivation.source') AS source,
+        json_extract(j.input_json,'$.imageAspectRatio') AS requested_ratio
       FROM sku_batch_skus s LEFT JOIN jobs j ON s.job_id=j.id WHERE s.batch_id=? ORDER BY s.rowid`,
       )
       .all(row.id) as Row[];
@@ -98,6 +109,8 @@ export class SkuBatchRepository {
         assetIds: parse(s.asset_ids_json),
         storyboardItemId: s.storyboard_item_id ? String(s.storyboard_item_id) : null,
         jobId: s.job_id ? String(s.job_id) : null,
+        ...(s.source ? {source:parse<NonNullable<SkuBatchSku["source"]>>(s.source)} : {}),
+        ...(s.requested_ratio ? {requestedAspectRatio:s.requested_ratio as SkuBatch["imageAspectRatio"]} : {}),
         progress: Number(s.progress ?? 0),
         retryable: Boolean(s.retryable),
         status: (s.job_status ?? s.status) as SkuBatchSku["status"],

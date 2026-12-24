@@ -146,7 +146,7 @@ describe("工作台 · 配置", () => {
     await user.click(approve);
     expect(body).toBeUndefined();
     await user.click(await screen.findByRole("button", {name:"授权生成 1 张"}));
-    await waitFor(()=>expect(body).toEqual({action:"REMAINING",imageCount:1,authorizeCharges:true,previewJobId:OUTPUT_FIXTURE.jobId}));
+    await waitFor(()=>expect(body).toEqual({expectedAspectRatio:"AUTO",action:"REMAINING",imageCount:1,authorizeCharges:true,previewJobId:OUTPUT_FIXTURE.jobId}));
   });
 
   it("旧系列视图地址回落到普通工作台且不显示已移除入口", async () => {

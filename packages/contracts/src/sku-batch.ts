@@ -32,10 +32,41 @@ export const SkuBatchStatus = Type.Union(
 export type SkuBatchStatus = Static<typeof SkuBatchStatus>;
 const uuid = Type.String({ format: "uuid" });
 const nullableText = Type.Union([Type.String(), Type.Null()]);
+/** 来源随每次授权和成品保存，同一张历史图可以产生多轮裂变。 */
+export const SkuSource = Type.Object(
+  {
+    kind: Type.Union([Type.Literal("TEMPLATE"), Type.Literal("LOCAL")]),
+    runId: uuid,
+    skuId: uuid,
+    skuCode: Type.String(),
+    hash: Type.String(),
+    outputId: Type.Optional(uuid),
+    assetId: Type.Optional(uuid),
+    message: Type.Optional(Type.String()),
+    part: Type.Optional(Type.String()),
+    maskHash: Type.Optional(Type.String()),
+    protectHash: Type.Optional(Type.String()),
+    segmentationModelId: Type.Optional(Type.String()),
+  },
+  { $id: "#/components/schemas/SkuSource" },
+);
+export type SkuSource = Static<typeof SkuSource>;
+export const SkuProcessing = Type.Object(
+  {
+    providerWidth: Type.Integer(),
+    providerHeight: Type.Integer(),
+    padded: Type.Boolean(),
+    protection: Type.Union([Type.Literal("REFERENCE"), Type.Literal("MASK_LOCKED"), Type.Literal("CUTOUT")]),
+  },
+  { $id: "#/components/schemas/SkuProcessing" },
+);
+export type SkuProcessing = Static<typeof SkuProcessing>;
 /** 行状态取自最近一次授权的任务，历史成品独立保留。 */
 export const SkuBatchSku = Type.Object(
   {
     jobId: Type.Union([uuid, Type.Null()]),
+    source: Type.Optional(schemaRef(SkuSource)),
+    requestedAspectRatio: Type.Optional(schemaRef(ImageAspectRatio)),
     progress: Type.Number(),
     retryable: Type.Boolean(),
     id: Type.String({ format: "uuid" }),
@@ -96,15 +127,20 @@ export const CreateSkuBatchInput = Type.Object(
     composition: Type.Optional(schemaRef(SkuBatchComposition)),
     sceneDescription: Type.String({
       maxLength: 4000,
-      description: "可为空，但必须与 sceneReferenceAssetIds 至少提供一种共同场景来源",
+      description: "仅局部编辑时可留空，常规场景生成与 sceneReferenceAssetIds 至少提供一种共同场景来源",
     }),
-    sceneReferenceAssetIds: Type.Optional(Type.Array(Type.String({ format: "uuid" }), { maxItems: 6, uniqueItems: true })),
+    sceneReferenceAssetIds: Type.Optional(
+      Type.Array(Type.String({ format: "uuid" }), { maxItems: 6, uniqueItems: true }),
+    ),
+    localOnly: Type.Optional(Type.Boolean()),
     previewSkuCode: Type.Optional(Type.String({ minLength: 1, maxLength: 100 })),
     imageResolution: Type.Optional(schemaRef(ImageResolution)),
     imageAspectRatio: Type.Optional(schemaRef(ImageAspectRatio)),
     skus: Type.Array(
       Type.Object({
-        skuCode: Type.Optional(Type.String({ maxLength: 100, description: "选填，留空时按行自动编号并避开本批次已有编号" })),
+        skuCode: Type.Optional(
+          Type.String({ maxLength: 100, description: "选填，留空时按行自动编号并避开本批次已有编号" }),
+        ),
         name: Type.String({ minLength: 1, maxLength: 160 }),
         variant: Type.Optional(Type.String({ maxLength: 300 })),
         assetIds: Type.Array(Type.String({ format: "uuid" }), { minItems: 1, maxItems: 6, uniqueItems: true }),
@@ -135,7 +171,16 @@ export function resolveSkuCodes(rows: readonly { skuCode?: string }[]): string[]
 /** 样图确认必须指向用户看过的那次成功任务。 */
 export const ConfirmSkuBatchInput = Type.Object(
   {
-    action: Type.Union([Type.Literal("PREVIEW"), Type.Literal("DIRECT"), Type.Literal("REMAINING")]),
+    action: Type.Union([
+      Type.Literal("PREVIEW"),
+      Type.Literal("DIRECT"),
+      Type.Literal("REMAINING"),
+      Type.Literal("TEMPLATE"),
+    ]),
+    templateOutputId: Type.Optional(uuid),
+    requestId: Type.Optional(uuid),
+    segmentationModelId: Type.Optional(Type.String()),
+    expectedAspectRatio: Type.Optional(schemaRef(ImageAspectRatio)),
     authorizeCharges: Type.Literal(true),
     imageCount: Type.Integer({ minimum: 1, maximum: 100 }),
     previewJobId: Type.Optional(uuid),
@@ -144,10 +189,48 @@ export const ConfirmSkuBatchInput = Type.Object(
 );
 export type ConfirmSkuBatchInput = Static<typeof ConfirmSkuBatchInput>;
 export const RetrySkuBatchInput = Type.Object(
-  { authorizeCharges: Type.Literal(true), previousJobId: uuid },
+  {
+    authorizeCharges: Type.Literal(true),
+    previousJobId: uuid,
+    expectedAspectRatio: Type.Optional(schemaRef(ImageAspectRatio)),
+  },
   {
     $id: "#/components/schemas/RetrySkuBatchInput",
     additionalProperties: false,
   },
 );
 export type RetrySkuBatchInput = Static<typeof RetrySkuBatchInput>;
+
+/** 局部编辑的 multipart 文本字段与上传文件分开验证。 */
+export const SkuEditFields = Type.Object(
+  {
+    sourceKind: Type.Union([Type.Literal("ASSET"), Type.Literal("OUTPUT")]),
+    sourceId: uuid,
+    sourceSkuId: uuid,
+    requestId: uuid,
+    previousJobId: Type.Optional(uuid),
+    authorizeCharges: Type.Literal("true"),
+    expectedAspectRatio: schemaRef(ImageAspectRatio),
+    message: Type.String({ minLength: 1, maxLength: 2000 }),
+    part: Type.Optional(Type.String({ maxLength: 200 })),
+    segmentationModelId: Type.Optional(Type.String()),
+  },
+  { additionalProperties: false },
+);
+export type SkuEditFields = Static<typeof SkuEditFields>;
+export const SkuEditInput = Type.Object(
+  {
+    ...SkuEditFields.properties,
+    editMask: Type.Optional(Type.String({ format: "binary" })),
+    protectMask: Type.Optional(Type.String({ format: "binary" })),
+  },
+  { $id: "#/components/schemas/SkuEditInput", additionalProperties: false },
+);
+
+/** 用最简整数比检查实际画布。 */
+export function skuRatioUnits(ratio: ImageAspectRatio): [number, number] | undefined {
+  if (ratio === "AUTO") return;
+  const [w, h] = ratio.split(":").map(Number);
+  if (!w || !h) return;
+  return ratio === "21:9" ? [7, 3] : [w, h];
+}

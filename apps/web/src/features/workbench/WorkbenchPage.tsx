@@ -13,6 +13,7 @@ import { loadFixedShotIds } from "../../lib/fixedShotSelection";
 import { loadSidebarCollapsed, saveSidebarCollapsed } from "../../lib/panelState";
 import { ResultsWorkspace } from "./ResultsWorkspace";
 import { SocialStudio } from "./SocialStudio";
+import type { ProjectDetail } from "../../api/adapters/projectDetail";
 import { SkuBatchPanel } from "./SkuBatchPanel";
 import { AssetsStage } from "./AssetsStage";
 import { SetupPanel } from "./SetupPanel";
@@ -23,6 +24,7 @@ export function WorkbenchPage() {
   const { projectId } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const [displayRatio,setDisplayRatio] = useState<ProjectDetail["imageAspectRatio"]>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(loadSidebarCollapsed);
   const [selectedFixedShotIds, setSelectedFixedShotIds] = useState<string[]>(() => projectId ? loadFixedShotIds(projectId) : []);
@@ -140,14 +142,14 @@ export function WorkbenchPage() {
               <span className={styles.railLabel}>配置面板</span>
             </div>
           ) : (
-            <SetupPanel detail={detail} selectedFixedShotIds={selectedFixedShotIds} onFixedShotIdsChange={setSelectedFixedShotIds} onPlanCompleted={(autoGenerate) => { if (autoGenerate) setView("results"); else setView("storyboard"); }} />
+            <SetupPanel detail={detail} onRatioChange={setDisplayRatio} selectedFixedShotIds={selectedFixedShotIds} onFixedShotIdsChange={setSelectedFixedShotIds} onPlanCompleted={(autoGenerate) => { if (autoGenerate) setView("results"); else setView("storyboard"); }} />
           )}
         </aside>
         <main className={styles.preview}>
           {searchParams.get("xiaohongshu") === "1" ? (
             <SocialStudio detail={detail} />
           ) : view === "setup" && sku ? (
-            <SkuBatchPanel key={detail.id} detail={detail} selected={sku} onSelect={openSku} />
+            <SkuBatchPanel key={detail.id} detail={detail} ratio={sidebarCollapsed ? detail.imageAspectRatio : displayRatio ?? detail.imageAspectRatio} selected={sku} onSelect={openSku} />
           ) : view === "setup" ? (
             <div className={styles.setupPreview}>
               <div className={styles.previewHeader}>

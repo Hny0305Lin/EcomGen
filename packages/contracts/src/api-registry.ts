@@ -7,7 +7,7 @@ import {
 import { ReferenceSeriesInput, SeriesAnnotations, SeriesShot } from "./reference-series.js";
 import * as api from "./api-schemas.js";
 import * as requests from "./api-requests.js";
-import { SkuBatch, SkuBatchSku, SkuBatchCategory, SkuBatchComposition, SkuBatchStatus, CreateSkuBatchInput, ConfirmSkuBatchInput, RetrySkuBatchInput } from "./sku-batch.js";
+import { SkuBatch, SkuBatchSku, SkuBatchCategory, SkuBatchComposition, SkuBatchStatus, CreateSkuBatchInput, ConfirmSkuBatchInput, RetrySkuBatchInput, SkuEditInput, SkuSource, SkuProcessing } from "./sku-batch.js";
 // 模特契约文件同时导出取值元组常量（供编译器与前端做键）与 TypeBox schema；
 // 注册表只收 schema，因此显式列出而不是 namespace 展开，避免裸元组混入 components。
 import { ModelSpec, ModelGender, ModelAge, ModelHeritage, ModelStature, ModelBuild, ModelPortrait, ModelCastLayout, EcomModel, ModelList, ModelPortraitList, CreateModelInput, UpdateModelInput, CreateModelCastJobInput } from "./model-schemas.js";
@@ -35,7 +35,7 @@ import { GalleryAlbumList, GalleryImagePage, GalleryView } from "./gallery-schem
 
 /** All schemas emitted into OpenAPI components.schemas. */
 export const API_SCHEMA_REGISTRY = {
-  SkuBatch, SkuBatchSku, SkuBatchCategory, SkuBatchComposition, SkuBatchStatus, CreateSkuBatchInput, ConfirmSkuBatchInput, RetrySkuBatchInput,
+  SkuBatch, SkuBatchSku, SkuBatchCategory, SkuBatchComposition, SkuBatchStatus, CreateSkuBatchInput, ConfirmSkuBatchInput, RetrySkuBatchInput, SkuEditInput, SkuSource, SkuProcessing,
   ReferenceSeriesInput, SeriesAnnotations, SeriesShot,
   GalleryAlbumList, GalleryImagePage, GalleryView,
   PlatformTarget, TargetMarket, StoryboardMode, PromptLanguage, StoryboardShotRole, AssetRole, UserAssetKind, LibraryItemSource, LibraryItemKind, ImageResolution, ImageAspectRatio, ImageQuality, ImageOutputFormat,

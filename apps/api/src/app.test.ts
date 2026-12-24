@@ -170,7 +170,7 @@ async function seedSourceAsset(repository: EcomRepository, projectId: string, co
   return repository.createAsset({ projectId, role, storagePath: stored.path, hash: stored.hash, originalName: "source.png", mimeType: "image/png", width: null, height: null });
 }
 
-describe("多 SKU 统一场景", () => {
+describe("多 SKU 裂变场景", () => {
   async function setup(limit = 4) {
     const provider = saveProvider([DEFAULT_MODELS[0]!, { ...DEFAULT_MODELS[1]!, maxInputImages: limit }]);
     const project = makeProject(provider.id);

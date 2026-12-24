@@ -880,6 +880,43 @@ paths:
                 required:
                   - job
                   - batch
+  /sku-batches/{batchId}/skus/{skuId}/edit:
+    parameters:
+      - name: batchId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: skuId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: editSkuBatchSku
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/SkuEditInput"
+      responses:
+        "202":
+          description: SKU local edit queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job:
+                    $ref: "#/components/schemas/Job"
+                  batch:
+                    $ref: "#/components/schemas/SkuBatch"
+                required:
+                  - job
+                  - batch
   /projects/{projectId}/planning-config-snapshots:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -2772,6 +2809,10 @@ components:
             - format: uuid
               type: string
             - type: "null"
+        source:
+          $ref: "#/components/schemas/SkuSource"
+        requestedAspectRatio:
+          $ref: "#/components/schemas/ImageAspectRatio"
         progress:
           type: number
         retryable:
@@ -2854,7 +2895,7 @@ components:
           $ref: "#/components/schemas/SkuBatchComposition"
         sceneDescription:
           maxLength: 4000
-          description: 可为空，但必须与 sceneReferenceAssetIds 至少提供一种共同场景来源
+          description: 仅局部编辑时可留空，常规场景生成与 sceneReferenceAssetIds 至少提供一种共同场景来源
           type: string
         sceneReferenceAssetIds:
           maxItems: 6
@@ -2863,6 +2904,8 @@ components:
           items:
             format: uuid
             type: string
+        localOnly:
+          type: boolean
         previewSkuCode:
           minLength: 1
           maxLength: 100
@@ -2914,6 +2957,17 @@ components:
             - PREVIEW
             - DIRECT
             - REMAINING
+            - TEMPLATE
+        templateOutputId:
+          format: uuid
+          type: string
+        requestId:
+          format: uuid
+          type: string
+        segmentationModelId:
+          type: string
+        expectedAspectRatio:
+          $ref: "#/components/schemas/ImageAspectRatio"
         authorizeCharges:
           const: true
           type: boolean
@@ -2937,6 +2991,117 @@ components:
         previousJobId:
           format: uuid
           type: string
+        expectedAspectRatio:
+          $ref: "#/components/schemas/ImageAspectRatio"
+    SkuEditInput:
+      additionalProperties: false
+      type: object
+      required:
+        - sourceKind
+        - sourceId
+        - sourceSkuId
+        - requestId
+        - authorizeCharges
+        - expectedAspectRatio
+        - message
+      properties:
+        sourceKind:
+          type: string
+          enum:
+            - ASSET
+            - OUTPUT
+        sourceId:
+          format: uuid
+          type: string
+        sourceSkuId:
+          format: uuid
+          type: string
+        requestId:
+          format: uuid
+          type: string
+        previousJobId:
+          format: uuid
+          type: string
+        authorizeCharges:
+          const: "true"
+          type: string
+        expectedAspectRatio:
+          $ref: "#/components/schemas/ImageAspectRatio"
+        message:
+          minLength: 1
+          maxLength: 2000
+          type: string
+        part:
+          maxLength: 200
+          type: string
+        segmentationModelId:
+          type: string
+        editMask:
+          format: binary
+          type: string
+        protectMask:
+          format: binary
+          type: string
+    SkuSource:
+      type: object
+      required:
+        - kind
+        - runId
+        - skuId
+        - skuCode
+        - hash
+      properties:
+        kind:
+          type: string
+          enum:
+            - TEMPLATE
+            - LOCAL
+        runId:
+          format: uuid
+          type: string
+        skuId:
+          format: uuid
+          type: string
+        skuCode:
+          type: string
+        hash:
+          type: string
+        outputId:
+          format: uuid
+          type: string
+        assetId:
+          format: uuid
+          type: string
+        message:
+          type: string
+        part:
+          type: string
+        maskHash:
+          type: string
+        protectHash:
+          type: string
+        segmentationModelId:
+          type: string
+    SkuProcessing:
+      type: object
+      required:
+        - providerWidth
+        - providerHeight
+        - padded
+        - protection
+      properties:
+        providerWidth:
+          type: integer
+        providerHeight:
+          type: integer
+        padded:
+          type: boolean
+        protection:
+          type: string
+          enum:
+            - REFERENCE
+            - MASK_LOCKED
+            - CUTOUT
     ReferenceSeriesInput:
       type: object
       required:
@@ -5080,6 +5245,10 @@ components:
                   type: string
                 compiledPrompt:
                   type: string
+                skuSource:
+                  $ref: "#/components/schemas/SkuSource"
+                skuProcessing:
+                  $ref: "#/components/schemas/SkuProcessing"
                 skuBatchId:
                   format: uuid
                   type: string

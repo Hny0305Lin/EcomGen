@@ -43,6 +43,11 @@ async function compositeAlphaAware(source: Buffer, generated: Buffer, width: num
   for (let index = 0; index < width * height; index += 1) {
     const offset = index * 4;
     const selected = (maskPixels[index] ?? 0) / 255;
+    // 未选中的像素直接复制，连全透明像素的隐藏 RGB 也保留。
+    if (!selected) {
+      output.writeUInt32LE(sourceRgba.readUInt32LE(offset), offset);
+      continue;
+    }
     const sourceAlpha = sourceRgba[offset + 3]! / 255;
     const generatedAlpha = (generatedRgba[offset + 3]! / 255) * selected;
     const outAlpha = generatedAlpha + sourceAlpha * (1 - generatedAlpha);

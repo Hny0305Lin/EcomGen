@@ -146,6 +146,8 @@ function adaptOutput(raw: unknown): Output | null {
       dressFormColorMatchProp: dressFormColorMatchProp(raw.generationSnapshot.dressFormColorMatchProp)?.id,
       ecommerceSkillRecipeIds: asStringArray(raw.generationSnapshot.ecommerceSkillRecipeIds),
       series: isRecord(raw.generationSnapshot.series) ? raw.generationSnapshot.series as NonNullable<Output["generationSnapshot"]>["series"] : undefined,
+      skuSource: isRecord(raw.generationSnapshot.skuSource) ? raw.generationSnapshot.skuSource as NonNullable<Output["generationSnapshot"]>["skuSource"] : undefined,
+      skuProcessing: isRecord(raw.generationSnapshot.skuProcessing) ? raw.generationSnapshot.skuProcessing as NonNullable<Output["generationSnapshot"]>["skuProcessing"] : undefined,
       skuBatchId: asString(raw.generationSnapshot.skuBatchId),
       skuId: asString(raw.generationSnapshot.skuId),
       skuCode: asString(raw.generationSnapshot.skuCode),

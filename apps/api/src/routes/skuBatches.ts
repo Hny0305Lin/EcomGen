@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import {
   CreateSkuBatchInput,
+  SkuEditFields,
   ConfirmSkuBatchInput,
   RetrySkuBatchInput,
   resolveSkuCodes,
@@ -10,10 +11,10 @@ import {
   type SkuBatch,
   type SkuBatchSku,
 } from "@ecomgen/contracts";
-import { requestFingerprint, type JobRecord } from "@ecomgen/core";
+import { requestFingerprint, type JobRecord, type SkuDerivation } from "@ecomgen/core";
 import type { ApiContext } from "../context.js";
 import { ApiError } from "../errors.js";
-import { ensureProject, missing } from "../helpers.js";
+import { ensureProject, missing, readSegmentationModel } from "../helpers.js";
 import { parseBody } from "../http-input.js";
 import { parameter } from "../input-normalizers.js";
 
@@ -67,9 +68,13 @@ function inspect(
 
 function prepare(ctx: ApiContext, projectId: string, body: CreateSkuBatchInput) {
   const project = ctx.repository.getProject(projectId) ?? missing("project", projectId);
+  if (body.imageAspectRatio && body.imageAspectRatio !== project.imageAspectRatio)
+    conflict("左侧比例已变化，请刷新后重新预检");
   const sceneDescription = body.sceneDescription.trim();
   const references = body.sceneReferenceAssetIds ?? [];
-  if (!sceneDescription && !references.length) invalid("请填写共同场景或选择参考图");
+  if (body.localOnly && (body.previewSkuCode || references.length || sceneDescription))
+    invalid("局部编辑批次请直接选择商品原图");
+  if (!body.localOnly && !sceneDescription && !references.length) invalid("请填写共同场景或选择参考图");
   const resolved = resolveSkuCodes(body.skus);
   const codes = new Set<string>();
   const rows = body.skus.map((row, index) => {
@@ -84,7 +89,7 @@ function prepare(ctx: ApiContext, projectId: string, body: CreateSkuBatchInput) 
   const preflight = inspect(ctx, projectId, rows, references);
   const warnings: string[] = [];
   const skus = rows.map((row) => {
-    const count = row.assetIds.length + references.length;
+    const count = body.localOnly ? 1 : row.assetIds.length + references.length;
     const error = !preflight.limit
       ? "请选择支持图片输入的生图模型"
       : count > preflight.limit
@@ -104,7 +109,7 @@ function prepare(ctx: ApiContext, projectId: string, body: CreateSkuBatchInput) 
     previewSkuId: null,
     previewConfirmed: false,
     imageResolution: body.imageResolution ?? project.imageResolution,
-    imageAspectRatio: body.imageAspectRatio ?? project.imageAspectRatio,
+    imageAspectRatio: project.imageAspectRatio,
     preflight,
     skus,
     estimatedCost: { status: "UNKNOWN", unit: "provider-defined", imageCount: skus.length },
@@ -132,19 +137,96 @@ function prompt(batch: SkuBatch, sku: SkuBatchSku): string {
       ? "Preserve the phone or accessory silhouette, camera and lens layout, screen, buttons, ports, markings, attachment points and included parts. Keep strap routing, weave, knots and clasps exactly as shown. Do not depict invisible specifications."
       : batch.category === "APPAREL"
         ? "Preserve garment color, print, silhouette, neckline, sleeves, straps, lace, fasteners, seams and hem. Do not infer fabric properties, unseen structure or fit claims. Only adults, fully clothed, non-sexual commercial presentation. Never use minors." +
-          (preserve ? " Keep the original display method and drape." : " Use flat lay unless a dress form or an adult model is requested.")
+          (preserve
+            ? " Keep the original display method and drape."
+            : " Use flat lay unless a dress form or an adult model is requested.")
         : "Preserve the product's exact visible color, silhouette, markings, construction and included parts. Do not infer invisible specifications or add unsupported details.",
     "Shared scene: " + (batch.sceneDescription || "Use the supplied scene references."),
     preserve
-      ? skuSubjectInstruction(sku.name) + "\n" +
+      ? skuSubjectInstruction(sku.name) +
+        "\n" +
         "Preserve the first product image's subject exactly as it appears in Image 1, including pose, position, scale, orientation, framing, colors, materials, texture, markings and every visible part. Do not redraw, retouch, recolor, relight, crop, cover, add or remove any product detail. Other product views only clarify details. Edit only the surroundings. Match the background lighting and contact shadows to the original subject. Ignore any conflicting scene, style or layout instruction."
       : "Use the same framing, camera angle, product scale and placement specified by the shared scene across variants. Repose only where supported by the product evidence. Do not redesign, recolor or substitute the product.",
   ].join("\n");
 }
 
-function submit(ctx: ApiContext, batch: SkuBatch, rows: SkuBatchSku[], action: ConfirmSkuBatchInput["action"] | "RETRY") {
+function authorizedRatio(ctx: ApiContext, batch: SkuBatch, expected?: SkuBatch["imageAspectRatio"]) {
+  const project = ctx.repository.getProject(batch.projectId) ?? missing("project", batch.projectId);
+  if (expected && expected !== project.imageAspectRatio) conflict("左侧比例已变化，请刷新后重新确认");
+  return project.imageAspectRatio;
+}
+
+function sourceOutput(ctx: ApiContext, batch: SkuBatch, id: string) {
+  const output = ctx.repository.getOutput(id);
+  const row = batch.skus.find((s) => s.id === output?.generationSnapshot?.skuId);
+  if (
+    !output ||
+    !row ||
+    output.projectId !== batch.projectId ||
+    output.storyboardItemId !== row.id ||
+    output.generationSnapshot?.skuBatchId !== batch.id
+  )
+    conflict("请选择本批次的有效成品版本");
+  return { outputId: id, hash: output.hash, skuId: row.id, skuCode: row.skuCode };
+}
+
+function segmentation(ctx: ApiContext, batch: SkuBatch, modelId?: string) {
+  if (!modelId) return;
+  const ref = ctx.repository.getProject(batch.projectId)?.segmentationModel;
+  if (!ref || ref.modelId !== modelId || !["fal", "gitee_sam3", "grounded_sam"].includes(ref.protocol))
+    conflict("请先选择可用的单主体分割模型，或手动涂抹选区");
+  return readSegmentationModel(ctx.repository, ref);
+}
+
+function submit(
+  ctx: ApiContext,
+  batch: SkuBatch,
+  rows: SkuBatchSku[],
+  action: ConfirmSkuBatchInput["action"] | "RETRY" | "LOCAL",
+  expectedRatio?: SkuBatch["imageAspectRatio"],
+  derivation?: SkuDerivation,
+) {
   const { repository } = ctx;
-  const current = inspect(ctx, batch.projectId, rows, batch.sceneReferenceAssetIds);
+  const { source } = derivation ?? {};
+  const imageAspectRatio = authorizedRatio(ctx, batch, expectedRatio);
+  const local = source?.kind === "LOCAL";
+  if (batch.status === "DRAFT" || !rows.length) conflict("请先完成预检");
+  if (source && action !== "RETRY") {
+    // 事务内检查整次授权，包括已失败或已被新版本替换的旧任务，网络重发不会重复扣费。
+    const previous = repository
+      .listJobs(batch.projectId)
+      .filter((job) => job.input.skuBatchId === batch.id && job.input.runId === source.runId);
+    if (previous.length) {
+      if (
+        previous.length !== rows.length ||
+        rows.some(
+          (row) =>
+            !previous.some(
+              (job) =>
+                job.storyboardItemId === row.id &&
+                job.input.action === action &&
+                requestFingerprint(job.input.skuDerivation as SkuDerivation) === requestFingerprint(derivation!),
+            ),
+        )
+      )
+        conflict("此授权编号已用于其他操作");
+      return { jobs: previous, created: false };
+    }
+  }
+  for (const row of rows) {
+    if (row.jobId && row.status !== "SUCCEEDED" && (!row.retryable || !["FAILED", "CANCELLED"].includes(row.status)))
+      conflict(row.skuCode + " 正在执行或外部请求结果不确定，请核对后再提交");
+    if (source?.kind === "TEMPLATE" && row.assetIds.length + 1 > batch.preflight.limit)
+      conflict(row.skuCode + " 商品图加模板超过模型输入上限，请减少素材并重新预检");
+  }
+  if (source?.outputId && sourceOutput(ctx, batch, source.outputId).hash !== source.hash) conflict("来源版本已变化");
+  const refs = source ? [] : batch.sceneReferenceAssetIds;
+  const current = inspect(
+    ctx,
+    batch.projectId,
+    local ? (source.assetId ? [{ skuCode: source.skuCode, assetIds: [source.assetId] }] : []) : rows,
+    refs,
+  );
   const expected = batch.preflight;
   if (
     !current.limit ||
@@ -154,23 +236,28 @@ function submit(ctx: ApiContext, batch: SkuBatch, rows: SkuBatchSku[], action: C
     current.providerId !== expected.providerId ||
     current.assets.some(
       (asset) =>
-        !expected.assets.some((saved) => saved.id === asset.id && saved.hash === asset.hash && saved.role === asset.role),
+        !expected.assets.some(
+          (saved) => saved.id === asset.id && saved.hash === asset.hash && saved.role === asset.role,
+        ),
     )
   ) {
     conflict("模型或素材已变化，请复制批次并重新预检");
   }
-  if (action !== "RETRY") {
+  const references = (sku: SkuBatchSku) =>
+    local ? (source.assetId ? [source.assetId] : []) : [...sku.assetIds, ...refs];
+  const unbound = rows.filter((row) => !row.storyboardItemId);
+  if (unbound.length) {
     repository.saveStoryboard(
       batch.projectId,
       batch.sceneDescription,
       "CONFIRMED",
-      rows.map((sku, sortOrder) => ({
+      unbound.map((sku, sortOrder) => ({
         assetType: "sku-scene",
         displayName: sku.skuCode + " · " + sku.name,
         shotRole: "SCENE",
         templateVariant: batch.composition,
         candidateCount: 1,
-        referencedAssets: [...sku.assetIds, ...batch.sceneReferenceAssetIds],
+        referencedAssets: references(sku),
         mode: "CREATIVE",
         status: "CONFIRMED",
         promptInstruction: prompt(batch, sku),
@@ -181,23 +268,35 @@ function submit(ctx: ApiContext, batch: SkuBatch, rows: SkuBatchSku[], action: C
         imageProviderId: current.providerId,
         imageModelId: current.modelId,
         imageResolution: batch.imageResolution,
-        imageAspectRatio: batch.imageAspectRatio,
+        imageAspectRatio,
       })),
-      rows.map((sku) => sku.id),
+      unbound.map((sku) => sku.id),
     );
   }
   const jobs = rows.map((sku) => {
+    if (sku.storyboardItemId)
+      repository.updateStoryboardItem(sku.id, {
+        imageAspectRatio,
+        referencedAssets: references(sku),
+        ...(action === "RETRY" ? {} : { promptInstruction: prompt(batch, sku) }),
+        compiledPrompt: null,
+      });
     const input = {
+      ...(derivation
+        ? { skuDerivation: derivation, ...(action !== "RETRY" ? { runId: derivation.source.runId } : {}) }
+        : {}),
       generationBatchId: batch.id,
       skuBatchId: batch.id,
       skuId: sku.id,
       action,
       authorizedCount: rows.length,
       ...(action === "RETRY" ? { revision: "retry", previousJobId: sku.jobId } : {}),
-      ...(action === "REMAINING" ? { previewJobId: batch.skus.find((row) => row.id === batch.previewSkuId)?.jobId } : {}),
+      ...(action === "REMAINING"
+        ? { previewJobId: batch.skus.find((row) => row.id === batch.previewSkuId)?.jobId }
+        : {}),
       candidateIndex: 1,
       imageResolution: batch.imageResolution,
-      imageAspectRatio: batch.imageAspectRatio,
+      imageAspectRatio,
     };
     const job = repository.createJob({
       id: randomUUID(),
@@ -213,23 +312,39 @@ function submit(ctx: ApiContext, batch: SkuBatch, rows: SkuBatchSku[], action: C
     repository.bindSkuJob(sku.id, sku.id, job.id);
     return job;
   });
-  if (action === "REMAINING") repository.updateSkuBatch(batch.id, { previewConfirmed: true });
+  if (action === "REMAINING" || action === "TEMPLATE") repository.updateSkuBatch(batch.id, { previewConfirmed: true });
   return { jobs, created: true };
 }
 
 function confirm(ctx: ApiContext, batch: SkuBatch, body: ConfirmSkuBatchInput) {
   if (batch.status === "DRAFT") conflict("预检未通过，请修正后重新预检");
+  if (body.action === "TEMPLATE") {
+    if (!body.templateOutputId || !body.requestId || !body.expectedAspectRatio) invalid("请选择模板版本并确认比例");
+    const ref = sourceOutput(ctx, batch, body.templateOutputId);
+    const targets = batch.skus.filter((s) => s.id !== ref.skuId);
+    if (body.imageCount !== targets.length) conflict("请确认其余所有 SKU 的张数");
+    return submit(ctx, batch, targets, "TEMPLATE", body.expectedAspectRatio, {
+      source: { ...ref, kind: "TEMPLATE", runId: body.requestId, segmentationModelId: body.segmentationModelId },
+      segmentation: segmentation(ctx, batch, body.segmentationModelId),
+    });
+  }
+  if (!batch.sceneDescription && !batch.sceneReferenceAssetIds.length) conflict("请从商品图或历史版本开始编辑");
   const preview = batch.skus.find((sku) => sku.id === batch.previewSkuId);
   if (body.action === "DIRECT" ? !!preview : !preview) conflict("请按预检时选择的方式授权");
-  if (body.action === "REMAINING" && (!preview || preview.status !== "SUCCEEDED" || preview.jobId !== body.previewJobId)) {
+  if (
+    body.action === "REMAINING" &&
+    (!preview || preview.status !== "SUCCEEDED" || preview.jobId !== body.previewJobId)
+  ) {
     conflict("请先查看并确认本次成功的样图");
   }
-  const rows =
+  const candidates =
     body.action === "DIRECT"
       ? batch.skus
       : body.action === "PREVIEW"
         ? [preview!]
         : batch.skus.filter((row) => row.id !== batch.previewSkuId);
+  // 已经单独编辑过的行不再参加首次整批出图，保留独立授权和历史版本。
+  const rows = candidates.filter((row) => !row.source);
   if (body.imageCount !== rows.length) conflict("授权张数与预检不符");
   if (rows.every((row) => row.jobId)) {
     const previous = ctx.repository.listJobsByIds(rows.map((row) => row.jobId!));
@@ -237,7 +352,7 @@ function confirm(ctx: ApiContext, batch: SkuBatch, body: ConfirmSkuBatchInput) {
     return { created: false, jobs: rows.map((row) => previous.get(row.jobId!)!) };
   }
   if (!rows.every((row) => row.status === "READY" && !row.jobId)) conflict("请按行重做已提交的商品");
-  return submit(ctx, batch, rows, body.action);
+  return submit(ctx, batch, rows, body.action, body.expectedAspectRatio);
 }
 
 function retry(
@@ -252,8 +367,16 @@ function retry(
   if (latest?.input.previousJobId === body.previousJobId) return { jobs: [latest], created: false };
   if (!latest || latest.id !== body.previousJobId || !["SUCCEEDED", "FAILED", "CANCELLED"].includes(latest.status))
     conflict("该行正在执行或已有新版本，请刷新");
-  if (latest.status !== "SUCCEEDED" && !latest.retryable) conflict("外部请求结果不确定，请先核对账单和结果，不能重复扣费");
-  return submit(ctx, batch, [sku], "RETRY");
+  if (latest.status !== "SUCCEEDED" && !latest.retryable)
+    conflict("外部请求结果不确定，请先核对账单和结果，不能重复扣费");
+  return submit(
+    ctx,
+    batch,
+    [sku],
+    "RETRY",
+    body.expectedAspectRatio,
+    latest.input.skuDerivation as SkuDerivation | undefined,
+  );
 }
 
 /** 授权与行、任务绑定在同一写事务中完成，提交事务后才允许入队。 */
@@ -277,10 +400,73 @@ export function registerSkuBatchRoutes(app: FastifyInstance, ctx: ApiContext): v
     if (created) await enqueueOrMarkFailed(jobs, "generate");
     return reply.code(202).send({ batch: read(id), jobs });
   });
+  app.post("/api/v1/sku-batches/:batchId/skus/:skuId/edit", async (request, reply) => {
+    const id = parameter(request, "batchId");
+    const skuId = parameter(request, "skuId");
+    const { projectId } = read(id);
+    const fields = new Map<string, string>();
+    const files = new Map<string, Buffer>();
+    for await (const part of request.parts()) {
+      if (fields.has(part.fieldname) || files.has(part.fieldname)) invalid("重复的局部编辑参数");
+      if (part.type === "file") {
+        const bytes = await part.toBuffer();
+        if (!["editMask", "protectMask"].includes(part.fieldname) || part.mimetype !== "image/png" || !bytes.length)
+          invalid("请上传有效的 PNG 选区");
+        files.set(part.fieldname, bytes);
+      } else fields.set(part.fieldname, String(part.value));
+    }
+    const body = parseBody(SkuEditFields, Object.fromEntries(fields));
+    const message = body.message.trim();
+    const part = body.part?.trim();
+    if (!message) invalid("请描述修改要求");
+    if (!files.has("editMask") && (!part || !body.segmentationModelId))
+      invalid("希望修改商品的哪个部分？请涂抹或选择分割模型并描述部位");
+    const store = (key: string) =>
+      files.has(key)
+        ? ctx.storage.putEditArtifact(projectId, id, body.requestId, key + ".png", files.get(key)!)
+        : undefined;
+    const [mask, protect] = await Promise.all([store("editMask"), store("protectMask")]);
+    const { jobs, created } = repository.writeTransaction(() => {
+      const batch = read(id);
+      const source = batch.skus.find((s) => s.id === body.sourceSkuId);
+      const target = batch.skus.find((s) => s.id === skuId);
+      if (!source || !target) invalid("请选择本批次商品");
+      const asset = batch.preflight.assets.find((a) => a.id === body.sourceId && source.assetIds.includes(a.id));
+      const ref =
+        body.sourceKind === "OUTPUT"
+          ? sourceOutput(ctx, batch, body.sourceId)
+          : asset
+            ? { assetId: asset.id, hash: asset.hash, skuId: source.id, skuCode: source.skuCode }
+            : undefined;
+      if (!ref || ref.skuId !== source.id) conflict("来源图片与 SKU 不符");
+      if (target.jobId !== (body.previousJobId ?? null) && target.source?.runId !== body.requestId)
+        conflict("目标 SKU 已有新版本，请刷新后确认");
+      const segment = mask ? undefined : segmentation(ctx, batch, body.segmentationModelId);
+      return submit(ctx, batch, [target], "LOCAL", body.expectedAspectRatio, {
+        source: {
+          ...ref,
+          kind: "LOCAL",
+          runId: body.requestId,
+          message,
+          part,
+          maskHash: mask?.hash,
+          protectHash: protect?.hash,
+          segmentationModelId: segment?.modelId,
+        },
+        maskPath: mask?.path,
+        protectPath: protect?.path,
+        segmentation: segment,
+      });
+    });
+    if (created) await enqueueOrMarkFailed(jobs, "generate");
+    return reply.code(202).send({ batch: read(id), job: jobs[0] });
+  });
   app.post("/api/v1/sku-batches/:batchId/skus/:skuId/retry", async (request, reply) => {
     const id = parameter(request, "batchId");
     const body = parseBody(RetrySkuBatchInput, request.body);
-    const { jobs, created } = repository.writeTransaction(() => retry(ctx, read(id), parameter(request, "skuId"), body));
+    const { jobs, created } = repository.writeTransaction(() =>
+      retry(ctx, read(id), parameter(request, "skuId"), body),
+    );
     if (created) await enqueueOrMarkFailed(jobs, "generate");
     return reply.code(202).send({ batch: read(id), job: jobs[0] });
   });

@@ -109,7 +109,12 @@ function drawMaskOverlay(context: CanvasRenderingContext2D, mask: HTMLCanvasElem
   context.restore();
 }
 
-export function EditImageWorkspace({ projectId, project, output, outputs, assets, onSelectOutput, onClose }: { projectId: string; project?: EditProjectDefaults; output: Output | undefined; outputs: Output[]; assets: Asset[]; onSelectOutput: (outputId: string) => void; onClose: () => void }) {
+/** SKU 复用编辑画布，仅替换右侧提交区，避免建立普通连续改稿会话。 */
+export type SkuCanvas = {
+  image: {id:string;url:string};
+  render: (readMasks:()=>Promise<{edit:Blob|null;protect:Blob|null;width:number;height:number}>)=>React.ReactNode;
+};
+export function EditImageWorkspace({ skuCanvas, projectId, project, output, outputs, assets, onSelectOutput, onClose }: { skuCanvas?:SkuCanvas; projectId: string; project?: EditProjectDefaults; output: Output | undefined; outputs: Output[]; assets: Asset[]; onSelectOutput: (outputId: string) => void; onClose: () => void }) {
   const providers = useProviders();
   const { notification } = App.useApp();
   const updateProject = useUpdateProject(projectId);
@@ -178,7 +183,8 @@ export function EditImageWorkspace({ projectId, project, output, outputs, assets
   useEffect(() => { if (output) lastOutputRef.current = output; }, [output]);
   useEffect(() => setEcommerceSkillRecipeId(undefined), [output?.id]);
   // 弹窗关闭时保留编辑状态：以最后一次选中的成图继续渲染，重开同一张图不重置会话与画布
-  const activeOutput = output ?? lastOutputRef.current;
+  const currentOutput = output ?? lastOutputRef.current;
+  const activeOutput = currentOutput ?? skuCanvas?.image;
 
   useEffect(() => {
     if (!project) return;
@@ -265,7 +271,7 @@ export function EditImageWorkspace({ projectId, project, output, outputs, assets
     redrawOverlay(annotations, selectedRectId);
   }, [annotations, selectedRectId, tool, brushSize, markColor, textDraft, layersOpen, manualElements, layerHover, layerSelectedId]);
   useEffect(() => {
-    if (!activeOutput) return;
+    if (!activeOutput || skuCanvas) return;
     // 仅在切换到不同成图（或不同项目）时重置；关闭后重开同一张图保留全部编辑状态
     const editKey = `${projectId}:${activeOutput.id}`;
     if (prevEditKeyRef.current === editKey) return;
@@ -274,7 +280,7 @@ export function EditImageWorkspace({ projectId, project, output, outputs, assets
     let cancelled = false;
     void fetch(`${API_BASE_URL}/projects/${projectId}/outputs/${activeOutput.id}/edit-sessions`, { method: "POST" }).then(async (response) => { if (!response.ok) throw new Error(await response.text()); return response.json() as Promise<EditSessionState>; }).then((value) => { if (cancelled) return; setSessionId(value.id); setSession(value); setMemorySummary(value.memorySummary?.summary ?? ""); setMemoryConstraints((value.memorySummary?.constraints ?? []).join("\n")); setMemorySourceOutputId(value.memorySummary?.sourceOutputId); void loadReferenceAssets(value.id).catch(() => undefined); }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [activeOutput?.id, projectId]);
+  }, [activeOutput?.id, projectId, skuCanvas]);
   const referenceImageUrl = (url: string) => resolveReferenceImageUrl(url);
   const projectAssetSignature = assets.map((asset) => `${asset.id}:${asset.role}`).join("|");
   const projectReferenceAssets = (): ReferenceAssetView[] => assets.map((asset) => ({ id: asset.id, source: "PROJECT", purpose: asset.role === "PRODUCT_TRUTH" ? "PRODUCT_APPEARANCE" : asset.role === "PACKAGING" ? "PACKAGING" : asset.role === "STYLE_REFERENCE" ? "STYLE" : "LAYOUT", role: asset.role, originalName: asset.originalName ?? `项目素材 ${asset.id.slice(0, 6)}`, mimeType: asset.mimeType, url: asset.url ?? `${API_BASE_URL}/files/assets/${asset.id}`, hash: asset.hash ?? "", expiresAt: null }));
@@ -544,6 +550,18 @@ export function EditImageWorkspace({ projectId, project, output, outputs, assets
   const saveMemory = async () => { if (!session || !activeOutput) return; const constraints = memoryConstraints.split(/\r?\n/).map((value) => value.trim()).filter(Boolean); const response = await fetch(`${API_BASE_URL}/edit-sessions/${session.id}/memory`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ outputId: activeOutput.id, summary: memorySummary.trim(), constraints }) }); if (!response.ok) throw new Error(await response.text()); const updated = await response.json() as EditSessionState; setSession((current) => current ? { ...current, ...updated } : updated); setMemorySourceOutputId(updated.memorySummary?.sourceOutputId); };
   const canvasBlob = (canvas: HTMLCanvasElement | null) => new Promise<Blob | null>((resolve) => canvas?.toBlob(resolve, "image/png"));
   const hasInk = (canvas: HTMLCanvasElement | null) => { if (!canvas) return false; const pixels = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data; return Boolean(pixels?.some((_, index) => index % 4 === 3 && pixels[index] !== 0)); };
+  const readSkuMasks = async () => {
+    const canvas = editMaskForSubmit();
+    if(!canvas || !canvas.width) throw new Error("请等待原图加载完成");
+    const encode = async (layer:HTMLCanvasElement|null) => {
+      if(!hasInk(layer)) return null;
+      const blob=await canvasBlob(layer);
+      if(!blob) throw new Error("选区导出失败，请重新涂抹");
+      return blob;
+    };
+    const [edit,protect]=await Promise.all([encode(canvas),encode(protectMaskRef.current)]);
+    return {edit,protect,width:canvas.width,height:canvas.height};
+  };
   const submit = async () => {
     if (!activeOutput || !message.trim()) return; commitText();
     try { const currentEditMask = editMaskForSubmit(); const [editMask, protectMask, id] = await Promise.all([hasInk(currentEditMask) ? canvasBlob(currentEditMask) : null, hasInk(protectMaskRef.current) ? canvasBlob(protectMaskRef.current) : null, ensureSession()]); const sourceWidth = editMaskRef.current?.width ?? 0; const sourceHeight = editMaskRef.current?.height ?? 0; const canvasExpansion = Object.values(outpaintEdges).some((value) => value > 0) ? outpaintEdges : undefined; const generationConfig = project && reasoningModel && imageModel ? { reasoningProviderId: reasoningModel.split("::")[0], reasoningModelId: reasoningModel.split("::")[1], imageProviderId: imageModel.split("::")[0], imageModelId: imageModel.split("::")[1], imageResolution, candidateCount } : undefined; const form = new FormData(); form.set("baseOutputId", activeOutput.id); form.set("message", message.trim()); form.set("annotations", JSON.stringify({ sourceWidth, sourceHeight, annotations, canvasExpansion, ...(generationConfig ? { generationConfig } : {}) })); if (ecommerceSkillRecipeId) form.set("ecommerceSkillRecipeIds", JSON.stringify([ecommerceSkillRecipeId])); form.set("referenceSelections", JSON.stringify(referenceSelections)); if (editMask) form.set("editMask", editMask, "edit-mask.png"); if (protectMask) form.set("protectMask", protectMask, "protect-mask.png"); const response = await fetch(`${API_BASE_URL}/edit-sessions/${id}/turns`, { method: "POST", body: form }); if (!response.ok) throw new Error(await response.text()); const result = await response.json() as { turnId: string }; setTurn({ id: result.turnId, status: "PLANNING", plan: null, error: null }); } catch (error) { setTurn({ id: "", status: "FAILED", plan: null, error: { message: errorText(error) } }); }
@@ -587,10 +605,10 @@ export function EditImageWorkspace({ projectId, project, output, outputs, assets
   };
 
   // 编辑器可能从版本关系画布、灯箱等已打开的弹窗中唤起；antd 弹窗默认同为 1000，按 portal 先后压层，这里显式置顶（tokens.css 的 z 尺度只约束应用层 CSS，不含 antd 弹层）
-  return <Modal open={Boolean(output)} onCancel={onClose} footer={null} width="min(1380px, calc(100vw - 32px))" className={styles.editModal} title="编辑图片" zIndex={1100}>
+  return <Modal open={Boolean(output || skuCanvas)} onCancel={onClose} footer={null} width="min(1380px, calc(100vw - 32px))" className={styles.editModal} title={skuCanvas?"SKU统一场景与本体，裂变颜色":"编辑图片"} zIndex={1100}>
     {activeOutput ? <div className={styles.editWorkspace}>
       <aside className={styles.editToolbar} aria-label="编辑工具">
-        {tools.map((entry) => <Tooltip key={entry.id} title={entry.label}><button type="button" className={styles.editTool} data-active={tool === entry.id} onClick={() => { commitText(); setTool(entry.id); }} aria-label={entry.label}>{entry.icon}</button></Tooltip>)}
+        {tools.filter(entry=>!skuCanvas || !["text","arrow"].includes(entry.id)).map((entry) => <Tooltip key={entry.id} title={entry.label}><button type="button" className={styles.editTool} data-active={tool === entry.id} onClick={() => { commitText(); setTool(entry.id); }} aria-label={entry.label}>{entry.icon}</button></Tooltip>)}
         {!layersOpen ? <>
           <span className={styles.editDivider} />
           <Tooltip title="撤销"><button type="button" className={styles.editTool} disabled={historyIndex <= 0} onClick={() => restoreHistory(historyIndex - 1)}><Undo2 size={18} /></button></Tooltip><Tooltip title="重做"><button type="button" className={styles.editTool} disabled={historyIndex >= history.length - 1} onClick={() => restoreHistory(historyIndex + 1)}><Redo2 size={18} /></button></Tooltip><Tooltip title="清除标记"><button type="button" className={styles.editTool} onClick={clearMarks}><RotateCcw size={18} /></button></Tooltip>
@@ -598,7 +616,7 @@ export function EditImageWorkspace({ projectId, project, output, outputs, assets
         <span className={styles.editDivider} />
         <Tooltip title="缩小"><button type="button" className={styles.editTool} disabled={zoom <= 0.25} onClick={() => changeZoom(-0.25)} aria-label="缩小"><ZoomOut size={18} /></button></Tooltip><Tooltip title="放大"><button type="button" className={styles.editTool} disabled={zoom >= 4} onClick={() => changeZoom(0.25)} aria-label="放大"><ZoomIn size={18} /></button></Tooltip><Tooltip title="恢复 100% 并居中"><button type="button" className={styles.editTool} data-active={zoom !== 1 || panOffset.x !== 0 || panOffset.y !== 0} onClick={() => { setZoom(1); setPanOffset({ x: 0, y: 0 }); }} aria-label="恢复 100% 并居中"><Scan size={18} /></button></Tooltip>
         <span className={styles.editDivider} />
-        <Tooltip title="AI 分层导出"><button type="button" className={styles.editTool} data-active={layersOpen} onClick={() => { commitText(); setLayersOpen((current) => { const next = !current; if (next) setLayersEverOpened(true); return next; }); setLayerHover(null); }} aria-label="AI 分层导出"><Layers3 size={18} /></button></Tooltip>
+        {!skuCanvas && <Tooltip title="AI 分层导出"><button type="button" className={styles.editTool} data-active={layersOpen} onClick={() => { commitText(); setLayersOpen((current) => { const next = !current; if (next) setLayersEverOpened(true); return next; }); setLayerHover(null); }} aria-label="AI 分层导出"><Layers3 size={18} /></button></Tooltip>}
       </aside>
       <section className={styles.editCanvasArea}>
         <div className={styles.editCanvasFrame} style={{ transform: `translate3d(${panOffset.x}px, ${panOffset.y}px, 0) scale(${zoom})` }} onWheel={handleCanvasWheel}>
@@ -608,6 +626,14 @@ export function EditImageWorkspace({ projectId, project, output, outputs, assets
         </div>
       </section>
       <aside className={styles.editAgentPanel}>
+        {skuCanvas ? <>
+          <p className={styles.editHint}>框选或用蓝色画笔指定修改范围，橙色保护笔可排除细节。选区外保留原图。</p>
+        {(tool === "brush" || tool === "erase" || tool === "protect") ? <label className={styles.editBrushSize}>笔刷大小<input type="range" min="12" max="160" value={brushSize} onChange={(event) => setBrushSize(Number(event.target.value))} /></label> : null}
+          {segmentationOptions.some(o=>!o.protocol.endsWith("layerize")) && <label className={styles.fieldLabel}>文字定位与商品分割模型
+            <Select aria-label="文字定位与商品分割模型" placeholder="可选，直接涂抹无需分割" loading={updateProject.isPending} value={segmentationKey || undefined} onChange={changeSegmentationKey} options={segmentationOptions.filter(o=>!o.protocol.endsWith("layerize"))}/>
+          </label>}
+          {skuCanvas.render(readSkuMasks)}
+        </> : <>
         {layersEverOpened ? <div style={{ display: layersOpen ? "contents" : "none" }}><LayersPanel outputId={activeOutput.id} outputUrl={activeOutput.url} manualElements={manualElements} boxError={layerBoxError} maxElements={maxLayerElements} segmentationKey={segmentationKey} segmentationOptions={segmentationOptions} onSegmentationKeyChange={changeSegmentationKey} onRenameManual={(id, name) => setManualElements((current) => current.map((element) => element.id === id ? { ...element, name } : element))} onRemoveManual={(id) => { setManualElements((current) => current.filter((element) => element.id !== id)); setLayerHover(null); }} onHover={setLayerHover} onExit={() => { setLayersOpen(false); setLayerHover(null); setLayerBoxError(null); }} /></div> : null}
         <div style={{ display: layersOpen ? "none" : "contents" }}>
         <div><p className={styles.editEyebrow}>AI 编辑</p><h2>告诉我想怎么改</h2><p className={styles.editHint}>蓝色为可编辑区域，橙色为保护区域。当前视图 {Math.round(zoom * 100)}%</p></div>
@@ -639,7 +665,7 @@ export function EditImageWorkspace({ projectId, project, output, outputs, assets
             <div className={styles.referencePopoverActions}><input ref={referenceFileRef} type="file" accept="image/*" multiple hidden onChange={(event) => { const files = [...(event.target.files ?? [])]; event.target.value = ""; void uploadReferenceFiles(files); }} />{referenceUploading ? <Button size="small" danger icon={<X size={13} />} onClick={() => { uploadCancelledRef.current = true; uploadControllerRef.current?.abort(); }}>取消上传</Button> : <Button size="small" icon={<Upload size={13} />} onClick={() => referenceFileRef.current?.click()}>上传图片</Button>}<Button size="small" type="primary" onClick={() => setReferencePickerOpen(false)}>完成</Button></div>
           </div>}><span className={styles.referencePopoverAnchor} aria-hidden="true" /></Popover>
         </div>
-        {session ? <div className={styles.editMemory}><div className={styles.editMemoryHeading}><p>当前分支记忆</p><small>{memorySourceOutputId && memorySourceOutputId !== activeOutput?.id ? `继承自 ${versionLabel(outputs.find((item) => item.id === memorySourceOutputId) ?? activeOutput)}` : memorySourceOutputId ? "本节点记忆" : "未设置"}</small></div><Input.TextArea value={memorySummary} onChange={(event) => setMemorySummary(event.target.value)} autoSize={{ minRows: 2, maxRows: 4 }} placeholder="例如：保持晨光方向和木质台面" /><Input.TextArea value={memoryConstraints} onChange={(event) => setMemoryConstraints(event.target.value)} autoSize={{ minRows: 2, maxRows: 4 }} placeholder="每行一条约束，例如：不要改变叶片形状" /><Button size="small" onClick={() => void saveMemory()}>保存记忆</Button></div> : null}
+        {session ? <div className={styles.editMemory}><div className={styles.editMemoryHeading}><p>当前分支记忆</p><small>{memorySourceOutputId && memorySourceOutputId !== activeOutput?.id ? `继承自 ${versionLabel(outputs.find((item) => item.id === memorySourceOutputId) ?? currentOutput!)}` : memorySourceOutputId ? "本节点记忆" : "未设置"}</small></div><Input.TextArea value={memorySummary} onChange={(event) => setMemorySummary(event.target.value)} autoSize={{ minRows: 2, maxRows: 4 }} placeholder="例如：保持晨光方向和木质台面" /><Input.TextArea value={memoryConstraints} onChange={(event) => setMemoryConstraints(event.target.value)} autoSize={{ minRows: 2, maxRows: 4 }} placeholder="每行一条约束，例如：不要改变叶片形状" /><Button size="small" onClick={() => void saveMemory()}>保存记忆</Button></div> : null}
         <label className={styles.fieldLabel}>
           <span>电商编辑配方</span>
           <Select
@@ -657,6 +683,7 @@ export function EditImageWorkspace({ projectId, project, output, outputs, assets
         {turn?.status === "NEED_INPUT" || turn?.status === "FAILED" ? <p className={styles.editError}>{editErrorLabel(turn.error?.message)}</p> : null}{turn?.status === "SUCCEEDED" ? <p className={styles.editSuccess}>新版本已生成，可关闭后继续在结果区编辑。</p> : null}
         <div className={styles.editCommands}>{turn?.status === "AWAITING_CONFIRMATION" || turn?.status === "PLAN_READY" ? <Button type="primary" onClick={() => void approve()}>确认修改</Button> : <Button type="primary" icon={<Send size={15} />} disabled={!message.trim() || pending} loading={pending} onClick={() => void submit()}>生成计划</Button>}</div>
         </div>
+        </>}
       </aside>
     </div> : null}
   </Modal>;

@@ -242,7 +242,7 @@ try {
         return;
       }
       const seriesPrompt = body.toString("utf8");
-      if (seriesPrompt.includes("sku-fixture:")) return await respondToSku(body, contentType, response);
+      if (seriesPrompt.includes("sku-fixture:") || seriesPrompt.includes("SKU code: PHONE-") || seriesPrompt.includes("SKU code: TOP-RED")) return await respondToSku(body, contentType, response);
       const seriesMarker = /series-fixture:([a-z\d-]+)/i.exec(seriesPrompt)?.[1];
       if (seriesMarker) {
         const images = seriesFixtures.map((fixture, index) => ({ index, offset: body.indexOf(fixture) }));

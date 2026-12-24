@@ -130,12 +130,14 @@ const snapshotPopoverStyle: CSSProperties = {
 };
 
 export function SetupPanel({
+  onRatioChange,
   detail,
   selectedFixedShotIds,
   onFixedShotIdsChange,
   onPlanCompleted,
 }: {
   detail: ProjectDetail;
+  onRatioChange?: (value: ProjectDetail["imageAspectRatio"]) => void;
   selectedFixedShotIds?: string[];
   onFixedShotIdsChange?: Dispatch<SetStateAction<string[]>>;
   onPlanCompleted?: (autoGenerate: boolean) => void;
@@ -208,6 +210,7 @@ export function SetupPanel({
   const [imageKeyDraft, setImageKeyDraft] = useState(modelKey(detail.imageProviderId, detail.imageModelId));
   const [imageResolution, setImageResolution] = useState(detail.imageResolution);
   const [imageAspectRatio, setImageAspectRatio] = useState(detail.imageAspectRatio);
+  useEffect(() => onRatioChange?.(imageAspectRatio), [imageAspectRatio, onRatioChange]);
   const [candidatesPerType, setCandidatesPerType] = useState(detail.candidatesPerType);
   const candidateRef = useRef(detail.candidatesPerType);
   const candidatePending = useRef(false);

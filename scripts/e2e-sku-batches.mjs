@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 
 const { unzipSync } = createRequire(new URL("../apps/web/package.json", import.meta.url))("fflate");
@@ -14,7 +14,12 @@ export async function respondToSku(body, contentType, response) {
   const prompt = form.get("prompt").replaceAll("\r\n", "\n");
   const code = /SKU code: ([^.]+)/.exec(prompt)[1];
   const bytes = await Promise.all(form.getAll("image").map(async (image) => Buffer.from(await image.arrayBuffer())));
-  calls.push({ code, prompt, hashes: bytes.map(hash) });
+  calls.push({ code, prompt, hashes: bytes.map(hash), size: form.get("size"), mask: form.has("mask") });
+  if (prompt.includes("Edit only the selected part")) {
+    bytes[0] = await sharp({ create: { width: 160, height: 200, channels: 4, background: "green" } })
+      .png()
+      .toBuffer();
+  }
   if (code === "UNKNOWN") {
     response.writeHead(502).end(JSON.stringify({ error: { message: "mock gateway lost the result" } }));
     return;
@@ -152,7 +157,12 @@ export async function testSkuBatches({ base, providerId, requestJson, waitJob, f
       }
       const file = await fetch(base + "/files/outputs/" + out.id);
       assert.equal(file.status, 200);
-      assert.equal(hash(Buffer.from(await file.arrayBuffer())), out.hash);
+      const buffer = Buffer.from(await file.arrayBuffer());
+      assert.equal(hash(buffer), out.hash);
+      const meta = await sharp(buffer).metadata();
+      assert.equal(meta.width, meta.height);
+      assert.equal(meta.width, out.width);
+      assert.equal(meta.height, out.height);
     }
     const bundle = await api(path + "/export-jobs", { outputIds: outputs.map((o) => o.id) });
     assert.equal((await waitJob(base, bundle.job.id)).status, "SUCCEEDED");
@@ -169,6 +179,178 @@ export async function testSkuBatches({ base, providerId, requestJson, waitJob, f
       assert.equal(hash(archive[entry.fileName]), outputs[i].hash);
     }
     if (mobile) {
+      const old = detail.outputs.find((o) => o.jobId === jobs[0].id);
+      const template = {
+        action: "TEMPLATE",
+        requestId: randomUUID(),
+        imageCount: 1,
+        authorizeCharges: true,
+        templateOutputId: old.id,
+        expectedAspectRatio: "1:1",
+      };
+      await requestJson(base + path, "PATCH", { imageAspectRatio: "3:4" });
+      const stale = await fetch(base + route + "/confirm", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(template),
+      });
+      assert.equal(stale.status, 409);
+      template.expectedAspectRatio = "3:4";
+      const run = await api(route + "/confirm", template);
+      assert.equal(run.jobs.length, 1);
+      const duplicate = await api(route + "/confirm", template);
+      assert.equal(run.jobs[0].id, duplicate.jobs[0].id);
+      assert.equal(run.jobs[0].storyboardItemId, batch.skus[1].id);
+      const completed = await waitJob(base, run.jobs[0].id);
+      assert.equal(completed.status, "SUCCEEDED", JSON.stringify(completed.error));
+      const targetOutput = (await api(path)).outputs.find((o) => o.jobId === completed.id);
+      assert.equal(targetOutput.generationSnapshot.skuSource.outputId, old.id);
+      assert.equal(targetOutput.generationSnapshot.skuProcessing.protection, "CUTOUT");
+      assert.equal(targetOutput.generationSnapshot.inputAssets[0].hash, assets[2].hash);
+      assert.equal(targetOutput.width * 4, targetOutput.height * 3);
+      assert.equal((await api(route)).skus[0].jobId, final.skus[0].jobId);
+      const targetFile = Buffer.from(await (await fetch(base + "/files/outputs/" + targetOutput.id)).arrayBuffer());
+      const actual = await sharp(targetFile).metadata();
+      assert.equal(actual.width * 4, actual.height * 3);
+      assert.equal(calls.at(-1).size, "1024x1536");
+      const patch = async (x, y, w, h) =>
+        sharp(
+          Buffer.from(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="200"><rect x="' +
+              x +
+              '" y="' +
+              y +
+              '" width="' +
+              w +
+              '" height="' +
+              h +
+              '" fill="white"/></svg>',
+          ),
+        )
+          .png()
+          .toBuffer();
+      const form = new FormData();
+      const parameters = {
+        sourceKind: "ASSET",
+        sourceId: assets[0].id,
+        sourceSkuId: batch.skus[0].id,
+        previousJobId: targetOutput.jobId,
+        requestId: randomUUID(),
+        message: "把这些灯泡改成绿色",
+        authorizeCharges: "true",
+        expectedAspectRatio: "3:4",
+      };
+      for (const [key, value] of Object.entries(parameters)) form.set(key, value);
+      const send = () => fetch(base + route + "/skus/" + batch.skus[1].id + "/edit", { method: "POST", body: form });
+      assert.equal((await send()).status, 400);
+      form.append("editMask", new Blob([await patch(50, 50, 60, 60)], { type: "image/png" }), "selection.png");
+      form.append("protectMask", new Blob([await patch(70, 70, 10, 10)], { type: "image/png" }), "protected.png");
+      const result = await send();
+      const parsed = await result.json();
+      assert.equal(result.status, 202, JSON.stringify(parsed));
+      assert.equal((await (await send()).json()).job.id, parsed.job.id);
+      const edited = await waitJob(base, parsed.job.id);
+      assert.equal(edited.status, "SUCCEEDED", JSON.stringify(edited.error));
+      const latest = await api(path);
+      assert.equal(latest.outputs.length, 5);
+      const edit = latest.outputs.find((o) => o.jobId === edited.id);
+      assert.equal(edit.generationSnapshot.skuSource.assetId, assets[0].id);
+      assert.equal(edit.generationSnapshot.skuProcessing.protection, "MASK_LOCKED");
+      assert.equal(calls.at(-1).mask, true);
+      assert.match(calls.at(-1).prompt, /emitted light and halos/);
+      const image = Buffer.from(await (await fetch(base + "/files/outputs/" + edit.id)).arrayBuffer());
+      const { data, info } = await sharp(image).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      assert.equal(info.width * 4, info.height * 3);
+      const raw = await sharp(sources[0]).ensureAlpha().raw().toBuffer();
+      const left = Math.floor((info.width - 160) / 2),
+        top = Math.floor((info.height - 200) / 2);
+      for (let y = 0; y < 200; y++)
+        for (let x = 0; x < 160; x++) {
+          const offset = ((top + y) * info.width + left + x) * 4;
+          const inMask = x >= 50 && x < 110 && y >= 50 && y < 110 && !(x >= 70 && x < 80 && y >= 70 && y < 80);
+          if (inMask) assert.equal(data[offset + 1], 128);
+          else assert.equal(data.readUInt32LE(offset), raw.readUInt32LE((y * 160 + x) * 4));
+        }
+      console.log("SKU 1:1, 3:4, history template, replay, masked pixels and protection verified");
+      // 先单独编辑一行，再补齐其余款，最后用最初的成品派生两款。
+      const mixed = (
+        await api(path + "/sku-batches", {
+          category,
+          sceneDescription: "sku-fixture: warm studio",
+          skus: [0, 1, 2].map((i) => ({ skuCode: "PHONE-MIX-" + i, name: "手机", assetIds: [assets[i].id] })),
+        })
+      ).batch;
+      const mixedPath = "/sku-batches/" + mixed.id;
+      const firstForm = new FormData();
+      for (const [key, value] of Object.entries({
+        ...parameters,
+        sourceSkuId: mixed.skus[0].id,
+        requestId: randomUUID(),
+      })) {
+        if (key !== "previousJobId") firstForm.set(key, value);
+      }
+      firstForm.set("editMask", form.get("editMask"));
+      const firstResponse = await fetch(base + mixedPath + "/skus/" + mixed.skus[0].id + "/edit", {
+        method: "POST",
+        body: firstForm,
+      });
+      const firstEdit = await firstResponse.json();
+      assert.equal(firstResponse.status, 202, JSON.stringify(firstEdit));
+      assert.equal((await waitJob(base, firstEdit.job.id)).status, "SUCCEEDED");
+      const remaining = await api(mixedPath + "/confirm", {
+        action: "DIRECT",
+        authorizeCharges: true,
+        expectedAspectRatio: "3:4",
+        imageCount: 2,
+      });
+      assert.deepEqual(
+        remaining.jobs.map((j) => j.storyboardItemId),
+        mixed.skus.slice(1).map((row) => row.id),
+      );
+      for (const j of remaining.jobs) assert.equal((await waitJob(base, j.id)).status, "SUCCEEDED");
+      const anchor = (await api(path)).outputs.find((out) => out.jobId === firstEdit.job.id);
+      const fanout = await api(mixedPath + "/confirm", {
+        ...template,
+        templateOutputId: anchor.id,
+        imageCount: 2,
+        requestId: randomUUID(),
+      });
+      assert.deepEqual(
+        fanout.jobs.map((j) => j.storyboardItemId),
+        mixed.skus.slice(1).map((row) => row.id),
+      );
+      for (const j of fanout.jobs) assert.equal((await waitJob(base, j.id)).status, "SUCCEEDED");
+      const derived = (await api(path)).outputs.filter(
+        (out) => out.generationSnapshot.skuSource?.outputId === anchor.id,
+      );
+      assert.equal(derived.length, 2);
+      assert.equal(new Set(derived.map((o) => o.generationSnapshot.skuSource.runId)).size, 1);
+      const versionForm = new FormData();
+      const versionParameters = {
+        ...parameters,
+        sourceKind: "OUTPUT",
+        sourceSkuId: mixed.skus[0].id,
+        sourceId: anchor.id,
+        requestId: randomUUID(),
+        previousJobId: fanout.jobs[0].id,
+      };
+      for (const [key, value] of Object.entries(versionParameters)) versionForm.set(key, value);
+      const versionMask = await sharp(await patch(50, 50, 60, 60))
+        .resize(anchor.width, anchor.height, { fit: "fill" })
+        .png()
+        .toBuffer();
+      versionForm.set("editMask", new Blob([versionMask], { type: "image/png" }), "version.png");
+      const versionResponse = await fetch(base + mixedPath + "/skus/" + mixed.skus[1].id + "/edit", {
+        method: "POST",
+        body: versionForm,
+      });
+      const versionEdit = await versionResponse.json();
+      assert.equal(versionResponse.status, 202, JSON.stringify(versionEdit));
+      assert.equal((await waitJob(base, versionEdit.job.id)).status, "SUCCEEDED");
+      const editedVersion = (await api(path)).outputs.find((out) => out.jobId === versionEdit.job.id);
+      assert.equal(editedVersion.generationSnapshot.skuSource.outputId, anchor.id);
+      assert.equal(editedVersion.generationSnapshot.skuId, mixed.skus[1].id);
+      console.log("SKU mixed submissions, multiple targets and edit from version verified");
       const uncertain = await api(path + "/sku-batches", {
         category,
         sceneDescription: "sku-fixture: timeout",

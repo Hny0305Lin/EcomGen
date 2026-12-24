@@ -1,10 +1,12 @@
+import { prepareSkuPlan, finishSkuImage, skuRequestSize } from "./sku-imaging.js";
+import type { SkuDerivation } from "@ecomgen/core";
 import { createHash } from "node:crypto";
 import type { JobRecord } from "@ecomgen/core";
 import { EXTERNAL_REQUEST_STARTED } from "@ecomgen/core";
 import { DEFAULT_DRESS_FORM_COLOR_MATCH_PROP, DRESS_FORM_ASPECT_RATIO, DRESS_FORM_COLOR_MATCH_VIEW, dressFormColorMatchProp, dressFormShotFromAssetType, fixedShotFromAssetType, seriesImageInputLimit, imageModelInputLimit, isSeedream55Model, resolveOpenAiImageSize, supportsOpenAiImageOutputFormat, supportsOpenAiImageQuality, updateDressFormColorMatchTitle } from "@ecomgen/contracts";
 import type { ImageAspectRatio, ImageResolution } from "@ecomgen/contracts";
 import { dressFormGenerationDirection, dressFormShotNotes, getTemplate, updateDressFormColorMatchPrompt } from "@ecomgen/ecom-skill";
-import { highInputFidelityForOpenAiImageModel } from "@ecomgen/providers";
+import { imageEditCapabilitiesFor, highInputFidelityForOpenAiImageModel } from "@ecomgen/providers";
 import { assertPixelProtectedInputs, selectGenerationAssets, withGenerationAssetRoles, assignImageHandles } from "./visual-assets.js";
 import { extensionForMime, generationKeyFor, outputDerivatives } from "./context.js";
 import { openAiImageRequestParams, normalizeOutputFormat, outputFormatFromSnapshot, qualityFromSnapshot, resolutionFromSnapshot } from "./image-params.js";
@@ -27,14 +29,16 @@ export async function executeGeneration(ctx: WorkerContext, job: JobRecord, sign
   const fixedShot = fixedShotFromAssetType(item.assetType);
   const skuBatch = typeof job.input.skuBatchId === "string" ? repository.getSkuBatch(job.input.skuBatchId) : undefined;
   const sku = skuBatch?.skus.find((row) => row.id === job.input.skuId);
+  const derivation = job.input.skuDerivation as SkuDerivation | undefined;
   const skuScene = item.assetType === "sku-scene";
-  if (skuScene || job.input.skuBatchId != null || job.input.skuId != null) {
+  if (skuScene || job.input.skuBatchId != null || job.input.skuId != null || derivation) {
+    if ((job.input.action === "TEMPLATE" || job.input.action === "LOCAL") && derivation?.source.kind !== job.input.action) throw new Error("SKU 派生任务缺少来源");
     if (!skuScene || !skuBatch || !sku || skuBatch.projectId !== project.id || sku.jobId !== job.id ||
         sku.id !== item.id || sku.storyboardItemId !== item.id || item.mode !== "CREATIVE" ||
         skuBatch.preflight.modelId !== model.id || skuBatch.preflight.providerId !== provider.id ||
         skuBatch.preflight.imageApiKind !== model.imageApiKind || skuBatch.preflight.limit !== seriesImageInputLimit(model) ||
         job.input.generationBatchId !== skuBatch.id || job.input.imageResolution !== skuBatch.imageResolution ||
-        job.input.imageAspectRatio !== skuBatch.imageAspectRatio || job.input.candidateIndex !== 1 ||
+        job.input.imageAspectRatio !== (item.imageAspectRatio ?? skuBatch.imageAspectRatio) || job.input.candidateIndex !== 1 ||
         (job.input.revision != null && job.input.revision !== "retry")) {
       throw new Error("SKU 行、执行条目或生图模型与授权不匹配，请重新预检");
     }
@@ -54,8 +58,9 @@ export async function executeGeneration(ctx: WorkerContext, job: JobRecord, sign
   const referencedIds = item.referencedAssets;
   function authorizedAssets() {
     if (!sku || !skuBatch) throw new Error("SKU 授权不存在");
-    const ids = [...sku.assetIds, ...skuBatch.sceneReferenceAssetIds];
-    if (!sku.assetIds.length || ids.length !== referencedIds.length || ids.length > skuBatch.preflight.limit) {
+    if(derivation?.source.kind==="LOCAL") return [];
+    const ids = [...sku.assetIds, ...(derivation ? [] : skuBatch.sceneReferenceAssetIds)];
+    if (!sku.assetIds.length || ids.length !== referencedIds.length || ids.length + (derivation ? 1 : 0) > skuBatch.preflight.limit) {
       throw new Error("SKU 输入数量与授权不匹配或已超出模型上限");
     }
     return ids.map((id, index) => {
@@ -87,7 +92,8 @@ export async function executeGeneration(ctx: WorkerContext, job: JobRecord, sign
   const effectiveAspectRatio = aspectRatio === "AUTO" ? defaultAspectRatio ?? aspectRatio : aspectRatio;
   const quality = qualityFromSnapshot(job.input.quality);
   const outputFormat = outputFormatFromSnapshot(job.input.outputFormat);
-  const size = resolveOpenAiImageSize(model.id, resolution, effectiveAspectRatio, fallbackDefaultSize);
+  const defaultSize = resolveOpenAiImageSize(model.id, resolution, effectiveAspectRatio, fallbackDefaultSize);
+  const size = skuScene ? skuRequestSize(model.id, resolution, effectiveAspectRatio, defaultSize) : defaultSize;
   // 快照只记录实际下发值：参数进入请求体前先按模型能力门控，请求与溯源引用同一份结果。
   const openAiQuality = supportsOpenAiImageQuality(model.id) ? quality ?? "high" : undefined;
   const openAiOutputFormat = supportsOpenAiImageOutputFormat(model.id) ? outputFormat : undefined;
@@ -103,7 +109,7 @@ export async function executeGeneration(ctx: WorkerContext, job: JobRecord, sign
   const shotPrompt = dressFormShot
     ? [dressFormShotNotes(prompt), dressFormGenerationDirection(dressFormShot, project.promptLanguage, colorMatchProp)].join("\n\n")
     : prompt;
-  const compiledPrompt = withGenerationAssetRoles(shotPrompt, generationInputs, skuScene ? undefined : assignImageHandles(projectAssets), !skuScene && isSeedream55Model(model.id));
+  const standardPrompt = withGenerationAssetRoles(shotPrompt, generationInputs, skuScene ? undefined : assignImageHandles(projectAssets), !skuScene && isSeedream55Model(model.id));
   const existingOutput = repository.getOutputByGenerationKey(generationKey);
   if (existingOutput) {
     repository.updateStoryboardItem(item.id, { status: "GENERATED" });
@@ -111,9 +117,9 @@ export async function executeGeneration(ctx: WorkerContext, job: JobRecord, sign
     await events.publish(project.id, "output.created", { output: existingOutput });
     return;
   }
-  repository.updateStoryboardItem(item.id, { status: "GENERATING", compiledPrompt });
+  repository.updateStoryboardItem(item.id, { status: "GENERATING" });
   await updateJob(job, { progress: 30 });
-  const images = await Promise.all(generationInputs.map(async (asset) => {
+  const originals = await Promise.all(generationInputs.map(async (asset) => {
     const data = await storage.read(asset.storagePath);
     if (skuScene && createHash("sha256").update(data).digest("hex") !== asset.hash) {
       throw new Error("SKU 素材文件与预检内容不一致，请重新上传");
@@ -121,21 +127,29 @@ export async function executeGeneration(ctx: WorkerContext, job: JobRecord, sign
     return { data, filename: asset.originalName, mimeType: asset.mimeType };
   }));
   throwIfCancelled(job);
+  const plan = skuBatch && sku && derivation ? await prepareSkuPlan(ctx,job,skuBatch,sku,derivation,originals,
+    model.imageApiKind === "openai_images" && Boolean(imageEditCapabilitiesFor(model)?.supportsMaskEdit),signal) : undefined;
+  const images=plan?.images ?? originals;
+  const compiledPrompt=(plan?.prompt ?? standardPrompt)+(skuScene && effectiveAspectRatio!=="AUTO" ? "\nOutput canvas aspect ratio: "+effectiveAspectRatio+". Preserve product proportions." : "");
+  repository.updateStoryboardItem(item.id,{compiledPrompt});
+  throwIfCancelled(job);
   const generator = imageGeneratorFor(provider, model);
   await updateJob(job, { providerTaskId: EXTERNAL_REQUEST_STARTED });
-  const inputFidelity = model.imageApiKind === "openai_images" && generationInputs.some((asset) => asset.role === "PRODUCT_TRUTH")
+  const inputFidelity = model.imageApiKind === "openai_images" && (plan || generationInputs.some((asset) => asset.role === "PRODUCT_TRUTH"))
     ? highInputFidelityForOpenAiImageModel(model.id)
     : undefined;
   const result = await generator.generate(model.imageApiKind === "gemini"
     ? { model: model.id, prompt: compiledPrompt, imageAspectRatio: effectiveAspectRatio, imageResolution: resolution, images: images.length ? images : undefined, idempotencyKey: generationKey, signal }
-    : { model: model.id, prompt: compiledPrompt, ...openAiImageRequestParams(model.id, resolution, effectiveAspectRatio, fallbackDefaultSize, { quality: openAiQuality, outputFormat: openAiOutputFormat }), images: images.length ? images : undefined, inputFidelity, idempotencyKey: generationKey, ...(skuScene ? { disableTransientRetry: true } : {}), signal });
+    : { model: model.id, prompt: compiledPrompt, ...openAiImageRequestParams(model.id, resolution, effectiveAspectRatio, fallbackDefaultSize, { quality: openAiQuality, outputFormat: openAiOutputFormat }), size, ...(plan?.mask?{mask:plan.mask}:{}), images: images.length ? images : undefined, inputFidelity, idempotencyKey: generationKey, ...(skuScene ? { disableTransientRetry: true } : {}), signal });
   throwIfCancelled(job);
   await updateJob(job, { progress: 80, providerTaskId: skuScene ? EXTERNAL_REQUEST_STARTED : result.providerTaskId ?? EXTERNAL_REQUEST_STARTED });
   // 渠道没兑现 output_format 时本地转码兜底，保证落盘格式与用户选择一致。
-  const normalized = await normalizeOutputFormat(result.image, openAiOutputFormat, result.mimeType);
+  const finished=skuScene ? await finishSkuImage(result.image,effectiveAspectRatio,plan) : undefined;
+  const normalized = finished ?? await normalizeOutputFormat(result.image, openAiOutputFormat, result.mimeType);
   const stored = await storage.putOutput(project.id, normalized.image, extensionForMime(normalized.mimeType), generationKey);
   throwIfCancelled(job);
-  const { width, height } = await outputDerivatives(storage, stored.hash, normalized.image);
+  const measured = await outputDerivatives(storage, stored.hash, normalized.image);
+  const { width, height } = finished ?? measured;
   const output = repository.createOutput({
     projectId: project.id,
     storyboardItemId: item.id,
@@ -146,11 +160,17 @@ export async function executeGeneration(ctx: WorkerContext, job: JobRecord, sign
       inputAssets: generationInputs.map(({ id, originalName, role, hash }) => ({ id, name: originalName, role, hash })),
       galleryShot: { title: colorMatchProp ? updateDressFormColorMatchTitle(item.displayName) : item.displayName, assetType: item.assetType, shotRole: item.shotRole }, galleryModel,
       ...(colorMatchProp ? { dressFormColorMatchProp: colorMatchProp.id } : {}),
+      ...(finished ? {skuProcessing:finished.processing} : {}),
+      ...(derivation ? {skuSource:derivation.source} : {}),
       ...(skuScene && inputFidelity ? { inputFidelity } : {}),
       ...(skuBatch && sku ? { skuBatchId: skuBatch.id, skuId: sku.id, skuCode: sku.skuCode,
         skuName: sku.name, skuVariant: sku.variant, skuScene: { category: skuBatch.category, composition: skuBatch.composition,
-          description: skuBatch.sceneDescription, referenceIds: skuBatch.sceneReferenceAssetIds } } : {}),
+          description: derivation ? derivation.source.message ?? "版本模板" : skuBatch.sceneDescription, referenceIds: derivation ? [] : skuBatch.sceneReferenceAssetIds } } : {}),
       ...(openAiQuality ? { quality: openAiQuality } : {}), ...(openAiOutputFormat ? { outputFormat: openAiOutputFormat } : {}), ...(revision ? { revision } : {}) },
+    ...(derivation?.source.kind === "LOCAL" && derivation.source.outputId ? {
+      parentOutputId: derivation.source.outputId,
+      rootOutputId: repository.getOutput(derivation.source.outputId)?.rootOutputId ?? derivation.source.outputId,
+    } : {}),
     storagePath: stored.path,
     hash: stored.hash,
     width,

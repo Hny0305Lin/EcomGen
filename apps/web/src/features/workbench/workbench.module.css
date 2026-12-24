@@ -4229,6 +4229,9 @@ span.editLayersChipName {
 .skuCard .skuError, .skuError { color: var(--danger, #c2413b); }
 .skuResult { display: grid; grid-template-columns: 112px minmax(0,1fr); gap: 16px; padding-top: 14px; border-top: 1px solid var(--line-1); }
 .skuCard summary { margin: 10px 0; cursor: pointer; color: var(--accent); font-size: 13px; }
+.skuResult .skuActions { margin-top: 8px; }
+.skuResult .skuActions button { white-space: normal; height: auto; min-height: 24px; max-width: 100%; }
+.skuResult .skuActions button span { overflow-wrap: anywhere; }
 .skuResult pre { white-space: pre-wrap; font-size: 12px; line-height: 1.6; color: var(--text-2); }
 @media (max-width: 1000px) {
   .skuFields { grid-template-columns: 24px minmax(0,1fr) minmax(0,1.5fr) auto; }
