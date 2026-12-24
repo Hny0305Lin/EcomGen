@@ -22,7 +22,7 @@ export type Output = components["schemas"]["Output"];
 export type SkuBatch = components["schemas"]["SkuBatch"];
 // GENERATE 任务由 API 按 storyboard item 逐个创建，仓储记录直接序列化出 storyboardItemId
 // （契约 Job schema 未声明该字段）；前端用它把失败任务关联回分镜展示
-export type Job = components["schemas"]["Job"] & { storyboardItemId?: string | null };
+export type Job = components["schemas"]["Job"] & { storyboardItemId?: string | null; input?: Record<string, unknown>; error?: Record<string, unknown> | null };
 export type CreateProjectInput = components["schemas"]["CreateProjectInput"];
 export type UpdateProjectInput = components["schemas"]["UpdateProjectInput"];
 export interface PlanningConfigSnapshot {
@@ -255,6 +255,7 @@ export function adaptJob(raw: unknown): Job | null {
     storyboardItemId: asString(raw.storyboardItemId) ?? null,
     skuBatchId: asString(raw.skuBatchId),
     referenceSeries: raw.referenceSeries === true,
+    input: isRecord(raw.input) ? raw.input : undefined,
     createdAt,
     updatedAt: asString(raw.updatedAt),
     requestFingerprint: asString(raw.requestFingerprint) ?? null,

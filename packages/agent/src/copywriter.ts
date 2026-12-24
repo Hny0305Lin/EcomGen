@@ -3,7 +3,7 @@ import type { CopywritingTarget, PlatformTarget, TargetMarket } from "@ecomgen/c
 import { createAgent, type ReasoningModel } from "./runtime.js";
 import { parseJsonResponse } from "./json-response.js";
 import { latestAssistantText, requiredText } from "./model-reply.js";
-import { COPYWRITING_DESCRIPTION_SCHEMA, COPYWRITING_INSTRUCTION_SCHEMA } from "./structured-output.js";
+import { COPYWRITING_DESCRIPTION_SCHEMA, COPYWRITING_INSTRUCTION_SCHEMA, COPYWRITING_SKU_BATCH_SCHEMA } from "./structured-output.js";
 
 export interface CopywritingInput {
   target: CopywritingTarget;
@@ -17,6 +17,10 @@ export interface CopywritingInput {
   platformTargets: PlatformTarget[];
   targetMarket: TargetMarket | null;
   copyLanguage: string | null;
+  userInstruction?: string;
+  skuCategory?: string;
+  skuComposition?: string;
+  skuRows?: Array<{ name: string; variant: string }>;
   // 素材只以 handle（P1/R1）进入模型上下文，避免数据库 ID 泄漏进提示词。
   assets: Array<{ handle: string; role: string; name: string; mimeType: string }>;
   referenceImages: ImageContent[];
@@ -42,11 +46,12 @@ Critical rules:
 // 重试由 boundedAgentStream 注入。
 /** 使用 Pi Agent 将项目事实和带角色的视觉输入转换为可编辑文案。 */
 export async function writeCopywriting(input: CopywritingInput): Promise<CopywritingResult> {
-  const outputSchema = input.target === "PRODUCT_DESCRIPTION" ? COPYWRITING_DESCRIPTION_SCHEMA : COPYWRITING_INSTRUCTION_SCHEMA;
+  const outputSchema = input.target === "PRODUCT_DESCRIPTION" ? COPYWRITING_DESCRIPTION_SCHEMA : input.target === "SKU_BATCH" ? COPYWRITING_SKU_BATCH_SCHEMA : input.target === "XIAOHONGSHU" ? { name: "xiaohongshu_copy", schema: { type: "object", additionalProperties: false, required: ["title", "body", "tags"], properties: { title: { type: "string", minLength: 4, maxLength: 20 }, body: { type: "string", minLength: 20, maxLength: 900 }, tags: { type: "array", minItems: 3, maxItems: 8, items: { type: "string", minLength: 2, maxLength: 30 } } } } } : COPYWRITING_INSTRUCTION_SCHEMA;
   const agent = createAgent({ workflow: "COPYWRITE", model: input.model, apiKey: input.apiKey, systemPrompt: SYSTEM_PROMPT, tools: [], outputSchema });
   const schema = input.target === "PRODUCT_DESCRIPTION"
     ? '{"productName":string,"coreSellingPoints":string[],"suitableAudience":string,"expectedScenarios":string}'
-    : '{"content":string}';
+    : input.target === "SKU_BATCH" ? '{"rows":[{"name":string,"variant":string}],"sceneDescription":string}'
+      : input.target === "XIAOHONGSHU" ? '{"title":string,"body":string,"tags":string[]}' : '{"content":string}';
   const payload = {
     target: input.target,
     projectName: input.projectName,
@@ -57,10 +62,20 @@ export async function writeCopywriting(input: CopywritingInput): Promise<Copywri
     platformTargets: input.platformTargets,
     targetMarket: input.targetMarket,
     copyLanguage: input.copyLanguage,
+    skuCategory: input.skuCategory,
+    skuComposition: input.skuComposition,
+    skuRows: input.skuRows,
     visualAttachments: input.assets.map((asset, index) => ({ attachmentIndex: index + 1, ...asset })),
   };
+  const task = input.target === "XIAOHONGSHU"
+    ? "Write original Chinese Xiaohongshu editorial copy using only verified SKU facts. Avoid body-shape claims, invented reviews, copied phrases, identities and brands. Return a 4-20 character editable title, practical 20-900 character body and 3-8 relevant editable hashtags. Mention AI illustration for synthetic models. Never describe reference clothing as the SKU."
+    : input.target === "SKU_BATCH"
+      ? "Fill the current multi-SKU form. Return exactly the same number of rows and keep their order. For each row, provide a concise product name and a visible variant such as color, style or size when supported by the supplied product evidence. Leave variant empty when no visible distinction is supported. Also write a concise shared scene description covering background, lighting, props, placement, camera and exclusions. Adapt the scene to the current SKU category and composition mode. Never invent product specifications."
+    : input.target === "PLANNING_INSTRUCTION"
+      ? "Write a concise directly usable visual scene instruction focused on background, lighting, props, placement, camera and exclusions. Keep the product identity and verified facts unchanged, and do not invent product specifications."
+      : "Write copy for this project.";
   await agent.prompt(
-    `Write copy for this project. Return ${schema}.\n${JSON.stringify(payload)}`,
+    task + (input.userInstruction?.trim() ? "\nCurrent form context and focus:\n" + input.userInstruction.trim() : "") + " Return " + schema + ".\n" + JSON.stringify(payload),
     input.model.input.includes("image") ? input.referenceImages : undefined,
   );
   if (agent.state.errorMessage) throw new Error(`Copywriting model request failed: ${agent.state.errorMessage}`);
@@ -72,7 +87,7 @@ export async function writeCopywriting(input: CopywritingInput): Promise<Copywri
     // 重试并留出安全余量；仍超限则按失败处理，不静默截断文案。
     if (!(error instanceof Error) || !error.message.startsWith("Copywriting model returned content longer than")) throw error;
     // 压缩目标比硬护栏再留一档余量（500/3800），避免重试结果贴着上限再次超限。
-    const limit = input.target === "PRODUCT_DESCRIPTION" ? 500 : 3800;
+    const limit = input.target === "PRODUCT_DESCRIPTION" ? 500 : input.target === "XIAOHONGSHU" ? 1200 : 3800;
     await agent.prompt(
       `Your previous result is too long. Rewrite it with the same JSON schema and the same facts, shortening every field so the final formatted content stays within ${limit} characters. Return only the JSON.`,
     );
@@ -104,6 +119,25 @@ export function validateCopywriting(target: CopywritingTarget, value: unknown): 
       `期望场景：${requiredText(record.expectedScenarios, "expectedScenarios", "Copywriting")}`,
     ].join("\n");
     return { target, content: checkedLength(content, PRODUCT_DESCRIPTION_LIMIT) };
+  }
+  if (target === "XIAOHONGSHU") {
+    const title = requiredText(record.title, "title", "Copywriting");
+    const body = requiredText(record.body, "body", "Copywriting");
+    if (Array.from(title).length > 20 || Array.from(title).length < 4) throw new Error("Copywriting model returned a Xiaohongshu title outside 4-20 characters");
+    if (!Array.isArray(record.tags) || record.tags.length < 3 || record.tags.length > 8) throw new Error("Copywriting model returned invalid Xiaohongshu tags");
+    const tags = record.tags.map((tag) => requiredText(tag, "tags", "Copywriting").replace(/^#/, ""));
+    return { target, content: JSON.stringify({ title, body, tags }) };
+  }
+  if (target === "SKU_BATCH") {
+    if (!Array.isArray(record.rows) || record.rows.length === 0 || record.rows.length > 100) throw new Error("Copywriting model returned invalid SKU rows");
+    const rows = record.rows.map((row) => {
+      if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error("Copywriting model returned an invalid SKU row");
+      const item = row as Record<string, unknown>;
+      const variant = item.variant === undefined || item.variant === null ? "" : requiredText(item.variant, "variant", "Copywriting");
+      return { name: requiredText(item.name, "name", "Copywriting"), variant };
+    });
+    const sceneDescription = typeof record.sceneDescription === "string" ? checkedLength(record.sceneDescription, 4000) : "";
+    return { target, content: JSON.stringify({ rows, sceneDescription }) };
   }
   return { target, content: checkedLength(requiredText(record.content, "content", "Copywriting"), 4000) };
 }

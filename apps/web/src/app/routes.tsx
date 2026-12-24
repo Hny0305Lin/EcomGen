@@ -13,6 +13,9 @@ const WorkbenchPage = lazy(() =>
 const LibraryPage = lazy(() =>
   import("../features/library/LibraryPage").then((module) => ({ default: module.LibraryPage })),
 );
+const SocialGuidePage = lazy(() =>
+  import("../features/workbench/SocialGuidePage").then((module) => ({ default: module.SocialGuidePage })),
+);
 const SuiteForgePage = lazy(() =>
   import("../features/suite-forge/SuiteForgePage").then((module) => ({ default: module.SuiteForgePage })),
 );
@@ -65,6 +68,14 @@ export const router = createBrowserRouter([
     element: (
       <Suspense fallback={<RouteFallback />}>
         <LibraryPage />
+      </Suspense>
+    ),
+  },
+  {
+    path: "/help/xiaohongshu",
+    element: (
+      <Suspense fallback={<RouteFallback />}>
+        <SocialGuidePage />
       </Suspense>
     ),
   },

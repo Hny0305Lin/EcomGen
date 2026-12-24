@@ -28,6 +28,44 @@ function renderWorkbench(view = "setup") {
 }
 
 describe("工作台 · 配置", () => {
+  it("SKU 批次支持 AI 一键填写空白 SKU 与共同场景", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post(BASE + "/projects/:id/copywriting-jobs", async ({ request }) => {
+        expect(await request.json()).toMatchObject({ target: "SKU_BATCH", skuCategory: "通用" });
+        return HttpResponse.json({
+          id: "sku-scene-copywrite", projectId: PROJECT_ID, storyboardItemId: null, type: "COPYWRITE", status: "QUEUED", progress: 0,
+          retryable: true, requestFingerprint: "sku-scene-copywrite", providerId: PROVIDER_ID, modelId: "gpt-4o", estimatedCost: null,
+          actualCost: null, cancelRequested: false, error: null, createdAt: "2026-08-01T00:00:00.000Z", updatedAt: "2026-08-01T00:00:00.000Z",
+        }, { status: 202 });
+      }),
+      http.get(BASE + "/jobs/:jobId", ({ params }) => HttpResponse.json({
+        id: params.jobId as string, projectId: PROJECT_ID, storyboardItemId: null, type: "COPYWRITE", status: "SUCCEEDED", progress: 100,
+        retryable: true, requestFingerprint: "sku-scene-copywrite", providerId: PROVIDER_ID, modelId: "gpt-4o", estimatedCost: null,
+        actualCost: null, cancelRequested: false, error: null, createdAt: "2026-08-01T00:00:00.000Z", updatedAt: "2026-08-01T00:00:01.000Z",
+      })),
+      http.get(BASE + "/copywriting-jobs/:jobId/result", () => HttpResponse.json({
+        jobId: "sku-scene-copywrite", projectId: PROJECT_ID, target: "SKU_BATCH",
+        content: JSON.stringify({ rows: [{ name: "桌面支架", variant: "黑色" }], sceneDescription: "米白色桌面，左侧柔和窗光，商品居中展示，背景简洁，保留商品全部可见细节，不出现文字和其他品牌。" }),
+        createdAt: "2026-08-01T00:00:01.000Z",
+      })),
+    );
+    renderWorkbench("setup&sku=new");
+    await screen.findByRole("button", { name: "添加 SKU" });
+    const category = screen.getByLabelText("类目预设");
+    await user.click(category);
+    await user.click(await screen.findByText("通用", {
+      selector: ".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content",
+    }));
+    const button = await screen.findByRole("button", { name: "AI 一键填写" });
+    await user.click(button);
+    await waitFor(() => expect(screen.getByLabelText("第1行商品名称")).toHaveValue("桌面支架"));
+    expect(screen.getByPlaceholderText("颜色、款式等变体")).toHaveValue("黑色");
+    await waitFor(() => expect(screen.getByLabelText("共同场景描述")).toHaveValue(
+      "米白色桌面，左侧柔和窗光，商品居中展示，背景简洁，保留商品全部可见细节，不出现文字和其他品牌。",
+    ));
+  });
+
   it("SKU 留空自动编号，填充只补下方空白名称，各行图片和试样选择保持对应", async () => {
     const user = userEvent.setup();
     let payload: unknown;
@@ -37,6 +75,13 @@ describe("工作台 · 配置", () => {
     }));
     renderWorkbench("setup&sku=new");
     const add = await screen.findByRole("button", { name: "添加 SKU" });
+    const category = screen.getByLabelText("类目预设");
+    await user.click(category);
+    const general = await screen.findByText("通用", {
+      selector: ".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content",
+    });
+    await user.click(general);
+    expect(screen.getByText("请核对商品材质、外形、标识、连接件等可见细节，并补充主体关键部位的特写，避免遗漏。")).toBeVisible();
     await user.click(add);
     await user.click(add);
     fireEvent.change(screen.getByLabelText("第1行商品名称"), { target: { value: "编织挂绳" } });
@@ -60,7 +105,7 @@ describe("工作台 · 配置", () => {
     fireEvent.change(screen.getByLabelText("共同场景描述"), { target: { value: "浅色桌面" } });
     await user.click(screen.getByRole("button", { name: "预检素材与费用" }));
     await waitFor(() => expect(payload).toMatchObject({
-      previewSkuCode: "SKU-02", sceneDescription: "浅色桌面",
+      category: "GENERAL", previewSkuCode: "SKU-02", sceneDescription: "浅色桌面",
       skus: [
         { name: "编织挂绳", assetIds: [ASSET_ID] },
         { name: "皮革挂绳", skuCode: "SKU-01", assetIds: [ASSET_ID] },
@@ -413,3 +458,17 @@ describe("工作台 · 左栏收缩", () => {
     expect(screen.queryByLabelText("项目名称")).not.toBeInTheDocument();
   });
 });
+
+  it("小红书图文入口自动填充并显示各输入框 AI 帮写入口", async () => {
+    localStorage.clear();
+    renderWorkbench("setup&xiaohongshu=1&autofill=1");
+
+    expect(await screen.findByRole("heading", { name: "小红书图文" })).toBeInTheDocument();
+    expect(await screen.findByRole("status")).toHaveTextContent("已自动帮您填写");
+    expect(screen.getByLabelText("图文计划与大纲叙述")).toHaveValue(expect.stringContaining("无线耳机"));
+    expect(screen.getByRole("button", { name: "AI 帮写图文计划" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "AI 帮写标题" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "AI 帮写正文" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "AI 帮写 Tag" })).toBeInTheDocument();
+    expect(screen.getByText("镜前全身")).toBeInTheDocument();
+  });

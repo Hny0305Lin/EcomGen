@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
-import { adaptAsset, type UserAssetKind } from "../adapters/projectDetail";
+import { adaptAsset, type AssetRole, type UserAssetKind } from "../adapters/projectDetail";
 import { api, unwrap } from "../client";
 import { ApiError } from "../errors";
 import { qk } from "../queryKeys";
@@ -56,6 +56,19 @@ export function useDeleteAsset() {
     onSuccess: (_result, { projectId }) => {
       void queryClient.invalidateQueries({ queryKey: qk.project(projectId) });
     },
+  });
+}
+
+export function useUpdateAssetRole(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ assetId, role }: { assetId: string; role: AssetRole }) => {
+      const raw = await unwrap(api.PATCH("/assets/{assetId}", { params: { path: { assetId } }, body: { role } }));
+      const asset = adaptAsset(raw);
+      if (!asset) throw new ApiError({ code: "UNKNOWN", message: "素材用途更新响应无法解析", status: 0 });
+      return asset;
+    },
+    onSuccess: () => { void queryClient.invalidateQueries({ queryKey: qk.project(projectId) }); },
   });
 }
 

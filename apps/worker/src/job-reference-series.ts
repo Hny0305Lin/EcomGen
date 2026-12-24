@@ -81,9 +81,12 @@ export async function executeReferenceSeries(ctx: WorkerContext, job: JobRecord)
     const provider = ctx.providerFor(job.providerId);
     const model = provider.models.find((entry) => entry.id === job.modelId);
     if (!model) throw new Error("系列规划使用的推理模型已被移除");
-    const allowed = SERIES_SHOTS.filter((shot) => snapshot.shotIds.includes(shot.id));
-    const sources = snapshot.sources.filter((source) => !snapshot.genericModel || (source.role !== "MODEL" && source.role !== "TRY_ON"));
-    const assets = sources.map((source) => snapshot.assets.find((asset) => asset.id === source.assetId)!);
+    const requestedDefinitions = snapshot.socialCard
+      ? snapshot.shotIds.map((id) => SERIES_SHOTS.find((shot) => shot.id === id)).filter((shot): shot is (typeof SERIES_SHOTS)[number] => Boolean(shot))
+      : SERIES_SHOTS.filter((shot) => snapshot.shotIds.includes(shot.id));
+    const sources = snapshot.sources.filter((source) => source.role !== "COPY" && (!snapshot.genericModel || (source.role !== "MODEL" && source.role !== "TRY_ON")));
+    const planningSources = snapshot.socialCard ? sources.filter((source) => source.role === "PRODUCT" || source.role === "FRONT" || source.role === "BACK" || source.role === "DETAIL") : sources;
+    const assets = planningSources.map((source) => snapshot.assets.find((asset) => asset.id === source.assetId)!);
     const images = model.supportsVision ? await visionImageContents(assets) : undefined;
     throwIfCancelled(job);
     await updateJob(job, { progress: 30, providerTaskId: EXTERNAL_REQUEST_STARTED });
@@ -97,16 +100,18 @@ export async function executeReferenceSeries(ctx: WorkerContext, job: JobRecord)
       verifiedFacts: project.verifiedFacts,
       prohibitedClaims: project.prohibitedClaims,
       brandGuidelines: project.brandGuidelines,
-      choices: allowed,
-      sources: sources.map((source, index) => ({ role: source.role, name: assets[index]!.originalName })),
+      choices: requestedDefinitions,
+      sources: planningSources.map((source, index) => ({ role: source.role, name: assets[index]!.originalName })),
       images,
     });
     throwIfCancelled(job);
-    const drafted = allowed.flatMap((definition) => {
-      const planned = direction.shots.find((entry) => entry.id === definition.id);
-      if (!planned) return [];
-      const { warnings, ...routing } = seriesShotInputs(snapshot, definition, snapshot.inputLimit);
-      const series: SeriesShot = { ...routing, planJobId: job.id, shotId: definition.id, intent: definition.intent, execution: "GENERATE", background: direction.background, contentChannel: definition.content === true };
+    const definitions = snapshot.socialCard
+      ? requestedDefinitions
+      : direction.shots.map(({ id }) => requestedDefinitions.find((shot) => shot.id === id)).filter((shot): shot is (typeof SERIES_SHOTS)[number] => Boolean(shot));
+    const drafted = definitions.flatMap((definition) => {
+      const planned = direction.shots.find((entry) => entry.id === definition.id) ?? { id: definition.id, prompt: definition.intent, ratio: definition.ratio };
+      const { warnings, ...routing } = seriesShotInputs({ ...snapshot, sources: snapshot.socialCard ? snapshot.sources.filter((source) => source.role !== "COPY") : snapshot.sources }, definition, snapshot.inputLimit);
+      const series: SeriesShot = { ...routing, planJobId: job.id, shotId: definition.id, intent: definition.intent, execution: "GENERATE", background: snapshot.socialCard ? ({ CHALK: "#FAF7F0", SLATE: "#EFF1F3", BERRY: "#F8EEF0", MOSS: "#EEF2EA" } as const)[snapshot.socialCard.theme] : direction.background, contentChannel: definition.content === true || Boolean(snapshot.socialCard) };
       const riskFlags = [...warnings];
       if (direction.conflict) riskFlags.push("规划检测到参考款式冲突。此镜以同款商品图为准，其他素材只用于指定参考用途。");
       if (!model.supportsVision) riskFlags.push("规划模型无法检查参考款式冲突，请对照商品图复核。");
@@ -124,12 +129,12 @@ export async function executeReferenceSeries(ctx: WorkerContext, job: JobRecord)
       return [{
         assetType: definition.template, displayName: definition.label, shotRole: definition.role, templateVariant: null, candidateCount: 1,
         imageProviderId: project.imageProviderId, imageModelId: project.imageModelId, imageResolution: project.imageResolution,
-        imageAspectRatio: planned.ratio ?? (project.imageAspectRatio === "AUTO" ? definition.ratio : project.imageAspectRatio),
+        imageAspectRatio: snapshot.socialCard ? "3:4" : planned.ratio ?? (project.imageAspectRatio === "AUTO" ? definition.ratio : project.imageAspectRatio),
         referencedAssets: series.inputs.map((entry) => entry.assetId), mode: "CREATIVE" as const,
         status: snapshot.autoGenerate ? "CONFIRMED" as const : "DRAFT" as const,
         promptInstruction,
         compiledPrompt: !series.blocked ? seriesPrompt(promptInstruction, series, project.promptLanguage === "ENGLISH") : null, factClaims: series.annotations.map((entry) => entry.label).filter((label) => project.verifiedFacts.includes(label)), riskFlags, series,
-        sortOrder: SERIES_SHOTS.indexOf(definition),
+        sortOrder: snapshot.socialCard ? snapshot.shotIds.indexOf(definition.id) : SERIES_SHOTS.indexOf(definition),
       }];
     });
     items = repository.writeTransaction(() => {

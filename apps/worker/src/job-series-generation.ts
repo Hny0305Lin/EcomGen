@@ -4,7 +4,7 @@ import { EXTERNAL_REQUEST_STARTED, type AssetRecord, type JobRecord, type Projec
 import { highInputFidelityForOpenAiImageModel } from "@ecomgen/providers";
 import { generationKeyFor, outputDerivatives, type WorkerContext } from "./context.js";
 import { openAiImageRequestParams, resolutionFromSnapshot } from "./image-params.js";
-import { markSeriesIllustration, renderSeriesSource, seriesPrompt } from "./series-image.js";
+import { markSeriesIllustration, renderSeriesSource, renderSocialCard, seriesPrompt } from "./series-image.js";
 
 /** 按已授权镜头快照生成一张图，原像素镜头和 AI 示意共用输出、批次和导出契约。 */
 export async function executeSeriesGeneration(ctx: WorkerContext, job: JobRecord, signal: AbortSignal): Promise<void> {
@@ -14,7 +14,7 @@ export async function executeSeriesGeneration(ctx: WorkerContext, job: JobRecord
   const shot = job.input.series as SeriesShot;
   if (!item?.series || item.projectId !== job.projectId || shot.planJobId !== item.series.planJobId || shot.blocked) throw new Error(shot.blocked ?? "分镜与授权批次不匹配");
   const plan = repository.getJob(shot.planJobId);
-  const planInput = plan?.input.referenceSeries as { project: ProjectRecord; assets: AssetRecord[]; modelId?: string; modelIdentity?: { name: string } } | undefined;
+  const planInput = plan?.input.referenceSeries as { project: ProjectRecord; assets: AssetRecord[]; modelId?: string; modelIdentity?: { name: string }; socialCard?: { system: "EDITORIAL" | "SWISS"; theme: "CHALK" | "SLATE" | "BERRY" | "MOSS"; pageCount: number; shotIds?: string[] } } | undefined;
   if (!planInput) throw new Error("找不到系列图的原始输入快照");
   const key = generationKeyFor(job.id, 1);
   const existing = repository.getOutputByGenerationKey(key);
@@ -40,6 +40,8 @@ export async function executeSeriesGeneration(ctx: WorkerContext, job: JobRecord
     : repository.resolveModelByReferenceHashes(modelInputs.map(({ assetId }) => hashes[assetId]!));
   const resolution = resolutionFromSnapshot(job.input.imageResolution);
   const aspectRatio = (job.input.imageAspectRatio ?? item.imageAspectRatio) as ImageAspectRatio;
+  const social = planInput.socialCard;
+  const socialIndex = social ? Math.max(1, (social.shotIds ?? []).indexOf(shot.shotId) + 1) : item.sortOrder + 1;
   const finalPrompt = String(job.input.finalPrompt ?? "").trim();
   const compiledPrompt = shot.execution === "GENERATE" ? seriesPrompt(finalPrompt, shot, planInput.project.promptLanguage === "ENGLISH") : finalPrompt;
   throwIfCancelled(job);
@@ -62,7 +64,13 @@ export async function executeSeriesGeneration(ctx: WorkerContext, job: JobRecord
       : { model: model.id, prompt: compiledPrompt, ...params, images, inputFidelity: highInputFidelityForOpenAiImageModel(model.id), idempotencyKey: key, disableTransientRetry: true, signal });
     requestedSize = model.imageApiKind === "gemini" ? `${resolution} ${aspectRatio}` : params.size ?? "";
     // Provider 已返回，若后处理失败仍保留请求状态提示，避免用户把失败误作未计费。
-    image = await markSeriesIllustration(result.image, aspectRatio, shot.background);
+    image = social
+      ? result.image
+      : await markSeriesIllustration(result.image, aspectRatio, shot.background);
+  }
+  if (social) {
+    const title = shot.shotId === "cover" ? "浅色系秋冬穿搭｜镜前这样拍更利落" : item.displayName;
+    image = await renderSocialCard(image, shot.background, title, socialIndex, social.pageCount, shot.execution === "GENERATE", social.system, shot.shotId);
   }
   throwIfCancelled(job);
   const stored = await storage.putOutput(item.projectId, image, "png", key);
@@ -75,7 +83,7 @@ export async function executeSeriesGeneration(ctx: WorkerContext, job: JobRecord
       generationBatchId: shot.planJobId, generationKey: key, hash: stored.hash, storagePath: stored.path, width, height,
       generationSnapshot: { providerId: shot.execution === "GENERATE" ? job.providerId ?? undefined : undefined,
         modelId: shot.execution === "GENERATE" ? job.modelId ?? undefined : undefined, resolution, aspectRatio,
-        size: requestedSize || `${width}x${height}`, candidateIndex: 1, compiledPrompt, series: shot, assetHashes: hashes,
+        size: social ? "1080x1440" : requestedSize || `${width}x${height}`, candidateIndex: 1, compiledPrompt, series: shot, assetHashes: hashes,
         inputAssets: shot.inputs.map(({ assetId, role }) => ({ id: assetId, role, hash: hashes[assetId]!, name: planInput.assets.find((asset) => asset.id === assetId)!.originalName })),
         galleryShot: { title: item.displayName, assetType: item.assetType, shotRole: item.shotRole }, galleryModel,
         revision: typeof job.input.revision === "string" ? job.input.revision : undefined },

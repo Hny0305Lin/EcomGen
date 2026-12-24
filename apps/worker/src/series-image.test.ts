@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import sharp from "sharp";
 import type { SeriesShot } from "@ecomgen/contracts";
-import { seriesPrompt } from "./series-image.js";
+import { seriesPrompt, renderSocialCard } from "./series-image.js";
 
 function shot(shotId: string, inputs: SeriesShot["inputs"] = []): SeriesShot {
   return {
@@ -45,5 +46,16 @@ describe("seriesPrompt", () => {
 
     expect(prompt).toContain("领口包边、袖口松紧");
     expect(prompt).toContain("不要添加材质、尺码、质量或购买承诺");
+  });
+});
+
+describe("social card rendering", () => {
+  it("renders the AI demonstration marker on a 1080×1440 sheet", async () => {
+    const source = await sharp({ create: { width: 800, height: 1200, channels: 3, background: "#c3a5aa" } }).png().toBuffer();
+    const rendered = await renderSocialCard(source, "#FAF7F0", "镜前穿搭示意", 1, 5, true);
+    const { width, height } = await sharp(rendered).metadata();
+    expect(width).toBe(1080);
+    expect(height).toBe(1440);
+    expect(await sharp(rendered).png().toBuffer()).toEqual(rendered);
   });
 });

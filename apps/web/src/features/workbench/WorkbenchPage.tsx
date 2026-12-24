@@ -12,6 +12,7 @@ import { errorText } from "../../lib/errorText";
 import { loadFixedShotIds } from "../../lib/fixedShotSelection";
 import { loadSidebarCollapsed, saveSidebarCollapsed } from "../../lib/panelState";
 import { ResultsWorkspace } from "./ResultsWorkspace";
+import { SocialStudio } from "./SocialStudio";
 import { SkuBatchPanel } from "./SkuBatchPanel";
 import { AssetsStage } from "./AssetsStage";
 import { SetupPanel } from "./SetupPanel";
@@ -118,6 +119,7 @@ export function WorkbenchPage() {
         center={<div className={styles.skuNav}>
           <StageBar current={sku ? undefined : view} completed={done} onChange={setView} />
           <Button size="small" type={sku ? "primary" : "default"} onClick={() => openSku("latest")}>SKU 图裂变</Button>
+          <Button size="small" type={searchParams.get("xiaohongshu") === "1" ? "primary" : "default"} onClick={() => void navigate(`/projects/${detail.id}?view=setup&xiaohongshu=1&autofill=1`, { replace: true })}>小红书图文</Button>
         </div>}
         settingsOpen={settingsOpen}
         onSettingsOpenChange={setSettingsOpen}
@@ -142,7 +144,9 @@ export function WorkbenchPage() {
           )}
         </aside>
         <main className={styles.preview}>
-          {view === "setup" && sku ? (
+          {searchParams.get("xiaohongshu") === "1" ? (
+            <SocialStudio detail={detail} />
+          ) : view === "setup" && sku ? (
             <SkuBatchPanel key={detail.id} detail={detail} selected={sku} onSelect={openSku} />
           ) : view === "setup" ? (
             <div className={styles.setupPreview}>

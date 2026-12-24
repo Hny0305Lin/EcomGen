@@ -2,7 +2,7 @@ import { Type, type Static } from "@sinclair/typebox";
 import { ImageAspectRatio, ImageResolution } from "./enums.js";
 import { schemaRef } from "./ref.js";
 
-export const SkuBatchCategory = Type.Union([Type.Literal("PHONE"), Type.Literal("APPAREL")], {
+export const SkuBatchCategory = Type.Union([Type.Literal("GENERAL"), Type.Literal("PHONE"), Type.Literal("APPAREL")], {
   $id: "#/components/schemas/SkuBatchCategory",
 });
 export type SkuBatchCategory = Static<typeof SkuBatchCategory>;

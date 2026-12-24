@@ -130,8 +130,10 @@ function prompt(batch: SkuBatch, sku: SkuBatchSku): string {
     "Use only the attached PRODUCT TRUTH images for product identity. Keep the exact color and visible construction. Do not import any product, logo, text, social account, comment, review or marketing claim from scene references. Reference roles are limited to the indicated environment, props, lighting, style or layout.",
     batch.category === "PHONE"
       ? "Preserve the phone or accessory silhouette, camera and lens layout, screen, buttons, ports, markings, attachment points and included parts. Keep strap routing, weave, knots and clasps exactly as shown. Do not depict invisible specifications."
-      : "Preserve garment color, print, silhouette, neckline, sleeves, straps, lace, fasteners, seams and hem. Do not infer fabric properties, unseen structure or fit claims. Only adults, fully clothed, non-sexual commercial presentation. Never use minors." +
-        (preserve ? " Keep the original display method and drape." : " Use flat lay unless a dress form or an adult model is requested."),
+      : batch.category === "APPAREL"
+        ? "Preserve garment color, print, silhouette, neckline, sleeves, straps, lace, fasteners, seams and hem. Do not infer fabric properties, unseen structure or fit claims. Only adults, fully clothed, non-sexual commercial presentation. Never use minors." +
+          (preserve ? " Keep the original display method and drape." : " Use flat lay unless a dress form or an adult model is requested.")
+        : "Preserve the product's exact visible color, silhouette, markings, construction and included parts. Do not infer invisible specifications or add unsupported details.",
     "Shared scene: " + (batch.sceneDescription || "Use the supplied scene references."),
     preserve
       ? skuSubjectInstruction(sku.name) + "\n" +

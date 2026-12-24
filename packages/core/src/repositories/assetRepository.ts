@@ -28,6 +28,13 @@ export class AssetRepository {
     return record;
   }
 
+  public updateAssetRole(id: string, role: AssetRole): AssetRecord | undefined {
+    const current = this.getAsset(id);
+    if (!current) return undefined;
+    this.db.prepare("UPDATE assets SET role=? WHERE id=?").run(role, id);
+    return { ...current, role };
+  }
+
   /** 先查后删：返回被删记录供 API 删除存储文件；不存在返回 undefined。 */
   public deleteAsset(id: string): AssetRecord | undefined {
     const row = this.db.prepare("SELECT * FROM assets WHERE id=?").get(id);

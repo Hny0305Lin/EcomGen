@@ -59,12 +59,36 @@ export async function markSeriesIllustration(input: Buffer, ratio: ImageAspectRa
     .composite([{ input: image, top: 0, left: 0 }, { input: label, top: height - band, left: 0 }]).png().toBuffer();
 }
 
+/** 生成小红书图文页。模型只负责图像，字样、来源标识和版式由本地固定主题叠加。
+ * @param input Provider 图像或真实同款原始照片
+ * @param title 已编辑的页面标题
+ * @param index 当前页序
+ */
+export async function renderSocialCard(input: Buffer, background: string, title: string, index: number, total: number, illustration: boolean, system: "EDITORIAL" | "SWISS" = "EDITORIAL", shotId = "content"): Promise<Buffer> {
+  const width = 1080;
+  const height = 1440;
+  const photoTop = system === "EDITORIAL" ? 208 : 198;
+  const photoBottom = shotId === "cover" ? 1240 : 1260;
+  const safe = escapeSvg(title.slice(0, 24));
+  const photo = await sharp(input).rotate().resize(width - 116, photoBottom - photoTop, { fit: "inside", withoutEnlargement: false, background }).png().toBuffer({ resolveWithObject: true });
+  const left = Math.round((width - photo.info.width) / 2);
+  const top = photoTop + Math.round((photoBottom - photoTop - photo.info.height) / 2);
+  const label = illustration ? "AI 示意 · 案例演示" : "EcomGen 图文示例";
+  const accent = system === "SWISS" ? "#315d93" : "#9b5a2e";
+  const swiss = system === "SWISS";
+  const topLine = swiss ? `<rect x="58" y="89" width="964" height="3" fill="${accent}"/><text x="58" y="153" fill="#111827" font-family="Arial, Microsoft YaHei, sans-serif" font-size="40" font-weight="700">${safe}</text>` : `<rect x="58" y="104" width="4" height="52" fill="${accent}"/><text x="78" y="145" fill="#182230" font-family="Georgia, Microsoft YaHei, serif" font-size="39" font-weight="500">${safe}</text>`;
+  const footer = swiss ? `<rect x="58" y="1300" width="964" height="2" fill="${accent}"/><text x="58" y="1340" fill="#344054" font-family="Arial, Microsoft YaHei, sans-serif" font-size="22" font-weight="600">${label}</text><text x="1022" y="1380" text-anchor="end" fill="#344054" font-family="Arial,sans-serif" font-size="19" font-weight="700">${String(index).padStart(2, "0")} / ${String(total).padStart(2, "0")} · 3:4</text>` : `<text x="58" y="1320" fill="#667085" font-family="Microsoft YaHei, sans-serif" font-size="22">${label}</text><text x="1020" y="1380" text-anchor="end" fill="#667085" font-family="Arial,sans-serif" font-size="19">${String(index).padStart(2, "0")} / ${String(total).padStart(2, "0")}  ·  3:4</text>`;
+  const svgCard = svg(width, height, `<rect width="100%" height="100%" fill="${background}"/><text x="58" y="70" fill="#667085" font-family="Arial, Microsoft YaHei, sans-serif" font-size="22" letter-spacing="3">E C O M G E N   /   REDNOTE</text>${topLine}${footer}`);
+  return sharp({ create: { width, height, channels: 3, background } }).composite([{ input: photo.data, left, top }, { input: svgCard }]).png().toBuffer();
+}
+
 export function seriesPrompt(prompt: string, shot: SeriesShot, english: boolean): string {
   const roles = {
     PRODUCT: "actual same-SKU product", FRONT: "actual same-SKU front", BACK: "actual same-SKU back", DETAIL: "actual same-SKU detail",
     TRY_ON: "same-SKU try-on and authorized adult model identity", MODEL: "authorized adult model identity only; ignore clothing",
     POSE: "pose only; ignore identity and clothing", STYLE: "lighting, atmosphere and palette only; ignore product, clothing, identity and text",
     LAYOUT: "layout and framing only; ignore product, clothing, identity and text",
+    COPY: "copywriting tone only; do not use as product, identity, or visual evidence",
   } as const;
   const modeled = SERIES_SHOTS.find((definition) => definition.id === shot.shotId)?.model === true;
   const humanPhotography = modeled

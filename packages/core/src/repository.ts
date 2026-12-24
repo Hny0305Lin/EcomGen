@@ -266,6 +266,7 @@ export class EcomRepository {
   public listAssets(projectId: string): AssetRecord[] { return this.assets.listAssets(projectId); }
   public getAsset(id: string): AssetRecord | undefined { return this.assets.getAsset(id); }
   public createAsset(input: Parameters<AssetRepository["createAsset"]>[0]): AssetRecord { return this.assets.createAsset(input); }
+  public updateAssetRole(id: string, role: AssetRecord["role"]): AssetRecord | undefined { return this.assets.updateAssetRole(id, role); }
   public deleteAsset(id: string): AssetRecord | undefined { return this.assets.deleteAsset(id); }
   public createSkuBatch(input: Parameters<SkuBatchRepository["create"]>[0]): SkuBatchRecord { return this.skuBatches.create(input); }
   public getSkuBatch(id: string): SkuBatchRecord | undefined { return this.skuBatches.get(id); }

@@ -52,7 +52,15 @@ export async function executeCopywriting(ctx: WorkerContext, job: JobRecord): Pr
   const assets = selectVisionAssets(repository.listAssets(project.id));
   if (!assets.some((asset) => asset.role === "PRODUCT_TRUTH")) throw new Error("AI copywriting requires at least one product image");
   const target = job.input.target;
-  if (target !== "PRODUCT_DESCRIPTION" && target !== "PLANNING_INSTRUCTION") throw new Error("Copywriting job has an invalid target");
+  const userInstruction = typeof job.input.userInstruction === "string" ? job.input.userInstruction : undefined;
+  const skuCategory = typeof job.input.skuCategory === "string" ? job.input.skuCategory : undefined;
+  const skuComposition = typeof job.input.skuComposition === "string" ? job.input.skuComposition : undefined;
+  const skuRows = Array.isArray(job.input.skuRows)
+    ? job.input.skuRows.filter((row): row is { name: string; variant: string } =>
+      Boolean(row) && typeof row === "object" && typeof (row as Record<string, unknown>).name === "string" && typeof (row as Record<string, unknown>).variant === "string",
+    )
+    : undefined;
+  if (target !== "PRODUCT_DESCRIPTION" && target !== "PLANNING_INSTRUCTION" && target !== "SKU_BATCH" && target !== "XIAOHONGSHU") throw new Error("Copywriting job has an invalid target");
   await updateJob(job, { progress: 25 });
   const visualAttachments = await visionImageContents(assets);
   const imageHandles = assignImageHandles(assets);
@@ -68,6 +76,10 @@ export async function executeCopywriting(ctx: WorkerContext, job: JobRecord): Pr
     platformTargets: project.platformTargets,
     targetMarket: project.targetMarket,
     copyLanguage: project.copyLanguage,
+    userInstruction,
+    skuCategory,
+    skuComposition,
+    skuRows,
     assets: assets.map((asset) => ({ handle: imageHandle(imageHandles, asset.id), role: asset.role, name: asset.originalName, mimeType: asset.mimeType })),
     referenceImages: visualAttachments,
   });

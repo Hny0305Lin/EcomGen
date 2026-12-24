@@ -775,6 +775,7 @@ export function SetupPanel({
       </Section>
 
       <Section title="出图类型" icon={<Layers3 size={14} strokeWidth={1.75} aria-hidden />}>
+        <Button block size="small" onClick={() => { const next = new URLSearchParams(window.location.search); next.set("xiaohongshu", "1"); next.set("autofill", "1"); window.history.pushState(null, "", window.location.pathname + "?" + next); window.dispatchEvent(new PopStateEvent("popstate")); }}>小红书图文 · 3:4 / 5 页</Button>
         <div className={styles.kindToggle} role="group" aria-label="规划方式">
           <button type="button" data-active={selectionMode === "AI"} disabled={fixedShotIds.length > 0} onClick={() => setSelectionMode("AI")}>
             AI 智能规划

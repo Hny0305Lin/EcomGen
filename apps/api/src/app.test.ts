@@ -216,6 +216,17 @@ describe("多 SKU 统一场景", () => {
     expect(item.promptInstruction).not.toContain("皮革挂绳");
   });
 
+  it("通用类目使用适用于各类商品的可见特征约束", async () => {
+    const { create, post, first } = await setup();
+    const { batch } = (await create({ category: "GENERAL", skus: [{ name: "桌面支架", assetIds: [first.id] }] })).json();
+    expect(batch.category).toBe("GENERAL");
+    const result = await post("sku-batches/" + batch.id + "/confirm", { action: "DIRECT", authorizeCharges: true, imageCount: 1 });
+    expect(result.statusCode).toBe(202);
+    expect(repository.getStoryboardItem(batch.skus[0].id)?.promptInstruction).toContain(
+      "Preserve the product's exact visible color, silhouette, markings, construction and included parts.",
+    );
+  });
+
   it("单图模型逐行阻断超限素材，不能截断或绕过授权", async () => {
     const { project, create, post } = await setup(1);
     const { batch } = (await create()).json();
@@ -257,6 +268,16 @@ describe("多 SKU 统一场景", () => {
 });
 
 describe("asset library", () => {
+  it("updates a project asset role and rejects changes beyond the role-specific capacity", async () => {
+    const project = seedProject("asset-role");
+    const asset = await seedSourceAsset(repository, project.id, await samplePng(), "STYLE_REFERENCE");
+    const update = await app.inject({ method: "PATCH", url: `/api/v1/assets/${asset.id}`, payload: { role: "LAYOUT_REFERENCE" } });
+    expect(update.statusCode).toBe(200);
+    expect(update.json<{ role: string }>().role).toBe("LAYOUT_REFERENCE");
+    expect(repository.getAsset(asset.id)?.role).toBe("LAYOUT_REFERENCE");
+    expect((await app.inject({ method: "PATCH", url: `/api/v1/assets/${asset.id}`, payload: {} })).statusCode).toBe(400);
+  });
+
   it("从资产库复制图片到目标项目：新记录、独立文件，库列表按 hash 去重并映射来源", async () => {
     const sourceProject = seedProject("source");
     const targetProject = seedProject("target");
@@ -1303,6 +1324,23 @@ describe("POST /api/v1/projects/:projectId/export-jobs 长图指纹", () => {
 });
 
 describe("POST /api/v1/projects/:projectId/planning-jobs 规划指纹", () => {
+  it("preserves the user-edited social card page order in the persisted request snapshot", async () => {
+    const provider = saveProvider();
+    const project = makeProject(provider.id, { name: "social-order" });
+    const product = await seedSourceAsset(repository, project.id, await samplePng());
+    const submitted = await app.inject({ method: "POST", url: `/api/v1/projects/${project.id}/planning-jobs`, payload: {
+      userInstruction: "小红书案例演示",
+      referenceSeries: { sources: [{ assetId: product.id, role: "PRODUCT" }], evidence: [], autoGenerate: true, genericModel: true, family: "APPAREL", shotIds: ["cover", "full", "half"], socialCard: { system: "EDITORIAL", theme: "CHALK", pageCount: 3 } },
+    } });
+    expect(submitted.statusCode).toBe(202);
+    expect(repository.getJob(submitted.json<{ id: string }>().id)?.input.referenceSeries).toMatchObject({ shotIds: ["cover", "full", "half"] });
+    const invalid = await app.inject({ method: "POST", url: `/api/v1/projects/${project.id}/planning-jobs`, payload: {
+      userInstruction: "页数不一致",
+      referenceSeries: { sources: [{ assetId: product.id, role: "PRODUCT" }], evidence: [], autoGenerate: true, genericModel: true, family: "APPAREL", shotIds: ["cover", "full", "half"], socialCard: { system: "EDITORIAL", theme: "CHALK", pageCount: 4 } },
+    } });
+    expect(invalid.statusCode).toBe(400);
+  });
+
   it("接受合法固定分镜 ID 并将完整选择写入规划任务", async () => {
     const provider = saveProvider();
     const project = makeProject(provider.id, { name: "fixed-shot-planning" });

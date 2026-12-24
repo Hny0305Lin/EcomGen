@@ -1917,7 +1917,7 @@ export interface components {
             error: string | null;
         };
         /** @enum {string} */
-        SkuBatchCategory: "PHONE" | "APPAREL";
+        SkuBatchCategory: "GENERAL" | "PHONE" | "APPAREL";
         /** @enum {string} */
         SkuBatchComposition: "PRESERVE_COMPOSITION" | "RECOMPOSE_SCENE";
         /** @enum {string} */
@@ -1959,8 +1959,15 @@ export interface components {
                 /** Format: uuid */
                 assetId: string;
                 /** @enum {string} */
-                role: "PRODUCT" | "FRONT" | "BACK" | "DETAIL" | "TRY_ON" | "MODEL" | "POSE" | "STYLE" | "LAYOUT";
+                role: "PRODUCT" | "FRONT" | "BACK" | "DETAIL" | "TRY_ON" | "MODEL" | "POSE" | "STYLE" | "LAYOUT" | "COPY";
             }[];
+            socialCard?: {
+                /** @enum {string} */
+                system: "EDITORIAL" | "SWISS";
+                /** @enum {string} */
+                theme: "CHALK" | "SLATE" | "BERRY" | "MOSS";
+                pageCount: number;
+            };
             /**
              * Format: uuid
              * @description 选用模特库身份档案；需同时提供该模特当前选定的定妆照作为 MODEL 素材。
@@ -1999,7 +2006,7 @@ export interface components {
                 /** Format: uuid */
                 assetId: string;
                 /** @enum {string} */
-                role: "PRODUCT" | "FRONT" | "BACK" | "DETAIL" | "TRY_ON" | "MODEL" | "POSE" | "STYLE" | "LAYOUT";
+                role: "PRODUCT" | "FRONT" | "BACK" | "DETAIL" | "TRY_ON" | "MODEL" | "POSE" | "STYLE" | "LAYOUT" | "COPY";
             }[];
             annotations: {
                 /** Format: uuid */
@@ -2104,7 +2111,7 @@ export interface components {
         /** @enum {string} */
         PlanningMode: "AI" | "MANUAL";
         /** @enum {string} */
-        CopywritingTarget: "PRODUCT_DESCRIPTION" | "PLANNING_INSTRUCTION" | "LISTING";
+        CopywritingTarget: "PRODUCT_DESCRIPTION" | "PLANNING_INSTRUCTION" | "SKU_BATCH" | "XIAOHONGSHU" | "LISTING";
         /** @enum {string} */
         JobType: "PLAN" | "COPYWRITE" | "GENERATE" | "EXPORT" | "EDIT_PLAN" | "EDIT_GENERATE" | "LAYER_PLAN" | "LAYER_EXPORT" | "SUITE_FORGE" | "MODEL_CAST" | "PATTERN_EXTRACT" | "PATTERN_FORGE" | "PATTERN_DERIVE" | "PATTERN_VARIANT" | "PATTERN_TILE_CHECK" | "PRINT_PACK" | "PATTERN_DRAFT_GENERATE" | "PATTERN_DRAFT_EDIT" | "PATTERN_DRAFT_CUTOUT" | "PATTERN_DRAFT_PROCESS";
         /** @enum {string} */
@@ -2205,6 +2212,14 @@ export interface components {
             target: components["schemas"]["CopywritingTarget"];
             /** @description Unique key for an intentional copywriting run. */
             regenerationKey: string;
+            /** @description 当前表单的补充要求；仅影响本次 AI 草稿，不会自动保存到项目。 */
+            userInstruction?: string;
+            skuCategory?: string;
+            skuComposition?: string;
+            skuRows?: {
+                name: string;
+                variant: string;
+            }[];
         };
         CreateExportJobInput: {
             /** @description 数组顺序即长图拼接顺序（用户可在导出时调整）；缺省时按分镜顺序拼接。 */
@@ -2507,6 +2522,10 @@ export interface components {
             webResearchAvailable: boolean;
         };
         Job: {
+            input?: {
+                [key: string]: unknown;
+            };
+            storyboardItemId?: string | null;
             /** Format: uuid */
             skuBatchId?: string;
             referenceSeries?: boolean;

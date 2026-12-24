@@ -29,12 +29,15 @@ export function prepareReferenceSeries(ctx: ApiContext, project: ProjectRecord, 
   const assetsById = new Map(ctx.repository.listAssets(project.id).map((asset) => [asset.id, asset]));
   const roles = new Map(input.sources.map((source) => [source.assetId, source.role]));
   const productCount = input.sources.filter((source) => isSeriesTruth(source.role)).length;
-  if (roles.size !== input.sources.length || productCount === 0 || (input.sources.length === 6 && productCount !== 1)) {
-    throw new ApiError(400, "VALIDATION_ERROR", "请选择 3–5 张不同素材，其中至少一张为同款商品图。也可选择一张商品图加五张参考图");
+  if (roles.size !== input.sources.length || productCount === 0 || (!input.socialCard && input.sources.length < 3) || (input.sources.length === 6 && productCount !== 1)) {
+    throw new ApiError(400, "VALIDATION_ERROR", "请提供同款商品图和不同参考素材，最多可选择六张图");
   }
   const assets = input.sources.map((source) => {
     const asset = assetsById.get(source.assetId);
-    if (!asset?.mimeType.startsWith("image/") || (asset.role === "PRODUCT_TRUTH") !== isSeriesTruth(source.role)) {
+    const socialReference = Boolean(input.socialCard) && !isSeriesTruth(source.role);
+    const compatible = socialReference ? asset?.role === (source.role === "LAYOUT" ? "LAYOUT_REFERENCE" : "STYLE_REFERENCE")
+      : isSeriesTruth(source.role) ? asset?.role === "PRODUCT_TRUTH" : asset?.role !== "PRODUCT_TRUTH";
+    if (!asset?.mimeType.startsWith("image/") || !compatible) {
       throw new ApiError(400, "VALIDATION_ERROR", "素材必须归属当前项目，且商品真值与参考图的项目分类必须匹配");
     }
     return asset satisfies AssetRecord;
@@ -60,13 +63,23 @@ export function prepareReferenceSeries(ctx: ApiContext, project: ProjectRecord, 
       throw new ApiError(400, "VALIDATION_ERROR", "引线和细节必须指向实际同款商品照片");
     }
   }
+  const socialCard = input.socialCard;
+  if (socialCard && ((socialCard.system === "EDITORIAL" && socialCard.theme !== "CHALK" && socialCard.theme !== "BERRY") || (socialCard.system === "SWISS" && socialCard.theme !== "SLATE" && socialCard.theme !== "MOSS"))) {
+    throw new ApiError(400, "VALIDATION_ERROR", "所选主题必须属于当前视觉系统");
+  }
+  if (socialCard && input.shotIds.length !== socialCard.pageCount) {
+    throw new ApiError(400, "VALIDATION_ERROR", "小红书图文页数必须与已编辑大纲的页面数量一致");
+  }
+  const selectedShots = input.shotIds;
   const allowed = new Set(SERIES_SHOTS.filter((shot) => input.family === "APPAREL" || !shot.model || shot.id === "cover").map((shot) => shot.id));
-  if (input.shotIds.some((id) => !allowed.has(id))) throw new ApiError(400, "VALIDATION_ERROR", "包含当前类目不支持的镜头");
+  if (socialCard && input.family !== "APPAREL") throw new ApiError(400, "VALIDATION_ERROR", "小红书镜前穿搭需在项目中选择服饰类");
+  if (selectedShots.some((id) => !allowed.has(id))) throw new ApiError(400, "VALIDATION_ERROR", "包含当前类目不支持的镜头");
   verifyModel(ctx.repository, project.reasoningProviderId, project.reasoningModelId, "reasoning");
   verifyModel(ctx.repository, project.imageProviderId, project.imageModelId, "image");
   const imageModel = ctx.repository.getProvider(project.imageProviderId!)!.models.find((entry) => entry.id === project.imageModelId)!;
   const snapshot = {
     ...input,
+    shotIds: selectedShots,
     evidence: validateSeriesEvidence(input.evidence, project),
     inputLimit: seriesImageInputLimit(imageModel),
     ...(modelIdentity ? { modelIdentity } : {}),

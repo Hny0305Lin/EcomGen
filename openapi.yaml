@@ -2821,6 +2821,7 @@ components:
     SkuBatchCategory:
       type: string
       enum:
+        - GENERAL
         - PHONE
         - APPAREL
     SkuBatchComposition:
@@ -2947,7 +2948,7 @@ components:
         - shotIds
       properties:
         sources:
-          minItems: 3
+          minItems: 1
           maxItems: 6
           type: array
           items:
@@ -2971,6 +2972,30 @@ components:
                   - POSE
                   - STYLE
                   - LAYOUT
+                  - COPY
+        socialCard:
+          type: object
+          required:
+            - system
+            - theme
+            - pageCount
+          properties:
+            system:
+              type: string
+              enum:
+                - EDITORIAL
+                - SWISS
+            theme:
+              type: string
+              enum:
+                - CHALK
+                - SLATE
+                - BERRY
+                - MOSS
+            pageCount:
+              minimum: 3
+              maximum: 9
+              type: integer
         modelId:
           format: uuid
           description: 选用模特库身份档案；需同时提供该模特当前选定的定妆照作为 MODEL 素材。
@@ -3095,6 +3120,7 @@ components:
                   - POSE
                   - STYLE
                   - LAYOUT
+                  - COPY
         annotations:
           maxItems: 2
           type: array
@@ -3453,6 +3479,8 @@ components:
       enum:
         - PRODUCT_DESCRIPTION
         - PLANNING_INSTRUCTION
+        - SKU_BATCH
+        - XIAOHONGSHU
         - LISTING
     JobType:
       type: string
@@ -3773,6 +3801,31 @@ components:
           description: Unique key for an intentional copywriting run.
           minLength: 1
           type: string
+        userInstruction:
+          maxLength: 4000
+          description: 当前表单的补充要求；仅影响本次 AI 草稿，不会自动保存到项目。
+          type: string
+        skuCategory:
+          maxLength: 80
+          type: string
+        skuComposition:
+          maxLength: 80
+          type: string
+        skuRows:
+          maxItems: 100
+          type: array
+          items:
+            type: object
+            required:
+              - name
+              - variant
+            properties:
+              name:
+                maxLength: 160
+                type: string
+              variant:
+                maxLength: 300
+                type: string
     CreateExportJobInput:
       type: object
       properties:
@@ -4525,6 +4578,15 @@ components:
         - retryable
         - createdAt
       properties:
+        input:
+          type: object
+          patternProperties:
+            ^(.*)$: {}
+        storyboardItemId:
+          anyOf:
+            - format: uuid
+              type: string
+            - type: "null"
         skuBatchId:
           format: uuid
           type: string

@@ -823,6 +823,8 @@ describe("EcomRepository", () => {
       candidatesPerType: 1
     });
     const asset = repository.createAsset({ projectId: project.id, role: "PRODUCT_TRUTH", storagePath: "assets/cup.png", hash: "hash", originalName: "cup.png", mimeType: "image/png", width: null, height: null });
+    expect(repository.updateAssetRole(asset.id, "LAYOUT_REFERENCE")?.role).toBe("LAYOUT_REFERENCE");
+    expect(repository.getAsset(asset.id)?.role).toBe("LAYOUT_REFERENCE");
     expect(repository.deleteAsset(asset.id)?.id).toBe(asset.id);
     expect(repository.getAsset(asset.id)).toBeUndefined();
     expect(repository.deleteAsset(asset.id)).toBeUndefined();

@@ -112,6 +112,7 @@ export function HomePage() {
               新建项目
             </Button>
           </div>
+          <Button type="link" onClick={() => items[0] && navigate('/projects/' + items[0].id + '?view=setup&xiaohongshu=1&autofill=1')}>打开当前项目的小红书图文工作台 →</Button>
         </motion.section>
 
         <motion.section className={styles.gallery} variants={fadeUp} aria-label="项目画廊">

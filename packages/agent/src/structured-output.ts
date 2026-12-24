@@ -79,6 +79,29 @@ export const COPYWRITING_INSTRUCTION_SCHEMA: StructuredOutputSchema = {
   },
 };
 
+export const COPYWRITING_SKU_BATCH_SCHEMA: StructuredOutputSchema = {
+  name: "ecomgen_sku_batch_draft",
+  schema: {
+    type: "object",
+    ...noAdditionalProperties,
+    properties: {
+      rows: {
+        type: "array",
+        minItems: 1,
+        maxItems: 100,
+        items: {
+          type: "object",
+          ...noAdditionalProperties,
+          properties: { name: { type: "string", minLength: 1, maxLength: 160 }, variant: { type: "string", maxLength: 300 } },
+          required: ["name", "variant"],
+        },
+      },
+      sceneDescription: { type: "string", maxLength: 4000 },
+    },
+    required: ["rows", "sceneDescription"],
+  },
+};
+
 /** 花型 Listing 文案的产出契约；字段与 contracts 的 ListingCopy 对齐，平台字数硬校验在 validateListingCopy。 */
 export const LISTING_COPY_SCHEMA: StructuredOutputSchema = {
   name: "ecomgen_listing_copy",

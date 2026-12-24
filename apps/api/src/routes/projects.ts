@@ -9,6 +9,7 @@ import {
   CreatePlanningJobInput,
   CreateProjectInput,
   UpdateProjectInput,
+  UpdateAssetInput,
   DEFAULT_CANDIDATES_PER_TYPE,
   DEFAULT_IMAGE_ASPECT_RATIO,
   DEFAULT_IMAGE_RESOLUTION,
@@ -249,6 +250,16 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
     await writeThumbnail(storage, hash, content);
     return repository.createAsset({ projectId, role, storagePath: stored.path, hash: stored.hash, originalName: data.filename, mimeType: data.mimetype, width: dimensions.width, height: dimensions.height });
   });
+  app.patch("/api/v1/assets/:assetId", async (request) => {
+    const id = parameter(request, "assetId");
+    const current = repository.getAsset(id);
+    if (!current) missing("asset", id);
+    const body = parseBody(UpdateAssetInput, request.body);
+    if (body.role === undefined && body.kind === undefined) throw new ApiError(400, "VALIDATION_ERROR", "role 或 kind 至少提供一个");
+    const role = body.role ?? (body.kind ? parseAssetRole(body.kind) : current.role);
+    if (role !== current.role) assertProjectAssetCapacity(repository, current.projectId, role);
+    return repository.updateAssetRole(id, role)!;
+  });
   // 先删文件再删行：行删了就找不到 storagePath；不级联分镜/输出/任务（契约 deleteAsset）
   app.delete("/api/v1/assets/:assetId", async (request, reply) => { const id = parameter(request, "assetId"); const asset = repository.getAsset(id); if (!asset) missing("asset", id); await storage.delete(asset.storagePath); repository.deleteAsset(id); return reply.code(204).send(); });
   // 资产库：assets/outputs/model_portraits/layer_exports 的全局只读视图，不复制文件、不落库；缩略图按内容 hash 共享。
@@ -415,8 +426,12 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
     verifyCopywritingModel(repository, project.reasoningProviderId, project.reasoningModelId);
     const body = parseBody(CreateCopywritingJobInput, request.body ?? {});
     const input = {
-      target: enumValue<CopywritingTarget>(body.target, ["PRODUCT_DESCRIPTION", "PLANNING_INSTRUCTION"], "target"),
+      target: enumValue<CopywritingTarget>(body.target, ["PRODUCT_DESCRIPTION", "PLANNING_INSTRUCTION", "SKU_BATCH", "XIAOHONGSHU"], "target"),
       regenerationKey: readText(body.regenerationKey, "regenerationKey"),
+      userInstruction: body.userInstruction?.trim() || undefined,
+      skuCategory: body.skuCategory?.trim() || undefined,
+      skuComposition: body.skuComposition?.trim() || undefined,
+      skuRows: body.skuRows,
     };
     const fingerprint = requestFingerprint({ type: "COPYWRITE", projectId, input, idempotencyKey: request.headers["idempotency-key"] ?? null });
     const existing = repository.findJobByFingerprint(projectId, fingerprint);

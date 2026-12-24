@@ -60,7 +60,7 @@ export const PlanningMode = Type.Enum({ AI: "AI", MANUAL: "MANUAL" }, { $id: "#/
 /** 套图来源：随仓库内置或由用户导入/目录投放。 */
 export const EcomSuiteOrigin = Type.Enum({ BUILTIN: "builtin", USER: "user" }, { $id: "#/components/schemas/EcomSuiteOrigin" });
 /** LISTING：面向跨境电商平台的 listing 文案包（标题/tags/描述/要点），由花型工坊发起，不绑定项目。 */
-export const CopywritingTarget = Type.Enum({ PRODUCT_DESCRIPTION: "PRODUCT_DESCRIPTION", PLANNING_INSTRUCTION: "PLANNING_INSTRUCTION", LISTING: "LISTING" }, { $id: "#/components/schemas/CopywritingTarget" });
+export const CopywritingTarget = Type.Enum({ PRODUCT_DESCRIPTION: "PRODUCT_DESCRIPTION", PLANNING_INSTRUCTION: "PLANNING_INSTRUCTION", SKU_BATCH: "SKU_BATCH", XIAOHONGSHU: "XIAOHONGSHU", LISTING: "LISTING" }, { $id: "#/components/schemas/CopywritingTarget" });
 export const JobType = Type.Enum({ PLAN: "PLAN", COPYWRITE: "COPYWRITE", GENERATE: "GENERATE", EXPORT: "EXPORT", EDIT_PLAN: "EDIT_PLAN", EDIT_GENERATE: "EDIT_GENERATE", LAYER_PLAN: "LAYER_PLAN", LAYER_EXPORT: "LAYER_EXPORT", SUITE_FORGE: "SUITE_FORGE", MODEL_CAST: "MODEL_CAST", PATTERN_EXTRACT: "PATTERN_EXTRACT", PATTERN_FORGE: "PATTERN_FORGE", PATTERN_DERIVE: "PATTERN_DERIVE", PATTERN_VARIANT: "PATTERN_VARIANT", PATTERN_TILE_CHECK: "PATTERN_TILE_CHECK", PRINT_PACK: "PRINT_PACK", PATTERN_DRAFT_GENERATE: "PATTERN_DRAFT_GENERATE", PATTERN_DRAFT_EDIT: "PATTERN_DRAFT_EDIT", PATTERN_DRAFT_CUTOUT: "PATTERN_DRAFT_CUTOUT", PATTERN_DRAFT_PROCESS: "PATTERN_DRAFT_PROCESS" }, { $id: "#/components/schemas/JobType" });
 export const JobStatus = Type.Enum({ QUEUED: "QUEUED", RUNNING: "RUNNING", SUCCEEDED: "SUCCEEDED", FAILED: "FAILED", CANCELLED: "CANCELLED" }, { $id: "#/components/schemas/JobStatus" });
 /** Provider 的唯一请求地址，联网搜索源有独立的地址配置。 */

@@ -175,4 +175,16 @@ describe("writeCopywriting", () => {
       "no core selling points",
     );
   });
+
+  it("校验 SKU 批量填写结果的行数、商品字段和共同场景", () => {
+    const value = validateCopywriting("SKU_BATCH", {
+      rows: [{ name: "桌面支架", variant: "黑色" }],
+      sceneDescription: "米白色桌面，柔和窗光。",
+    });
+    expect(JSON.parse(value.content)).toEqual({
+      rows: [{ name: "桌面支架", variant: "黑色" }],
+      sceneDescription: "米白色桌面，柔和窗光。",
+    });
+    expect(() => validateCopywriting("SKU_BATCH", { rows: [], sceneDescription: "场景" })).toThrow("invalid SKU rows");
+  });
 });

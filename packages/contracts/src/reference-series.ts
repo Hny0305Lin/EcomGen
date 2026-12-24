@@ -5,7 +5,7 @@ import { imageModelInputLimit } from "./image-model-params.js";
 export const SERIES_SOURCE_LABELS = {
   PRODUCT: "商品照（角度未标注）", FRONT: "同款正面", BACK: "同款背面", DETAIL: "同款细节",
   TRY_ON: "同款成人试穿 · 可参考模特", MODEL: "成人模特参考 · 已获授权", POSE: "姿态参考",
-  STYLE: "风格参考", LAYOUT: "版式参考",
+  STYLE: "风格参考", LAYOUT: "版式参考", COPY: "文案语气参考",
 } as const;
 
 const SourceRole = Type.Union(Object.keys(SERIES_SOURCE_LABELS).map((role) => Type.Literal(role as keyof typeof SERIES_SOURCE_LABELS)));
@@ -26,7 +26,8 @@ export type SeriesEvidence = Static<typeof Evidence>;
 const Annotations = Type.Array(Evidence, { maxItems: 2 });
 
 export const ReferenceSeriesInput = Type.Object({
-  sources: Type.Array(Source, { minItems: 3, maxItems: 6 }),
+  sources: Type.Array(Source, { minItems: 1, maxItems: 6 }),
+  socialCard: Type.Optional(Type.Object({ system: Type.Union([Type.Literal("EDITORIAL"), Type.Literal("SWISS")]), theme: Type.Union([Type.Literal("CHALK"), Type.Literal("SLATE"), Type.Literal("BERRY"), Type.Literal("MOSS")]), pageCount: Type.Integer({ minimum: 3, maximum: 9 }) })),
   modelId: Type.Optional(Type.String({ format: "uuid", description: "选用模特库身份档案；需同时提供该模特当前选定的定妆照作为 MODEL 素材。" })),
   evidence: Annotations,
   autoGenerate: Type.Boolean(),

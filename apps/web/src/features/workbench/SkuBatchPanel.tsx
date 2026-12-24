@@ -1,7 +1,7 @@
 import { App, Button, Image, Input, Select, Tag } from "antd";
-import { ArrowDownToLine, Plus, Trash2 } from "lucide-react";
+import { ArrowDownToLine, Plus, Trash2, WandSparkles } from "lucide-react";
 import { resolveSkuCodes, skuSubjectInstruction } from "@ecomgen/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   exportDownloadUrl,
@@ -11,6 +11,8 @@ import {
   type SkuBatch,
 } from "../../api/adapters/projectDetail";
 import { useUploadAsset } from "../../api/hooks/useAssets";
+import { useCopywritingResult, useCreateCopywritingJob } from "../../api/hooks/useCopywriting";
+import { useJob } from "../../api/hooks/useJobs";
 import { useCreateExportJob, useExport } from "../../api/hooks/useExport";
 import { api, unwrap } from "../../api/client";
 import type { components } from "../../api/schema";
@@ -18,6 +20,8 @@ import { qk } from "../../api/queryKeys";
 import { assetPreviewUrl, outputPreviewUrl, outputThumbnailUrl } from "../../lib/assetUrl";
 import { downloadOriginal, outputFileName } from "../../lib/downloadImage";
 import { errorText } from "../../lib/errorText";
+import { jobErrorText } from "../../lib/jobError";
+import { randomUuid } from "../../lib/randomUuid";
 import styles from "./workbench.module.css";
 
 type Row = { skuCode: string; name: string; variant: string; assetIds: string[] };
@@ -43,7 +47,11 @@ const roles: Record<string, string> = {
   STYLE_REFERENCE: "风格参考",
   LAYOUT_REFERENCE: "版式参考",
 };
-const category = { PHONE: "手机及配件", APPAREL: "服装" };
+const category: Record<SkuBatch["category"], string> = {
+  GENERAL: "通用",
+  PHONE: "手机及配件",
+  APPAREL: "服装",
+};
 const composition = { PRESERVE_COMPOSITION: "保持商品主体不变，只换场景", RECOMPOSE_SCENE: "按共同场景重新构图" };
 const charge = "供应商未提供单价，费用未知。每张单独请求，按供应商实际用量计费。";
 function options(values: Record<string, string>) {
@@ -90,12 +98,19 @@ function Editor({
 }) {
   const { notification } = App.useApp();
   const upload = useUploadAsset();
+  const createCopywriting = useCreateCopywritingJob(detail.id);
   const [uploading, setUploading] = useState(false);
-  const [kind, setKind] = useState<SkuBatch["category"]>(
-    initial?.category ?? (/服|衣/.test(detail.category ?? "") ? "APPAREL" : "PHONE"),
-  );
+  const [kind, setKind] = useState<SkuBatch["category"]>(() => {
+    if (initial) return initial.category;
+    const projectCategory = detail.category ?? "";
+    if (/服|衣/.test(projectCategory)) return "APPAREL";
+    if (/手机|配件|数码|电子|通讯/.test(projectCategory)) return "PHONE";
+    return "GENERAL";
+  });
   const [mode, setMode] = useState<SkuBatch["composition"]>(initial?.composition ?? "PRESERVE_COMPOSITION");
   const [scene, setScene] = useState(initial?.sceneDescription ?? "");
+  const [skuAiJobId, setSkuAiJobId] = useState<string>();
+  const handledSkuAiJobs = useRef(new Set<string>());
   const [refs, setRefs] = useState(initial?.sceneReferenceAssetIds ?? []);
   const [rows, setRows] = useState<Row[]>(
     () =>
@@ -107,6 +122,35 @@ function Editor({
     initial?.previewSkuId ? initial.skus.findIndex((s) => s.id === initial.previewSkuId) : initial ? -1 : 0,
   );
   const assets = detail.assets.filter((a) => a.mimeType.startsWith("image/") && roles[a.role]);
+  const skuAiJob = useJob(detail.id, skuAiJobId).data;
+  const skuAiResult = useCopywritingResult(skuAiJobId, skuAiJob?.status === "SUCCEEDED");
+  const skuAiActive = createCopywriting.isPending || skuAiJob?.status === "QUEUED" || skuAiJob?.status === "RUNNING";
+  const skuAiUnavailableReason = assets.some((asset) => asset.role === "PRODUCT_TRUTH") ? undefined : "请先上传至少一张商品图";
+  useEffect(() => {
+    if (!skuAiJobId || !skuAiResult.data || handledSkuAiJobs.current.has(skuAiJobId)) return;
+    handledSkuAiJobs.current.add(skuAiJobId);
+    try {
+      const draft = JSON.parse(skuAiResult.data.content) as { rows?: Array<{ name?: unknown; variant?: unknown }>; sceneDescription?: unknown };
+      if (!Array.isArray(draft.rows) || draft.rows.length !== rows.length) throw new Error("AI 返回的 SKU 行数与当前表单不一致");
+      setRows((current) => current.map((row, index) => {
+        const next = draft.rows?.[index];
+        const name = typeof next?.name === "string" ? next.name.trim() : "";
+        const variant = typeof next?.variant === "string" ? next.variant.trim() : "";
+        return { ...row, name: row.name.trim() || name, variant: row.variant.trim() || variant };
+      }));
+      if (!scene.trim() && typeof draft.sceneDescription === "string" && draft.sceneDescription.trim()) setScene(draft.sceneDescription.trim());
+    } catch (error) {
+      notification.error({ title: "AI 填写结果无法使用", description: error instanceof Error ? error.message : "请重试" });
+    } finally {
+      setSkuAiJobId(undefined);
+    }
+  }, [notification, rows.length, scene, skuAiJobId, skuAiResult.data]);
+  useEffect(() => {
+    if (!skuAiJobId || !skuAiJob || skuAiJob.status !== "FAILED" || handledSkuAiJobs.current.has(skuAiJobId)) return;
+    handledSkuAiJobs.current.add(skuAiJobId);
+    notification.error({ title: "AI 批量填写失败", description: jobErrorText(skuAiJob) ?? "生成服务未返回内容" });
+    setSkuAiJobId(undefined);
+  }, [notification, skuAiJob, skuAiJobId]);
   const saved = assets.map((a) => ({ id: a.id, role: a.role, name: a.originalName ?? a.id, hash: a.hash ?? "" }));
   const patch = (i: number, change: Partial<Row>) =>
     setRows((list) => list.map((row, index) => (i === index ? { ...row, ...change } : row)));
@@ -141,6 +185,31 @@ function Editor({
       ...(preview >= 0 && rows.length > 1 ? { previewSkuCode: codes[preview] } : {}),
       skus: rows,
     });
+  }
+  async function writeSkuBatch() {
+    if (skuAiActive || skuAiUnavailableReason) return;
+    try {
+      const rowsContext = rows
+        .map((row, index) => `${index + 1}. ${row.name.trim() || "未填写商品名"}${row.variant.trim() ? "（" + row.variant.trim() + "）" : ""}`)
+        .join("\n");
+      const job = await createCopywriting.mutateAsync({
+        target: "SKU_BATCH",
+        regenerationKey: randomUuid(),
+        userInstruction: [
+          `当前 SKU 类目：${category[kind]}`,
+          `构图方式：${composition[mode]}`,
+          "批次商品：\n" + rowsContext,
+          "仅补充空白字段，已有商品名称、变体和共同场景由用户确认后优先保留。",
+          preserve ? "保持每款商品主体的原有颜色、结构、姿态和位置，只完善环境场景。" : "允许按共同场景重新安排商品位置、比例和视角，但必须保持各款商品可见特征。",
+        ].join("\n"),
+        skuCategory: category[kind],
+        skuComposition: composition[mode],
+        skuRows: rows.map((row) => ({ name: row.name, variant: row.variant })),
+      });
+      setSkuAiJobId(job.id);
+    } catch (error) {
+      notification.error({ title: "AI 批量填写提交失败", description: errorText(error) });
+    }
   }
   function picker(ids: string[], index?: number) {
     const product = index !== undefined;
@@ -212,6 +281,15 @@ function Editor({
         <div className={styles.skuActions}>
           <strong>1　核对商品与图片</strong>
           <Select aria-label="类目预设" value={kind} options={options(category)} onChange={setKind} />
+          <Button
+            icon={<WandSparkles size={14} />}
+            loading={skuAiActive}
+            disabled={Boolean(skuAiUnavailableReason) || skuAiActive}
+            title={skuAiUnavailableReason ?? "根据商品图和当前表单补齐空白的 SKU 信息与共同场景"}
+            onClick={() => void writeSkuBatch()}
+          >
+            AI 一键填写
+          </Button>
         </div>
         <p>编号留空将自动分配。每行第一张为主图，其余用于核对细节。每个项目最多 6 张商品图和 6 张参考图。</p>
         {rows.map((row, i) => (
@@ -281,14 +359,15 @@ function Editor({
         <p>
           {kind === "PHONE"
             ? "请补齐镜头、接口、标识或挂绳连接件特写。仅容量等不可见属性不同，建议确认是否需要重复出图。"
-            : "请补齐领口、肩带、蕾丝、印花和接缝特写。如需改为平铺、人台或成年模特展示，请选重新构图并补齐对应视角。"}
+            : kind === "APPAREL"
+              ? "请补齐领口、肩带、蕾丝、印花和接缝特写。如需改为平铺、人台或成年模特展示，请选重新构图并补齐对应视角。"
+              : "请核对商品材质、外形、标识、连接件等可见细节，并补充主体关键部位的特写，避免遗漏。"}
         </p>
       </div>
       <div className={styles.skuCard}>
         <div className={styles.skuActions}>
           <strong>2　设定共同场景</strong>
           <Select
-            aria-label="构图方式"
             style={{ minWidth: 238 }}
             value={mode}
             options={options(composition)}
@@ -302,16 +381,18 @@ function Editor({
         ) : (
           <p>按共同场景调整商品位置、比例和视角，仍以各款商品图为准，保留颜色和结构。</p>
         )}
-        <Input.TextArea
-          aria-label="共同场景描述"
-          value={scene}
-          maxLength={4000}
-          autoSize={{ minRows: 3, maxRows: 8 }}
-          placeholder={preserve
-            ? "只需描述想换的背景或风格，例如换成米色桌面，左侧有柔和窗光，背景简洁。"
-            : "描述背景、光线、道具与摆放，例如米色桌面，左侧柔和窗光，商品居中"}
-          onChange={(e) => setScene(e.target.value)}
-        />
+        <div className={styles.aiTextArea}>
+          <Input.TextArea
+            aria-label="共同场景描述"
+            value={scene}
+            maxLength={4000}
+            autoSize={{ minRows: 3, maxRows: 8 }}
+            placeholder={preserve
+              ? "只需描述想换的背景或风格，例如换成米色桌面，左侧有柔和窗光，背景简洁。"
+              : "描述背景、光线、道具与摆放，例如米色桌面，左侧柔和窗光，商品居中"}
+            onChange={(e) => setScene(e.target.value)}
+          />
+        </div>
         {picker(refs)}
         <p>
           {preserve && "以每行首图为准，要求保留主体颜色、细节、姿态和位置。模型无法保证像素完全一致，发布前请核对实物。"}
