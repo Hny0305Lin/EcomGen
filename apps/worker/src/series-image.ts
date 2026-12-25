@@ -1,5 +1,5 @@
 import sharp, { type OverlayOptions } from "sharp";
-import { SERIES_SHOTS, type ImageAspectRatio, type SeriesShot } from "@ecomgen/contracts";
+import { SERIES_SHOTS, socialShotDefinition, type ImageAspectRatio, type ReferenceSeriesInput, type SeriesShot, type SeriesShotDefinition, type SocialCard } from "@ecomgen/contracts";
 
 /** 商品证据使用原图像素。仅按标注点裁切、等比缩放和排版。 */
 export async function renderSeriesSource(input: Buffer, shot: SeriesShot, ratio: ImageAspectRatio, resolution: string): Promise<Buffer> {
@@ -64,25 +64,65 @@ export async function markSeriesIllustration(input: Buffer, ratio: ImageAspectRa
  * @param title 已编辑的页面标题
  * @param index 当前页序
  */
-export async function renderSocialCard(input: Buffer, background: string, title: string, index: number, total: number, illustration: boolean, system: "EDITORIAL" | "SWISS" = "EDITORIAL", shotId = "content"): Promise<Buffer> {
+export async function renderSocialCard(input: Buffer, background: string, title: string, index: number, total: number, illustration: boolean, system: SocialCard["system"] = "EDITORIAL", shotId = "content", style?: SocialCard["coverStyle"]): Promise<Buffer> {
   const width = 1080;
   const height = 1440;
-  const photoTop = system === "EDITORIAL" ? 208 : 198;
-  const photoBottom = shotId === "cover" ? 1240 : 1260;
-  const safe = escapeSvg(title.slice(0, 24));
-  const photo = await sharp(input).rotate().resize(width - 116, photoBottom - photoTop, { fit: "inside", withoutEnlargement: false, background }).png().toBuffer({ resolveWithObject: true });
+  const isCover = shotId === "cover";
+  const headline = Array.from(title.trim()).slice(0, 20);
+  const safe = escapeSvg(headline.join(""));
+  const poster = isCover && style && style !== "PHOTO";
+  const photoTop = style ? (poster && safe ? 180 : 0) : system === "EDITORIAL" ? 208 : 198;
+  const photoBottom = style ? 1360 : isCover ? 1240 : 1260;
+  const photo = await sharp(input).rotate().resize(style ? width : width - 116, photoBottom - photoTop, { fit: "inside", background }).png().toBuffer({ resolveWithObject: true });
   const left = Math.round((width - photo.info.width) / 2);
   const top = photoTop + Math.round((photoBottom - photoTop - photo.info.height) / 2);
   const label = illustration ? "AI 示意 · 案例演示" : "EcomGen 图文示例";
+  if (style) {
+    // 标题区预留在照片外，避免遮住领口、面部和鞋尖。照片优先模式不印大标题。
+    const ink = style === "WARM" ? "#fff2d6" : style === "NEON" ? "#ffb4da" : "#832f3d";
+    const paper = style === "WARM" ? "#503128" : style === "NEON" ? "#291630" : "#fff6e9";
+    const fontSize = Math.min(98, Math.floor(940 / Math.max(1, headline.length)));
+    const hand = style === "HAND";
+    const banner = poster && safe ? `<rect width="1080" height="180" fill="${paper}"/>
+      <text x="58" y="${96 + fontSize * 0.32}" font-family="${hand ? "KaiTi, STKaiti, cursive" : "Microsoft YaHei, sans-serif"}" font-size="${fontSize}" font-weight="800" fill="${ink}" ${style === "NEON" ? 'paint-order="stroke" stroke="#ae1c62" stroke-width="9"' : ""}>${safe}</text>
+      ${hand ? '<path d="M60 151 Q240 136 435 150 T654 145" stroke="#be7057" fill="none" stroke-width="5" stroke-linecap="round"/>' : ""}` : "";
+    const mark = svg(width, height, `${banner}<rect y="1360" width="1080" height="80" fill="${background}"/>
+      <text x="40" y="1411" font-family="Microsoft YaHei, sans-serif" font-size="28" fill="#36404e">${label}</text>
+      <text x="1040" y="1411" text-anchor="end" font-family="Arial, sans-serif" font-size="26" fill="#36404e">${String(index).padStart(2, "0")} / ${String(total).padStart(2, "0")}</text>`);
+    return sharp({ create: { width, height, channels: 3, background } }).composite([{ input: photo.data, left, top }, { input: mark }]).png().toBuffer();
+  }
   const accent = system === "SWISS" ? "#315d93" : "#9b5a2e";
   const swiss = system === "SWISS";
   const topLine = swiss ? `<rect x="58" y="89" width="964" height="3" fill="${accent}"/><text x="58" y="153" fill="#111827" font-family="Arial, Microsoft YaHei, sans-serif" font-size="40" font-weight="700">${safe}</text>` : `<rect x="58" y="104" width="4" height="52" fill="${accent}"/><text x="78" y="145" fill="#182230" font-family="Georgia, Microsoft YaHei, serif" font-size="39" font-weight="500">${safe}</text>`;
   const footer = swiss ? `<rect x="58" y="1300" width="964" height="2" fill="${accent}"/><text x="58" y="1340" fill="#344054" font-family="Arial, Microsoft YaHei, sans-serif" font-size="22" font-weight="600">${label}</text><text x="1022" y="1380" text-anchor="end" fill="#344054" font-family="Arial,sans-serif" font-size="19" font-weight="700">${String(index).padStart(2, "0")} / ${String(total).padStart(2, "0")} · 3:4</text>` : `<text x="58" y="1320" fill="#667085" font-family="Microsoft YaHei, sans-serif" font-size="22">${label}</text><text x="1020" y="1380" text-anchor="end" fill="#667085" font-family="Arial,sans-serif" font-size="19">${String(index).padStart(2, "0")} / ${String(total).padStart(2, "0")}  ·  3:4</text>`;
-  const svgCard = svg(width, height, `<rect width="100%" height="100%" fill="${background}"/><text x="58" y="70" fill="#667085" font-family="Arial, Microsoft YaHei, sans-serif" font-size="22" letter-spacing="3">E C O M G E N   /   REDNOTE</text>${topLine}${footer}`);
+  const svgCard = svg(width, height, `<text x="58" y="70" fill="#667085" font-family="Arial, Microsoft YaHei, sans-serif" font-size="22" letter-spacing="3">E C O M G E N   /   REDNOTE</text>${topLine}${footer}`);
   return sharp({ create: { width, height, channels: 3, background } }).composite([{ input: photo.data, left, top }, { input: svgCard }]).png().toBuffer();
 }
 
-export function seriesPrompt(prompt: string, shot: SeriesShot, english: boolean): string {
+type SocialPlan = Pick<ReferenceSeriesInput, "family" | "socialCard">;
+
+/** 同时约束分镜和最终出图，单页重做也使用原批次的构图与用光。 */
+export function socialPhotoGuide(plan: SocialPlan, shot: SeriesShotDefinition, english: boolean): string {
+  const card = plan.socialCard;
+  if (!card) return "";
+  const mirror = card.photoDirection === "MIRROR";
+  const direction = shot.model && card.photoDirection && ["cover", "full", "half"].includes(shot.id);
+  const cover = shot.id === "cover";
+  return [
+    english ? "Vertical 3:4 photograph, no added text or borders." : "3:4 竖版照片，不加标题或边框。",
+    plan.family === "GENERAL" && (english ? "Product still life without a model." : "商品静物，不使用模特。"),
+    direction && (mirror
+      ? english ? "Outfit mirror photo in a tidy dressing area. Phone partly hides the face, never the garment." : "整洁衣柜前的镜前穿搭，手机自然遮脸，不遮挡衣物。"
+      : english ? "Candid outfit photo by a window, relaxed pose with one small movement." : "窗边自然光穿搭随拍，放松站姿，保留一个自然小动作。"),
+    direction && shot.id !== "half" && (english ? "Leave room above the head and below the shoes." : "完整全身，头顶和鞋尖留白。"),
+    cover && card.coverStyle === "WARM" && (english ? "Warm brown cinematic background light, accurate product colors." : "暖棕电影感背景光，保持衣物本色。"),
+    cover && card.coverStyle === "NEON" && (english ? "Berry neon accents in the background only, neutral front light." : "仅背景点缀玫红霓虹，正面中性补光。"),
+    cover && card.coverStyle === "HAND" && (english ? "Soft paper tones in the background, natural light." : "米纸色背景，柔和自然光。"),
+  ].filter(Boolean).join(" ");
+}
+
+/** 按授权分镜编译素材用途与图片约束。 */
+export function seriesPrompt(prompt: string, shot: SeriesShot, english: boolean, plan?: SocialPlan): string {
   const roles = {
     PRODUCT: "actual same-SKU product", FRONT: "actual same-SKU front", BACK: "actual same-SKU back", DETAIL: "actual same-SKU detail",
     TRY_ON: "same-SKU try-on and authorized adult model identity", MODEL: "authorized adult model identity only; ignore clothing",
@@ -90,7 +130,8 @@ export function seriesPrompt(prompt: string, shot: SeriesShot, english: boolean)
     LAYOUT: "layout and framing only; ignore product, clothing, identity and text",
     COPY: "copywriting tone only; do not use as product, identity, or visual evidence",
   } as const;
-  const modeled = SERIES_SHOTS.find((definition) => definition.id === shot.shotId)?.model === true;
+  const definition = plan?.socialCard ? socialShotDefinition(shot.shotId, plan.family) : SERIES_SHOTS.find((entry) => entry.id === shot.shotId);
+  const modeled = definition?.model === true;
   const humanPhotography = modeled
     ? english
       ? "Photograph the adult model as a real person in commercial fashion photography. Keep natural facial proportions, subtle left-right asymmetry, believable expression and relaxed posture. Preserve true skin tone, fine natural skin texture and small facial hairs without beauty-filter smoothing or exaggerated pore sharpening. Use physically plausible hands, contact shadows, fabric tension and folds. Let directional natural or studio light shape the face with realistic lens perspective and depth of field. Avoid waxy or plastic skin, doll-like symmetry, oversized eyes, CGI, 3D rendering and illustration."
@@ -103,15 +144,16 @@ export function seriesPrompt(prompt: string, shot: SeriesShot, english: boolean)
     : undefined;
   return [
     ...shot.inputs.map((entry, index) => `Image ${index + 1}: ${roles[entry.role]}.`),
-    english ? "Match the actual product exactly. Preserve color, silhouette, labels, logos and all visible construction. Use the actual product images to resolve conflicts. Use adults only. Do not add or redraw any product features, promotional copy, claims, reviews, or captions."
-      : "准确保留同款商品的底色、轮廓、比例、标识和已见结构。与参考图冲突时以商品真值为准。画面仅使用成人模特。禁止新增或重画商品结构、宣传文案、卖点、评价或字幕。",
-    !shot.inputs.some((entry) => entry.role === "TRY_ON" || entry.role === "MODEL")
+    english ? "Match the actual product exactly. Preserve color, silhouette, labels, logos and all visible construction. Use the actual product images to resolve conflicts. Any model shown must be an adult. Do not add or redraw any product features, promotional copy, claims, reviews, or captions."
+      : "准确保留同款商品的底色、轮廓、比例、标识和已见结构。与参考图冲突时以商品真值为准。画面如有模特，必须为成年人。禁止新增或重画商品结构、宣传文案、卖点、评价或字幕。",
+    plan?.socialCard && !modeled ? "" : !shot.inputs.some((entry) => entry.role === "TRY_ON" || entry.role === "MODEL")
       ? english ? "If the composition requires a person, use a generic adult model." : "若构图需要人物，使用通用成人模特。"
       : english ? "Preserve the authorized adult model identity for every modeled view." : "所有上身视图使用同一位获准参考的成人模特。",
     humanPhotography,
     annotationInstruction,
     prompt.trim(),
-  ].join("\n");
+    plan?.socialCard && definition ? socialPhotoGuide(plan, definition, english) : "",
+  ].filter(Boolean).join("\n");
 }
 
 function svg(width: number, height: number, body: string): Buffer {

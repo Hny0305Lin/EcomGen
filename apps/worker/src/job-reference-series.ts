@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { MAX_GENERATION_REFERENCE_IMAGES, SERIES_SHOTS, isSeriesTruth, type ModelSpec, type ReferenceSeriesInput, type SeriesShot, type SeriesShotDefinition } from "@ecomgen/contracts";
+import { MAX_GENERATION_REFERENCE_IMAGES, SERIES_SHOTS, isSeriesTruth, socialShotDefinition, type ModelSpec, type ReferenceSeriesInput, type SeriesShot, type SeriesShotDefinition } from "@ecomgen/contracts";
 import { EXTERNAL_REQUEST_STARTED, requestFingerprint, type AssetRecord, type JobRecord, type ProjectRecord } from "@ecomgen/core";
 import { enqueue } from "@ecomgen/jobs";
 import { planReferenceSeries } from "@ecomgen/agent";
 import { compileModelIdentityPrompt } from "@ecomgen/ecom-skill";
 import { buildReasoningModel } from "@ecomgen/providers";
-import { seriesPrompt } from "./series-image.js";
+import { seriesPrompt, socialPhotoGuide } from "./series-image.js";
 import type { WorkerContext } from "./context.js";
 
 type Source = ReferenceSeriesInput["sources"][number];
@@ -82,10 +82,14 @@ export async function executeReferenceSeries(ctx: WorkerContext, job: JobRecord)
     const model = provider.models.find((entry) => entry.id === job.modelId);
     if (!model) throw new Error("系列规划使用的推理模型已被移除");
     const requestedDefinitions = snapshot.socialCard
-      ? snapshot.shotIds.map((id) => SERIES_SHOTS.find((shot) => shot.id === id)).filter((shot): shot is (typeof SERIES_SHOTS)[number] => Boolean(shot))
+      ? snapshot.shotIds.map((id) => {
+          const shot = socialShotDefinition(id, snapshot.family);
+          if (!shot) throw new Error("无法识别小红书大纲镜头");
+          return { ...shot, intent: shot.intent + "。" + socialPhotoGuide(snapshot, shot, project.promptLanguage === "ENGLISH") };
+        })
       : SERIES_SHOTS.filter((shot) => snapshot.shotIds.includes(shot.id));
     const sources = snapshot.sources.filter((source) => source.role !== "COPY" && (!snapshot.genericModel || (source.role !== "MODEL" && source.role !== "TRY_ON")));
-    const planningSources = snapshot.socialCard ? sources.filter((source) => source.role === "PRODUCT" || source.role === "FRONT" || source.role === "BACK" || source.role === "DETAIL") : sources;
+    const planningSources = snapshot.socialCard ? sources.filter((source) => isSeriesTruth(source.role)) : sources;
     const assets = planningSources.map((source) => snapshot.assets.find((asset) => asset.id === source.assetId)!);
     const images = model.supportsVision ? await visionImageContents(assets) : undefined;
     throwIfCancelled(job);
@@ -133,7 +137,7 @@ export async function executeReferenceSeries(ctx: WorkerContext, job: JobRecord)
         referencedAssets: series.inputs.map((entry) => entry.assetId), mode: "CREATIVE" as const,
         status: snapshot.autoGenerate ? "CONFIRMED" as const : "DRAFT" as const,
         promptInstruction,
-        compiledPrompt: !series.blocked ? seriesPrompt(promptInstruction, series, project.promptLanguage === "ENGLISH") : null, factClaims: series.annotations.map((entry) => entry.label).filter((label) => project.verifiedFacts.includes(label)), riskFlags, series,
+        compiledPrompt: !series.blocked ? seriesPrompt(promptInstruction, series, project.promptLanguage === "ENGLISH", snapshot) : null, factClaims: series.annotations.map((entry) => entry.label).filter((label) => project.verifiedFacts.includes(label)), riskFlags, series,
         sortOrder: snapshot.socialCard ? snapshot.shotIds.indexOf(definition.id) : SERIES_SHOTS.indexOf(definition),
       }];
     });

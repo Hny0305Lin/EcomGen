@@ -59,7 +59,7 @@ import {
   verifyModel,
   writeThumbnail,
 } from "../helpers.js";
-import { prepareReferenceSeries } from "../reference-series.js";
+import { prepareReferenceSeries, resolveSeriesAssets } from "../reference-series.js";
 import { parseBody } from "../http-input.js";
 import {
   enumArray,
@@ -429,6 +429,12 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
     verifyCopywritingModel(repository, project.reasoningProviderId, project.reasoningModelId);
     const body = parseBody(CreateCopywritingJobInput, request.body ?? {});
     const target = enumValue<CopywritingTarget>(body.target, ["PRODUCT_DESCRIPTION", "PLANNING_INSTRUCTION", "SKU_BATCH", "SKU_CLASSIFY", "XIAOHONGSHU"], "target");
+    if (body.socialSources) {
+      if ((target !== "XIAOHONGSHU" && target !== "PLANNING_INSTRUCTION") || body.skuImages) {
+        throw new ApiError(400, "VALIDATION_ERROR", "图文素材仅用于小红书文案或分镜帮写");
+      }
+      resolveSeriesAssets(ctx, project, body.socialSources, true);
+    }
     if (target === "SKU_CLASSIFY" && !body.skuImages?.length) {
       throw new ApiError(400, "VALIDATION_ERROR", "商品识别需要为每个 SKU 行提供商品真值图");
     }
@@ -452,6 +458,7 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const input = {
       target,
       regenerationKey: readText(body.regenerationKey, "regenerationKey"),
+      socialSources: body.socialSources,
       userInstruction: body.userInstruction?.trim() || undefined,
       skuCategory: body.skuCategory?.trim() || undefined,
       skuComposition: body.skuComposition?.trim() || undefined,

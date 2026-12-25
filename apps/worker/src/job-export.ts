@@ -1,4 +1,5 @@
 import archiver from "archiver";
+import { stat } from "node:fs/promises";
 import type { JobRecord, OutputRecord, ProjectRecord } from "@ecomgen/core";
 import type { LongImageExportConfig } from "@ecomgen/contracts";
 import type { WorkerContext } from "./context.js";
@@ -66,7 +67,10 @@ export async function executeExport(ctx: WorkerContext, job: JobRecord): Promise
         zip.once("error", reject);
       });
       zip.pipe(destination);
-      outputs.forEach((output, index) => zip.file(storage.absolute(output.storagePath), { name: names[index]! }));
+      for (const [index, output] of outputs.entries()) {
+        const absolutePath = storage.absolute(output.storagePath);
+        zip.file(absolutePath, { name: names[index]!, stats: await stat(absolutePath) });
+      }
       if (longImage) for (const file of longImage.files) zip.file(file.path, { name: `long-image/${file.name}` });
       zip.append(Buffer.from(JSON.stringify(manifest, null, 2), "utf8"), { name: "manifest.json" });
       await zip.finalize();
@@ -102,7 +106,8 @@ function readLongImageConfig(value: unknown): LongImageExportConfig | null {
 
 function exportFileName(project: ProjectRecord, output: OutputRecord, index: number, assetType?: string): string {
   const extension = output.storagePath.slice(output.storagePath.lastIndexOf("."));
+  const imageExtension = extension.startsWith(".") ? extension : output.generationSnapshot?.series ? ".png" : "";
   const code = output.generationSnapshot?.skuCode;
   const sku = code ? "_" + safeName(code).slice(0, 40) : "";
-  return safeName(project.name).slice(0, code ? 28 : 80) + "_" + String(index + 1).padStart(2, "0") + sku + "_" + safeName(assetType ?? "image") + extension;
+  return safeName(project.name).slice(0, code ? 28 : 80) + "_" + String(index + 1).padStart(2, "0") + sku + "_" + safeName(assetType ?? "image") + imageExtension;
 }

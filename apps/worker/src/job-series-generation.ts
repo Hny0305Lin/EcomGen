@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { isSeriesTruth, seriesImageInputLimit, type ImageAspectRatio, type SeriesShot } from "@ecomgen/contracts";
+import { isSeriesTruth, seriesImageInputLimit, type ImageAspectRatio, type ReferenceSeriesInput, type SeriesShot } from "@ecomgen/contracts";
 import { EXTERNAL_REQUEST_STARTED, type AssetRecord, type JobRecord, type ProjectRecord } from "@ecomgen/core";
 import { highInputFidelityForOpenAiImageModel } from "@ecomgen/providers";
 import { generationKeyFor, outputDerivatives, type WorkerContext } from "./context.js";
@@ -14,7 +14,7 @@ export async function executeSeriesGeneration(ctx: WorkerContext, job: JobRecord
   const shot = job.input.series as SeriesShot;
   if (!item?.series || item.projectId !== job.projectId || shot.planJobId !== item.series.planJobId || shot.blocked) throw new Error(shot.blocked ?? "分镜与授权批次不匹配");
   const plan = repository.getJob(shot.planJobId);
-  const planInput = plan?.input.referenceSeries as { project: ProjectRecord; assets: AssetRecord[]; modelId?: string; modelIdentity?: { name: string }; socialCard?: { system: "EDITORIAL" | "SWISS"; theme: "CHALK" | "SLATE" | "BERRY" | "MOSS"; pageCount: number; shotIds?: string[] } } | undefined;
+  const planInput = plan?.input.referenceSeries as (ReferenceSeriesInput & { project: ProjectRecord; assets: AssetRecord[]; modelIdentity?: { name: string } }) | undefined;
   if (!planInput) throw new Error("找不到系列图的原始输入快照");
   const key = generationKeyFor(job.id, 1);
   const existing = repository.getOutputByGenerationKey(key);
@@ -41,9 +41,10 @@ export async function executeSeriesGeneration(ctx: WorkerContext, job: JobRecord
   const resolution = resolutionFromSnapshot(job.input.imageResolution);
   const aspectRatio = (job.input.imageAspectRatio ?? item.imageAspectRatio) as ImageAspectRatio;
   const social = planInput.socialCard;
-  const socialIndex = social ? Math.max(1, (social.shotIds ?? []).indexOf(shot.shotId) + 1) : item.sortOrder + 1;
+  const socialIndex = planInput.shotIds.indexOf(shot.shotId) + 1;
+  if (social && !socialIndex) throw new Error("此页不在原图文大纲中");
   const finalPrompt = String(job.input.finalPrompt ?? "").trim();
-  const compiledPrompt = shot.execution === "GENERATE" ? seriesPrompt(finalPrompt, shot, planInput.project.promptLanguage === "ENGLISH") : finalPrompt;
+  const compiledPrompt = shot.execution === "GENERATE" ? seriesPrompt(finalPrompt, shot, planInput.project.promptLanguage === "ENGLISH", planInput) : finalPrompt;
   throwIfCancelled(job);
   repository.updateStoryboardItem(item.id, { status: "GENERATING", compiledPrompt });
   await updateJob(job, { progress: 25 });
@@ -69,11 +70,11 @@ export async function executeSeriesGeneration(ctx: WorkerContext, job: JobRecord
       : await markSeriesIllustration(result.image, aspectRatio, shot.background);
   }
   if (social) {
-    const title = shot.shotId === "cover" ? "浅色系秋冬穿搭｜镜前这样拍更利落" : item.displayName;
-    image = await renderSocialCard(image, shot.background, title, socialIndex, social.pageCount, shot.execution === "GENERATE", social.system, shot.shotId);
+    const title = shot.shotId === "cover" ? social.coverTitle ?? planInput.project.name : item.displayName;
+    image = await renderSocialCard(image, shot.background, title, socialIndex, social.pageCount, shot.execution === "GENERATE", social.system, shot.shotId, social.coverStyle);
   }
   throwIfCancelled(job);
-  const stored = await storage.putOutput(item.projectId, image, "png", key);
+  const stored = await storage.putOutput(item.projectId, image, ".png", key);
   const { width, height } = await outputDerivatives(storage, stored.hash, image);
   throwIfCancelled(job);
   const output = repository.writeTransaction(() => {

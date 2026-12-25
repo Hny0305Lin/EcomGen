@@ -2084,6 +2084,12 @@ export interface components {
                 /** @enum {string} */
                 theme: "CHALK" | "SLATE" | "BERRY" | "MOSS";
                 pageCount: number;
+                /** @enum {string} */
+                photoDirection?: "MIRROR" | "DAILY";
+                /** @enum {string} */
+                coverStyle?: "PHOTO" | "WARM" | "NEON" | "HAND";
+                /** @description 仅用于封面排版的短句，空字符串表示不印标题，与发布标题独立。 */
+                coverTitle?: string;
             };
             /**
              * Format: uuid
@@ -2329,6 +2335,12 @@ export interface components {
         };
         CreateCopywritingJobInput: {
             target: components["schemas"]["CopywritingTarget"];
+            socialSources?: {
+                /** Format: uuid */
+                assetId: string;
+                /** @enum {string} */
+                role: "PRODUCT" | "FRONT" | "BACK" | "DETAIL" | "TRY_ON" | "MODEL" | "POSE" | "STYLE" | "LAYOUT" | "COPY";
+            }[];
             /** @description Unique key for an intentional copywriting run. */
             regenerationKey: string;
             /** @description 当前表单的补充要求；仅影响本次 AI 草稿，不会自动保存到项目。 */

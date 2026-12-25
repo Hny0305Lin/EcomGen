@@ -7,6 +7,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   ASSET_FIXTURE,
   ASSET_ID,
+  COPYWRITING_JOB_FIXTURE,
+  PLAN_JOB_FIXTURE,
   GENERATE_JOB_FIXTURE,
   OUTPUT_FIXTURE,
   PROJECT_FIXTURE,
@@ -607,5 +609,58 @@ describe("工作台 · 左栏收缩", () => {
     expect(screen.getByRole("button", { name: "AI 帮写标题" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "AI 帮写正文" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "AI 帮写 Tag" })).toBeInTheDocument();
-    expect(screen.getByText("镜前全身")).toBeInTheDocument();
+    expect(screen.getByText("商品全景")).toBeInTheDocument();
+    expect((screen.getByLabelText("发布标题") as HTMLInputElement).value).not.toContain("秋冬");
+  });
+
+  it("独立应用穿搭标题、话题和封面，恢复大纲且 AI 结果不覆盖编辑中的正文", async () => {
+    localStorage.clear();
+    const user = userEvent.setup();
+    let planned: unknown;
+    let written: unknown;
+    server.use(
+      http.post(BASE + "/projects/:id/planning-jobs", async ({ request }) => {
+        planned = await request.json();
+        return HttpResponse.json(PLAN_JOB_FIXTURE);
+      }),
+      http.post(BASE + "/projects/:id/copywriting-jobs", async ({ request }) => {
+        written = await request.json();
+        return HttpResponse.json(COPYWRITING_JOB_FIXTURE);
+      }),
+      http.get(BASE + "/jobs/:id", () => HttpResponse.json({ ...COPYWRITING_JOB_FIXTURE, status: "SUCCEEDED" })),
+      http.get(BASE + "/copywriting-jobs/:id/result", () => HttpResponse.json({
+        target: "XIAOHONGSHU", content: JSON.stringify({ title: "这件搭起来好看～", body: "另一份文案", tags: ["搭配", "日常", "随拍"] }),
+      })),
+    );
+    const view = renderWorkbench("setup&xiaohongshu=1&case=wardrobe&autofill=1");
+    fireEvent.change(await screen.findByLabelText("发布正文"), { target: { value: "自己的正文" } });
+    fireEvent.change(screen.getByLabelText("已核实单品词"), { target: { value: "开衫" } });
+    await user.click(screen.getByRole("button", { name: "今天就穿开衫～" }));
+    await user.click(screen.getByRole("button", { name: "#开衫" }));
+    expect(screen.getByRole("button", { name: "#开衫" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "暖棕大字" }));
+    fireEvent.change(screen.getByLabelText("封面短句"), { target: { value: "今天的搭配" } });
+    await user.click(screen.getByRole("button", { name: "下移第 1 页" }));
+    await user.click(screen.getByRole("button", { name: "增加页面" }));
+    view.unmount();
+    renderWorkbench("setup&xiaohongshu=1&autofill=1");
+    expect(await screen.findByLabelText("发布标题")).toHaveValue("今天就穿开衫～");
+    expect(screen.getByLabelText("发布正文")).toHaveValue("自己的正文");
+    await user.click(screen.getByRole("button", { name: "先看分镜" }));
+    await waitFor(() => expect(planned).toMatchObject({
+      referenceSeries: { autoGenerate: false, family: "APPAREL", shotIds: ["full", "cover", "half", "phone", "lifestyle", "front"],
+        socialCard: { pageCount: 6, photoDirection: "MIRROR", coverTitle: "今天的搭配", coverStyle: "WARM" } },
+    }));
+    expect(written).toBeUndefined();
+    await waitFor(() => expect(screen.getByRole("button", { name: "AI 帮写标题" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "AI 帮写标题" }));
+    const accept = await screen.findByRole("button", { name: "采用候选" });
+    expect(written).toMatchObject({ target: "XIAOHONGSHU", socialSources: [{ assetId: ASSET_ID, role: "PRODUCT" }], userInstruction: expect.stringContaining("口语短句") });
+    expect(JSON.stringify(written)).not.toContain("标签方向");
+    expect(screen.getByLabelText("发布标题")).toHaveValue("今天就穿开衫～");
+    await user.click(accept);
+    expect(screen.getByLabelText("发布标题")).toHaveValue("这件搭起来好看～");
+    expect(screen.getByLabelText("发布正文")).toHaveValue("自己的正文");
+    expect(screen.getByLabelText("Tag 4")).toHaveValue("开衫");
+    localStorage.clear();
   });

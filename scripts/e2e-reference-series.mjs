@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { inflateRawSync } from "node:zlib";
 import { defaultSeriesShotIds } from "../packages/contracts/dist/index.js";
 
 const require = createRequire(new URL("../apps/worker/package.json", import.meta.url));
@@ -239,5 +240,65 @@ export async function testReferenceSeries({ base, providerId, fixtures, requestJ
   assert.notEqual(freshPlan.id, plan.id, "a new idempotency key starts a new intentional series run");
   const fresh = await settled(project, freshPlan, 13);
   assert.equal(fresh.outputs.length, 13);
-  console.log("Reference series mock E2E passed: 13 provider-generated shots, intentional repeat run, duplicate submit, isolated redo/history, unknown-charge lock, 3-source gaps, 5-reference routing, draft confirmation, ordered ZIP/long image/slices, worker restart");
+  const socialPlan = await api("/projects/" + project.id + "/planning-jobs", "POST", {
+    userInstruction: "镜前穿搭图文",
+    referenceSeries: {
+      sources: [sources[0], { ...sources[4], role: "COPY" }], evidence: [], family: "APPAREL", genericModel: false,
+      autoGenerate: true, shotIds: ["front", "cover", "lifestyle"],
+      socialCard: { system: "EDITORIAL", theme: "CHALK", pageCount: 3, photoDirection: "MIRROR", coverStyle: "WARM", coverTitle: "衣橱日记" },
+    },
+  });
+  const social = await settled(project, socialPlan, 3);
+  assert.equal(social.outputs.length, 3);
+  assert.deepEqual(social.shots.map((item) => item.series.shotId), ["front", "cover", "lifestyle"]);
+  for (const item of social.shots) {
+    assert.equal(item.imageAspectRatio, "3:4");
+    assert.deepEqual(item.series.inputs.map((entry) => entry.assetId), [sources[0].assetId]);
+    assert.doesNotMatch(item.compiledPrompt ?? "", /copy reference|文案截图|只用于文案/iu);
+    assert.ok(seriesCalls.some(({ marker }) => marker === item.series.shotId));
+  }
+  const socialOutputs = social.shots.map((item) => social.outputs.find((output) => output.storyboardItemId === item.id));
+  for (const output of socialOutputs) {
+    assert.ok(output?.storagePath.endsWith(".png"), "new series outputs have a usable PNG extension");
+    const image = await download("/files/outputs/" + output.id);
+    const metadata = await sharp(image).metadata();
+    assert.deepEqual([metadata.format, metadata.width, metadata.height], ["png", 1080, 1440]);
+  }
+  const socialCoverCall = seriesCalls.findLast(({ marker }) => marker === "cover");
+  assert.match(socialCoverCall.prompt, /镜前穿搭|outfit mirror photo/i);
+  assert.match(socialCoverCall.prompt, /暖棕|warm brown/i);
+  const socialCoverImage = await download("/files/outputs/" + socialOutputs[1].id);
+  assert.deepEqual(await sharp(socialCoverImage).extract({ left: 10, top: 10, width: 1, height: 1 }).removeAlpha().raw().toBuffer(), Buffer.from([80, 49, 40]));
+  const socialZip = await exportBundle(socialOutputs.map((output) => output.id));
+  const central = socialZip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+  assert.notEqual(central, -1, "ZIP has a central directory");
+  const entries = [];
+  for (let offset = central; socialZip.readUInt32LE(offset) === 0x02014b50;) {
+    const method = socialZip.readUInt16LE(offset + 10);
+    const compressedSize = socialZip.readUInt32LE(offset + 20);
+    const nameLength = socialZip.readUInt16LE(offset + 28);
+    const extraLength = socialZip.readUInt16LE(offset + 30);
+    const commentLength = socialZip.readUInt16LE(offset + 32);
+    const localOffset = socialZip.readUInt32LE(offset + 42);
+    const name = socialZip.subarray(offset + 46, offset + 46 + nameLength).toString("utf8");
+    entries.push({ name, localOffset, method, compressedSize });
+    offset += 46 + nameLength + extraLength + commentLength;
+  }
+  const imageEntries = entries.filter(({ name }) => name.endsWith(".png")).sort((a, b) => a.localOffset - b.localOffset);
+  assert.deepEqual(imageEntries.map(({ name }) => name), ["01_hero-image.png", "02_magazine-editorial.png", "03_lifestyle-scene.png"].map((prefix) => "参考系列 mock · 成人内衣_" + prefix));
+  for (const { name, method, compressedSize, localOffset } of imageEntries) {
+    const nameLength = socialZip.readUInt16LE(localOffset + 26);
+    const extraLength = socialZip.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + nameLength + extraLength;
+    const compressed = socialZip.subarray(dataStart, dataStart + compressedSize);
+    const png = method === 8 ? inflateRawSync(compressed) : compressed;
+    assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", name + " contains a PNG image");
+  }
+  for (const [index, item] of social.shots.entries()) {
+    const type = item.assetType.replace(/^.*::/, "");
+    const name = "_" + String(index + 1).padStart(2, "0") + "_" + type + ".png";
+    assert.ok(socialZip.includes(Buffer.from(name)), "social pages export in outline order with the .png extension");
+  }
+  if (directory) await writeFile(join(directory, "mock-xhs.zip"), socialZip);
+  console.log("Reference series mock E2E passed: 13 provider-generated shots, intentional repeat run, duplicate submit, isolated redo/history, unknown-charge lock, 3-source gaps, 5-reference routing, draft confirmation, ordered ZIP/long image/slices, worker restart, social 3:4 PNG pages and ordered ZIP export");
 }

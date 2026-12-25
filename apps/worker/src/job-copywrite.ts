@@ -1,6 +1,6 @@
 import type { JobRecord } from "@ecomgen/core";
 import type { CopywritingTarget } from "@ecomgen/contracts";
-import { LISTING_PLATFORMS } from "@ecomgen/contracts";
+import { LISTING_PLATFORMS, isSeriesTruth, type ReferenceSeriesInput } from "@ecomgen/contracts";
 import type { ListingPlatform } from "@ecomgen/contracts";
 import { writeCopywriting, writeListingCopy } from "@ecomgen/agent";
 import { buildReasoningModel } from "@ecomgen/providers";
@@ -56,6 +56,19 @@ export async function executeCopywriting(ctx: WorkerContext, job: JobRecord): Pr
     )
     : undefined;
   let assets = selectVisionAssets(projectAssets);
+  const socialSources = job.input.socialSources as ReferenceSeriesInput["sources"] | undefined;
+  const socialCopy = job.input.target === "XIAOHONGSHU";
+  if (socialSources) {
+    // 分镜帮写不接收文案截图，写文案也不需要模特、姿态或布景参考。
+    assets = socialSources.flatMap(({ assetId, role }) => {
+      if (!isSeriesTruth(role) && !(socialCopy && role === "COPY")) return [];
+      const asset = projectAssets.find(entry => entry.id === assetId);
+      if (!asset?.mimeType.startsWith("image/") || asset.role !== (role === "COPY" ? "STYLE_REFERENCE" : "PRODUCT_TRUTH")) {
+        throw new Error("图文素材已移除或用途发生改变，请重新提交");
+      }
+      return [asset];
+    });
+  }
   if (requestedSkuImages?.length) {
     const byId = new Map(projectAssets.map((asset) => [asset.id, asset]));
     const seen = new Set<string>();
@@ -101,7 +114,7 @@ export async function executeCopywriting(ctx: WorkerContext, job: JobRecord): Pr
     skuComposition,
     skuRows,
     skuImages,
-    assets: assets.map((asset) => ({ handle: imageHandle(imageHandles, asset.id), role: asset.role, name: asset.originalName, mimeType: asset.mimeType })),
+    assets: assets.map((asset) => ({ handle: imageHandle(imageHandles, asset.id), role: socialSources && asset.role === "STYLE_REFERENCE" ? "COPY_REFERENCE" : asset.role, name: asset.originalName, mimeType: asset.mimeType })),
     referenceImages: visualAttachments,
   });
   throwIfCancelled(job);

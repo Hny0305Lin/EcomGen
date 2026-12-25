@@ -50,6 +50,31 @@ describe("seriesPrompt", () => {
 });
 
 describe("social card rendering", () => {
+  it("保留项目的竖版画风但不将镜前人物和封面用光带入商品细节", () => {
+    const plan = { family: "APPAREL", socialCard: { system: "SWISS", theme: "MOSS", pageCount: 3, coverStyle: "NEON", photoDirection: "MIRROR" } } as const;
+    const cover = seriesPrompt("封面", shot("cover"), false, plan);
+    expect(cover).toContain("镜前穿搭");
+    expect(cover).toContain("玫红霓虹");
+    const detail = seriesPrompt("原图近看", shot("macro"), false, plan);
+    expect(detail).toContain("3:4");
+    expect(detail).not.toMatch(/镜前穿搭|玫红霓虹|自然五官比例/);
+    const product = seriesPrompt("全景", shot("full"), false, { family: "GENERAL", socialCard: { ...plan.socialCard, photoDirection: undefined } });
+    expect(product).toContain("商品静物");
+    expect(product).not.toContain("自然五官比例");
+    expect(product).toContain("画面如有模特，必须为成年人");
+    expect(product).not.toContain("画面仅使用成人模特");
+  });
+
+  it.each([undefined, "PHOTO", "WARM", "NEON", "HAND"] as const)("%s 排版不得遮住原图或丢失页码", async style => {
+    const photo = await sharp({ create: { width: 480, height: 640, channels: 3, background: "#d6324c" } }).png().toBuffer();
+    const render = (page: number) => renderSocialCard(photo, "#FAF7F0", "衣橱 & <今日>", page, 5, true, "EDITORIAL", "cover", style);
+    const png = await render(2);
+    const pixel = await sharp(png).extract({ left: 540, top: 720, width: 1, height: 1 }).removeAlpha().raw().toBuffer();
+    expect(pixel.toString("hex")).toBe("d6324c");
+    const footer = (buffer: Buffer) => sharp(buffer).extract({ left: 750, top: 1320, width: 330, height: 120 }).png().toBuffer();
+    expect((await footer(png)).equals(await footer(await render(1)))).toBe(false);
+  });
+
   it("renders the AI demonstration marker on a 1080×1440 sheet", async () => {
     const source = await sharp({ create: { width: 800, height: 1200, channels: 3, background: "#c3a5aa" } }).png().toBuffer();
     const rendered = await renderSocialCard(source, "#FAF7F0", "镜前穿搭示意", 1, 5, true);

@@ -245,6 +245,13 @@ describe("POST /api/v1/projects/:projectId/copywriting-jobs SKU 图片映射", (
     const foreignProject = makeProject(provider.id, { name: "foreign" });
     const foreign = await seedSourceAsset(repository, foreignProject.id, await samplePng({ r: 20, g: 20, b: 20 }));
     const url = `/api/v1/projects/${project.id}/copywriting-jobs`;
+    const social = (assetId: string, role: string) => app.inject({ method: "POST", url, payload: {
+      target: "XIAOHONGSHU", regenerationKey: randomUUID(), socialSources: [{ assetId: first.id, role: "PRODUCT" }, { assetId, role }],
+    } });
+    expect((await social(reference.id, "COPY")).statusCode).toBe(202);
+    expect((await social(foreign.id, "FRONT")).statusCode).toBe(400);
+    expect((await social(reference.id, "TRY_ON")).statusCode).toBe(400);
+    expect((await social(first.id, "PRODUCT")).statusCode).toBe(400);
     const base = { target: "SKU_CLASSIFY", regenerationKey: randomUUID(), skuRows: [{ name: "", variant: "" }, { name: "", variant: "" }] };
     const post = (skuImages?: unknown) => app.inject({ method: "POST", url, payload: { ...base, regenerationKey: randomUUID(), ...(skuImages === undefined ? {} : { skuImages }) } });
 

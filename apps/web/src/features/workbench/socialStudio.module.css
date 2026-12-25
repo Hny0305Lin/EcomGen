@@ -2,3 +2,64 @@
 .aiField{position:relative}.aiField>.ant-input,.aiField>.ant-input-affix-wrapper,.aiField>textarea{padding-right:94px}.aiWriteButton{position:absolute;right:8px;bottom:8px;z-index:2;display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border:1px solid var(--line-1);border-radius:5px;background:var(--bg-1);color:var(--text-2);cursor:pointer;font-size:11px;line-height:1.2}.aiWriteButton:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}.aiWriteButton:disabled{opacity:.55;cursor:wait}.tagField{position:relative;padding-bottom:29px}.tagField .aiWriteButton{right:0;bottom:0}.tutorialFigure{margin:16px 0 0;padding:12px;border:1px solid var(--line-1);border-radius:var(--radius-s);background:var(--bg-2)}.tutorialFigure img{display:block;width:100%;max-height:440px;object-fit:contain;border-radius:5px;background:var(--bg-1)}.tutorialFigure figcaption{margin-top:8px;color:var(--text-3);font-size:12px;line-height:1.6}
 .guideBullet{margin-top:-8px!important;padding-left:2px}.guideBullet::first-letter{color:var(--accent)}
 .autoFillNotice{display:flex;align-items:center;gap:10px;margin-top:14px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--accent) 35%,var(--line-1));border-radius:7px;background:color-mix(in srgb,var(--accent) 8%,var(--bg-1));color:var(--text-2);font-size:12px;line-height:1.5}.autoFillNotice strong{color:var(--accent);white-space:nowrap}.autoFillNotice span{color:var(--text-3)}.autoFillNotice button{margin-left:auto;border:0;background:transparent;color:var(--text-3);font-size:17px;line-height:1;cursor:pointer;padding:0 3px}
+
+.page { container-type: inline-size; }
+.header, .heading { flex-wrap: wrap; }
+.header { gap: 14px; }
+.subtle, .proof figcaption { font-size: 12px; line-height: 1.7; color: var(--text-3); }
+.reference { display: grid; grid-template-columns: minmax(128px, 21%) minmax(0, 1fr); gap: clamp(16px, 3cqw, 36px); align-items: center; }
+.referenceFields, .ideas, .suggestion { display: grid; min-width: 0; gap: 12px; font-size: 13px; }
+.referenceFields strong { display: flex; gap: 7px; align-items: center; }
+.referenceFields .heading :global(.ant-select) { min-width: 172px; }
+.proof { width: 100%; max-width: 220px; margin: 0 auto; text-align: center; container-type: inline-size; }
+.proofSheet { display: flex; flex-direction: column; aspect-ratio: 3/4; overflow: hidden; background: #faf7f0; color: #36404e; box-shadow: 0 4px 16px #241d100f; border: 1px solid var(--line-1); border-radius: 6px; }
+.proofSheet > strong { display: flex; align-items: center; height: 12.5%; padding: 0 5%; flex: none; color: var(--ink); background: var(--paper); white-space: nowrap; text-align: left; }
+.proofSheet[data-style="NEON"] strong { text-shadow: .4cqw .4cqw 0 #ae1c62; }
+.proofSheet[data-style="HAND"] strong { font-family: KaiTi, STKaiti, cursive; text-decoration: underline; text-decoration-color: #be7057; text-underline-offset: 1cqw; }
+.proofSheet[data-style="CLASSIC"] { padding: 4% 5%; }
+.proofSheet[data-style="CLASSIC"] .proofImage { padding: 4% 8%; }
+.proofSheet > div:last-child { display: flex; justify-content: space-between; align-items: center; height: 5.6%; padding: 0 4%; font-size: 2.8cqw; }
+.proofImage { flex: 1; min-height: 0; display: grid; grid-template: minmax(0,1fr) / minmax(0,1fr); place-items: center; }
+.proofImage img, .proofImage svg { width: 100%; height: 100%; object-fit: contain; }
+.proof figcaption { margin: 8px 0 0; font-size: 11px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.swatches button { color: var(--text-2); border: 1px solid var(--line-1); background: var(--bg-1); border-radius: 6px; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 7px; cursor: pointer; }
+.swatches button[aria-pressed="true"], .swatches button:hover { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb,var(--accent) 6%,var(--bg-1)); }
+.swatches i { width: 13px; height: 16px; border-radius: 3px; background: linear-gradient(135deg, var(--ink) 39%, var(--paper) 40%); box-shadow: inset 0 0 0 1px #5552; }
+.page [data-style="WARM"] { --ink: #fff2d6; --paper: #503128; }
+.page [data-style="NEON"] { --ink: #ffb4da; --paper: #291630; }
+.page [data-style="HAND"] { --ink: #832f3d; --paper: #fff6e9; }
+.page [data-style="CLASSIC"] { --ink: #182230; --paper: #faf7f0; }
+.page [data-style="PHOTO"] { --ink: #d4c2a9; --paper: #f5ead8; }
+.ideas, .suggestion { border-radius: 8px; padding: 14px; background: var(--bg-2); overflow-wrap: anywhere; }
+.suggestion { white-space: pre-wrap; line-height: 1.7; border-left: 3px solid var(--accent); }
+.config { grid-template-columns: repeat(2, minmax(0,1fr)); }
+.outline { display: grid; gap: 7px; }
+.outlineRow { display: grid; grid-template-columns: 24px minmax(0,1fr) auto auto auto; align-items: center; gap: 6px; }
+.outlineRow>span { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.outlineRow button { padding-inline: 10px; }
+.aiField > :global(.ant-input-affix-wrapper), .aiField > textarea { padding-right: 102px; }
+.aiField > :global(.ant-input-affix-wrapper) + .aiWriteButton { bottom: 5px; }
+.tags :global(.ant-input-affix-wrapper) { width: calc(25% - 6px); min-width: 145px; }
+.tags :global(.ant-input-suffix) button { background: none; color: var(--text-3); cursor: pointer; font-size: 15px; border: 0; }
+.aiWriteButton:disabled { cursor: not-allowed; }
+.cardText { grid-template-columns: minmax(0,1fr); }
+.cardText small, .asset strong { word-break: break-all; }
+.zipLink { color: var(--accent); }
+@container (max-width: 710px) {
+  .grid { grid-template-columns: 1fr; }
+  .panel { padding: 15px; }
+  .asset { grid-template-columns: 48px minmax(0,1fr); }
+  .asset > :global(.ant-select) { grid-column: 1 / -1; width: 100%; }
+  .tags :global(.ant-input-affix-wrapper) { width: calc(50% - 4px); }
+  .heading h2 { font-size: 18px; }
+}
+@container (max-width: 525px) {
+  .reference, .config { grid-template-columns: minmax(0,1fr); }
+  .proof { max-width: 155px; }
+  .upload input { width: 100%; }
+  .outlineRow button { padding-inline: 6px; }
+  .outlineRow { gap: 4px; }
+  .autoFillNotice { flex-wrap: wrap; }
+  .tags :global(.ant-input-affix-wrapper) { width: 100%; }
+}

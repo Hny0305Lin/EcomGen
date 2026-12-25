@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { isSeriesTruth, SERIES_SHOTS, seriesImageInputLimit, type ModelSpec, type ReferenceSeriesInput, type SeriesEvidence } from "@ecomgen/contracts";
+import { isSeriesTruth, SERIES_SHOTS, seriesImageInputLimit, socialShotDefinition, type ModelSpec, type ReferenceSeriesInput, type SeriesEvidence } from "@ecomgen/contracts";
 import { requestFingerprint, type AssetRecord, type ProjectRecord } from "@ecomgen/core";
 import type { ApiContext } from "./context.js";
 import { ApiError } from "./errors.js";
@@ -25,16 +25,16 @@ export function validateSeriesEvidence(evidence: SeriesEvidence[], project: Proj
   return normalized;
 }
 
-export function prepareReferenceSeries(ctx: ApiContext, project: ProjectRecord, input: ReferenceSeriesInput, instruction: string, idempotencyKey: unknown) {
+/** 文案和出图在入队前共用项目归属、同款证据与参考用途检查。 */
+export function resolveSeriesAssets(ctx: ApiContext, project: ProjectRecord, sources: ReferenceSeriesInput["sources"], social: boolean) {
   const assetsById = new Map(ctx.repository.listAssets(project.id).map((asset) => [asset.id, asset]));
-  const roles = new Map(input.sources.map((source) => [source.assetId, source.role]));
-  const productCount = input.sources.filter((source) => isSeriesTruth(source.role)).length;
-  if (roles.size !== input.sources.length || productCount === 0 || (!input.socialCard && input.sources.length < 3) || (input.sources.length === 6 && productCount !== 1)) {
+  const productCount = sources.filter((source) => isSeriesTruth(source.role)).length;
+  if (new Set(sources.map(source => source.assetId)).size !== sources.length || productCount === 0 || (!social && (sources.length < 3 || (sources.length === 6 && productCount !== 1)))) {
     throw new ApiError(400, "VALIDATION_ERROR", "请提供同款商品图和不同参考素材，最多可选择六张图");
   }
-  const assets = input.sources.map((source) => {
+  return sources.map((source) => {
     const asset = assetsById.get(source.assetId);
-    const socialReference = Boolean(input.socialCard) && !isSeriesTruth(source.role);
+    const socialReference = social && !isSeriesTruth(source.role);
     const compatible = socialReference ? asset?.role === (source.role === "LAYOUT" ? "LAYOUT_REFERENCE" : "STYLE_REFERENCE")
       : isSeriesTruth(source.role) ? asset?.role === "PRODUCT_TRUTH" : asset?.role !== "PRODUCT_TRUTH";
     if (!asset?.mimeType.startsWith("image/") || !compatible) {
@@ -42,13 +42,18 @@ export function prepareReferenceSeries(ctx: ApiContext, project: ProjectRecord, 
     }
     return asset satisfies AssetRecord;
   });
+}
+
+export function prepareReferenceSeries(ctx: ApiContext, project: ProjectRecord, input: ReferenceSeriesInput, instruction: string, idempotencyKey: unknown) {
+  const assets = resolveSeriesAssets(ctx, project, input.sources, Boolean(input.socialCard));
+  const roles = new Map(input.sources.map((source) => [source.assetId, source.role]));
   let modelIdentity: { name: string; spec: ModelSpec; notes: string } | undefined;
   if (input.modelId) {
     if (input.genericModel) throw new ApiError(400, "VALIDATION_ERROR", "选择模特库身份档案后，请关闭通用成人模特");
     const model = ctx.repository.getModel(input.modelId);
     const modelSource = input.sources.filter((source) => source.role === "MODEL");
     const selectedPortrait = model ? ctx.repository.listModelPortraits(model.id).find((portrait) => portrait.selected) : undefined;
-    const portraitAsset = modelSource.length === 1 ? assetsById.get(modelSource[0]!.assetId) : undefined;
+    const portraitAsset = modelSource.length === 1 ? assets.find(asset => asset.id === modelSource[0]!.assetId) : undefined;
     if (!model || !selectedPortrait || !portraitAsset || portraitAsset.hash !== selectedPortrait.hash) {
       throw new ApiError(400, "VALIDATION_ERROR", "所选模特的定妆照已变化或缺失，请重新从模特库添加");
     }
@@ -71,8 +76,8 @@ export function prepareReferenceSeries(ctx: ApiContext, project: ProjectRecord, 
     throw new ApiError(400, "VALIDATION_ERROR", "小红书图文页数必须与已编辑大纲的页面数量一致");
   }
   const selectedShots = input.shotIds;
-  const allowed = new Set(SERIES_SHOTS.filter((shot) => input.family === "APPAREL" || !shot.model || shot.id === "cover").map((shot) => shot.id));
-  if (socialCard && input.family !== "APPAREL") throw new ApiError(400, "VALIDATION_ERROR", "小红书镜前穿搭需在项目中选择服饰类");
+  const allowed = new Set(SERIES_SHOTS.filter((shot) => socialCard ? socialShotDefinition(shot.id, input.family) : input.family === "APPAREL" || !shot.model || shot.id === "cover").map((shot) => shot.id));
+  if (socialCard?.photoDirection && input.family !== "APPAREL") throw new ApiError(400, "VALIDATION_ERROR", "穿搭图片方向需要服饰类分镜");
   if (selectedShots.some((id) => !allowed.has(id))) throw new ApiError(400, "VALIDATION_ERROR", "包含当前类目不支持的镜头");
   verifyModel(ctx.repository, project.reasoningProviderId, project.reasoningModelId, "reasoning");
   verifyModel(ctx.repository, project.imageProviderId, project.imageModelId, "image");

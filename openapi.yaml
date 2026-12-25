@@ -3211,6 +3211,23 @@ components:
               minimum: 3
               maximum: 9
               type: integer
+            photoDirection:
+              type: string
+              enum:
+                - MIRROR
+                - DAILY
+            coverStyle:
+              type: string
+              enum:
+                - PHOTO
+                - WARM
+                - NEON
+                - HAND
+            coverTitle:
+              maxLength: 20
+              pattern: ^[^\r\n]*$
+              description: 仅用于封面排版的短句，空字符串表示不印标题，与发布标题独立。
+              type: string
         modelId:
           format: uuid
           description: 选用模特库身份档案；需同时提供该模特当前选定的定妆照作为 MODEL 素材。
@@ -4016,6 +4033,32 @@ components:
       properties:
         target:
           $ref: "#/components/schemas/CopywritingTarget"
+        socialSources:
+          minItems: 1
+          maxItems: 6
+          type: array
+          items:
+            type: object
+            required:
+              - assetId
+              - role
+            properties:
+              assetId:
+                format: uuid
+                type: string
+              role:
+                type: string
+                enum:
+                  - PRODUCT
+                  - FRONT
+                  - BACK
+                  - DETAIL
+                  - TRY_ON
+                  - MODEL
+                  - POSE
+                  - STYLE
+                  - LAYOUT
+                  - COPY
         regenerationKey:
           description: Unique key for an intentional copywriting run.
           minLength: 1

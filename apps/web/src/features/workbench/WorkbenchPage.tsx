@@ -64,6 +64,9 @@ export function WorkbenchPage() {
     nextParams.delete("item");
     nextParams.delete("batch");
     nextParams.delete("output");
+    nextParams.delete("xiaohongshu");
+    nextParams.delete("autofill");
+    nextParams.delete("case");
     void navigate(`/projects/${projectId}?${nextParams.toString()}`, { replace: true });
   };
 
@@ -150,7 +153,7 @@ export function WorkbenchPage() {
         </aside>
         <main className={styles.preview}>
           {searchParams.get("xiaohongshu") === "1" ? (
-            <SocialStudio detail={detail} />
+            <SocialStudio key={detail.id} detail={detail} />
           ) : view === "setup" && sku ? (
             <SkuBatchPanel key={detail.id} detail={project.data} ratio={displayRatio ?? detail.imageAspectRatio} selected={sku} onSelect={openSku} />
           ) : view === "setup" ? (

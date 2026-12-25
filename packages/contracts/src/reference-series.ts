@@ -27,7 +27,14 @@ const Annotations = Type.Array(Evidence, { maxItems: 2 });
 
 export const ReferenceSeriesInput = Type.Object({
   sources: Type.Array(Source, { minItems: 1, maxItems: 6 }),
-  socialCard: Type.Optional(Type.Object({ system: Type.Union([Type.Literal("EDITORIAL"), Type.Literal("SWISS")]), theme: Type.Union([Type.Literal("CHALK"), Type.Literal("SLATE"), Type.Literal("BERRY"), Type.Literal("MOSS")]), pageCount: Type.Integer({ minimum: 3, maximum: 9 }) })),
+  socialCard: Type.Optional(Type.Object({
+    system: Type.Union([Type.Literal("EDITORIAL"), Type.Literal("SWISS")]),
+    theme: Type.Union([Type.Literal("CHALK"), Type.Literal("SLATE"), Type.Literal("BERRY"), Type.Literal("MOSS")]),
+    pageCount: Type.Integer({ minimum: 3, maximum: 9 }),
+    photoDirection: Type.Optional(Type.Union([Type.Literal("MIRROR"), Type.Literal("DAILY")])),
+    coverStyle: Type.Optional(Type.Union([Type.Literal("PHOTO"), Type.Literal("WARM"), Type.Literal("NEON"), Type.Literal("HAND")])),
+    coverTitle: Type.Optional(Type.String({ maxLength: 20, pattern: "^[^\\r\\n]*$", description: "仅用于封面排版的短句，空字符串表示不印标题，与发布标题独立。" })),
+  })),
   modelId: Type.Optional(Type.String({ format: "uuid", description: "选用模特库身份档案；需同时提供该模特当前选定的定妆照作为 MODEL 素材。" })),
   evidence: Annotations,
   autoGenerate: Type.Boolean(),
@@ -36,6 +43,26 @@ export const ReferenceSeriesInput = Type.Object({
   shotIds: Type.Array(Type.String(), { minItems: 1, maxItems: 13, uniqueItems: true }),
 }, { $id: "#/components/schemas/ReferenceSeriesInput" });
 export type ReferenceSeriesInput = Static<typeof ReferenceSeriesInput>;
+export type SocialCard = NonNullable<ReferenceSeriesInput["socialCard"]>;
+
+/** 同一份分镜定义用于页面预览和规划，避免竖版任务沿用横构图或静物页带入人像。 */
+export function socialShotDefinition(id: string, family: ReferenceSeriesInput["family"]): SeriesShotDefinition | undefined {
+  const shot = SERIES_SHOTS.find((entry) => entry.id === id);
+  if (!shot) return undefined;
+  if (family === "GENERAL" && shot.model) {
+    const view = productViews[id];
+    if (!view) return undefined;
+    return { ...shot, ratio: "3:4", model: false, template: "hero-image", label: view[0], intent: view[1] };
+  }
+  return { ...shot, ratio: "3:4" };
+}
+
+const productViews: Record<string, [string, string]> = {
+  cover: ["商品封面", "单品居中，留出呼吸空间"],
+  full: ["商品全景", "完整呈现商品外形和比例"],
+  half: ["局部构图", "拉近拍摄原图可辨认的局部形状"],
+  phone: ["手机随拍", "自然光下的桌面手机随拍，保留真实比例"],
+};
 
 export const SeriesShot = Type.Object({
   planJobId: AssetId,

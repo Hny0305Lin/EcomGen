@@ -1,10 +1,13 @@
 import { App, Button, Input, Select, Spin, Tag } from "antd";
 import { BookOpen, Copy, Download, RefreshCw, Sparkles, WandSparkles } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { defaultSeriesShotIds } from "@ecomgen/contracts";
+import { isSeriesTruth, socialShotDefinition, type ReferenceSeriesInput, type SeriesSourceRole } from "@ecomgen/contracts";
 import type { ProjectDetail } from "../../api/adapters/projectDetail";
-import { api } from "../../api/client";
+import { useCreatePlanningJob } from "../../api/hooks/usePlanning";
+import { randomUuid } from "../../lib/randomUuid";
+import { SocialReference } from "./SocialReference";
+import { defaultOutline, imageBrief, parseCopy, projectRole, socialDefaults, socialShots, socialSources, uniqueTags, writingBrief, type CopyField, type SocialPreferences } from "./socialDraft";
 import { useUpdateAssetRole, useUploadAsset } from "../../api/hooks/useAssets";
 import { useCopywritingResult, useCreateCopywritingJob } from "../../api/hooks/useCopywriting";
 import { useCreateGenerationJobs } from "../../api/hooks/useGeneration";
@@ -12,44 +15,42 @@ import { useCreateExportJob, useExport } from "../../api/hooks/useExport";
 import { exportDownloadUrl } from "../../api/adapters/projectDetail";
 import { useJobStatus } from "../../api/hooks/useJobs";
 import { useProject } from "../../api/hooks/useProjects";
-import { useUpdateStoryboardItem } from "../../api/hooks/useStoryboard";
+import { useConfirmStoryboard, useUpdateStoryboardItem } from "../../api/hooks/useStoryboard";
 import { assetPreviewUrl, outputPreviewUrl } from "../../lib/assetUrl";
 import styles from "./socialStudio.module.css";
 
-type Role = "PRODUCT" | "FRONT" | "BACK" | "DETAIL" | "TRY_ON" | "MODEL" | "POSE" | "STYLE" | "LAYOUT" | "COPY";
+type Role = SeriesSourceRole;
 const labels: Record<Role, string> = { PRODUCT: "PRODUCT_TRUTH · 商品真值", FRONT: "同款正面证据", BACK: "同款背面证据", DETAIL: "DETAIL_EVIDENCE · 细节证据", TRY_ON: "已获授权的同款试穿", MODEL: "已获授权的成人模特身份", POSE: "MODEL_OR_POSE_REFERENCE · 姿态", STYLE: "STYLE_REFERENCE · 氛围", LAYOUT: "版式构图参考", COPY: "COPY_REFERENCE · 文案语气" };
 const themeOptions = [{ value: "CHALK", label: "暖纸 Editorial" }, { value: "SLATE", label: "冷石 Swiss" }, { value: "BERRY", label: "莓粉 Editorial" }, { value: "MOSS", label: "鼠尾草 Swiss" }];
-const initialCopy = { title: "浅色系秋冬穿搭｜镜前这样拍更利落", body: "用镜前全身构图记录搭配层次。\n手机遮脸，镜中保留头顶与鞋尖空间。\n柔和窗边自然光下，逐项核对商品图中能看清的结构。\nEcomGen 案例演示，请替换为本人商品图。", tags: ["浅色系穿搭", "秋冬穿搭", "镜前穿搭", "穿搭拍照"] };
-type AssistField = { kind: "title" | "body" | "tags" | "instruction" | "page"; itemId?: string } | null;
+type Focus = CopyField | "all" | "instruction" | "page";
+type WritingRequest = { kind: Focus; id: string; itemId?: string };
 
-function projectSocialDefaults(detail: ProjectDetail, caseMode: boolean) {
-  const description = detail.productDescription?.trim() || "请以当前项目商品真值图为准，缺少证据的结构先标为待补素材。";
-  const name = detail.name.trim() || "当前商品";
-  const shortName = Array.from(name).slice(0, 10).join("");
-  return {
-    instruction: caseMode
-      ? "浅色系秋冬镜前穿搭案例演示，素材为需要替换的商品图占位。每页只说一个搭配或构图要点。商品结构只依据本项目同款真值图。缺少真实衣物或模特素材时标为 AI 示意 / 需要替换为本人商品图，不虚构背面、面料、身材效果或买家实拍。"
-      : `围绕「${name}」制作原创小红书图文。${description} 每页只表达一个要点，镜前、平铺与细节页均以商品真值图为准，不补写未经核实的结构、身材效果、功能或卖点。`,
-    copy: {
-      title: shortName.length >= 4 ? `${shortName}｜镜前这样拍更利落`.slice(0, 20) : initialCopy.title,
-      body: `${description}\n\n建议使用镜前或平铺构图，先核对颜色、轮廓和能看清的结构。\n案例演示，请替换为本人商品图。`,
-      tags: initialCopy.tags,
-    },
-  };
+function readLocal<T>(key: string, fallback: T): T {
+  try { return JSON.parse(localStorage.getItem(key) ?? "null") ?? fallback; }
+  catch { return fallback; }
 }
 
-function AiWriteButton({ label, loading, onClick }: { label: string; loading: boolean; onClick: () => void }) {
-  return <button type="button" className={styles.aiWriteButton} aria-label={label} disabled={loading} onClick={onClick}>
+function candidateText(content?: string) {
+  if (!content) return;
+  try {
+    const value = JSON.parse(content) as { content?: string };
+    return typeof value.content === "string" ? value.content : undefined;
+  } catch { return; }
+}
+
+function AiWriteButton({ label, loading, disabled, onClick }: { disabled: boolean; label: string; loading: boolean; onClick: () => void }) {
+  return <button type="button" className={styles.aiWriteButton} aria-label={label} disabled={loading || disabled} onClick={onClick}>
     <WandSparkles size={13} strokeWidth={1.8} aria-hidden />
     <span>{loading ? "生成中" : "AI 帮写"}</span>
   </button>;
 }
 
+/** 按项目隔离创作草稿，任务结果由项目查询恢复。 */
 export function SocialStudio({ detail }: { detail: ProjectDetail }) {
   const navigate = useNavigate();
   const { notification } = App.useApp();
   const refresh = useProject(detail.id);
-  const current = refresh.data ?? detail;
+  const current = detail;
   const upload = useUploadAsset();
   const updateAssetRole = useUpdateAssetRole(detail.id);
   const copyStart = useCreateCopywritingJob(detail.id);
@@ -60,137 +61,199 @@ export function SocialStudio({ detail }: { detail: ProjectDetail }) {
   const exportRecord = useExport(exportId);
   const [files, setFiles] = useState<File[]>([]);
   const [searchParams] = useSearchParams();
-  const query = searchParams;
-  const caseMode = query.get("case") === "wardrobe";
-  const autofillMode = query.get("autofill") === "1";
-  const [autoFillNotice, setAutoFillNotice] = useState(autofillMode);
-  const defaults = useMemo(() => projectSocialDefaults(detail, caseMode), [caseMode, detail]);
-  const autoFilled = useRef(false);
-  const [roles, setRoles] = useState<Record<string, Role>>(() => { try { const value = localStorage.getItem(`xiaohongshu-roles:${detail.id}`); return value ? JSON.parse(value) as Record<string, Role> : Object.fromEntries(detail.assets.map(asset => [asset.id, asset.role === "PRODUCT_TRUTH" ? "PRODUCT" : asset.role === "LAYOUT_REFERENCE" ? "LAYOUT" : "STYLE"])); } catch { return Object.fromEntries(detail.assets.map(asset => [asset.id, asset.role === "PRODUCT_TRUTH" ? "PRODUCT" : asset.role === "LAYOUT_REFERENCE" ? "LAYOUT" : "STYLE"])); } });
-  const [instruction, setInstruction] = useState(() => localStorage.getItem(`xiaohongshu-instruction:${detail.id}`) ?? defaults.instruction);
-  const defaultOutline = ["cover", "full", "half", "phone", "lifestyle"];
+  const wardrobe = searchParams.get("case") === "wardrobe";
+  const defaults = socialDefaults(detail, wardrobe);
+  const key = (name: string) => `xiaohongshu-${name}:${detail.id}`;
+  const [restored] = useState(() => Boolean(localStorage.getItem(key("copy")) || localStorage.getItem(key("instruction"))));
+  const [notice, setNotice] = useState(() => searchParams.get("autofill") === "1");
+  const [roles, setRoles] = useState(() => readLocal<Record<string, Role>>(key("roles"), {}));
+  const [instruction, setInstruction] = useState(() => localStorage.getItem(key("instruction")) ?? defaults.instruction);
+  const [prefs, setPrefs] = useState<SocialPreferences>(() => ({ ...defaults.prefs, ...readLocal(key("reference"), {}) }));
   const [outline, setOutline] = useState<string[]>(() => {
-    try { const saved = localStorage.getItem(`xiaohongshu-outline:${detail.id}`); if (saved) { const parsed = JSON.parse(saved) as unknown; if (Array.isArray(parsed) && parsed.length >= 3 && parsed.length <= 9 && parsed.every(value => typeof value === "string")) return parsed as string[]; } } catch { /* Use this case's initial outline. */ }
-    return caseMode ? ["cover", "full", "half", "phone", "lifestyle"] : defaultOutline;
+    const saved = readLocal<unknown>(key("outline"), null);
+    return Array.isArray(saved) && saved.length >= 3 && saved.length <= 9 && saved.every(id => socialShots.includes(id)) ? saved : defaultOutline;
   });
-  const pages = outline.length;
-  const [system, setSystem] = useState<"EDITORIAL" | "SWISS">(() => localStorage.getItem(`xiaohongshu-system:${detail.id}`) === "SWISS" ? "SWISS" : caseMode ? "SWISS" : "EDITORIAL");
-  const [theme, setTheme] = useState<"CHALK" | "SLATE" | "BERRY" | "MOSS">(() => { const value = localStorage.getItem(`xiaohongshu-theme:${detail.id}`); return value === "SLATE" || value === "BERRY" || value === "MOSS" ? value : caseMode ? "SLATE" : "CHALK"; });
-  const [copyValue, setCopyValue] = useState(() => { try { const value = localStorage.getItem(`xiaohongshu-copy:${detail.id}`); return value ? JSON.parse(value) as typeof initialCopy : defaults.copy; } catch { return defaults.copy; } });
-  const [copyEdited, setCopyEdited] = useState(() => Boolean(localStorage.getItem(`xiaohongshu-copy:${detail.id}`)));
-  const setCopy = (value: typeof initialCopy) => { setCopyEdited(true); setCopyValue(value); };
-  const [assistField, setAssistField] = useState<AssistField>(null);
-  const copy = copyValue;
-  useEffect(() => { localStorage.setItem(`xiaohongshu-copy:${detail.id}`, JSON.stringify(copy)); }, [copy, detail.id]);
-  useEffect(() => { localStorage.setItem(`xiaohongshu-outline:${detail.id}`, JSON.stringify(outline)); }, [outline, detail.id]);
-  useEffect(() => { localStorage.setItem(`xiaohongshu-instruction:${detail.id}`, instruction); }, [instruction, detail.id]);
-  useEffect(() => { localStorage.setItem(`xiaohongshu-system:${detail.id}`, system); }, [system, detail.id]);
-  useEffect(() => { localStorage.setItem(`xiaohongshu-theme:${detail.id}`, theme); }, [theme, detail.id]);
-  const [copyJobId, setCopyJobId] = useState<string>();
-  const [assistJobId, setAssistJobId] = useState<string>();
+  const [system, setSystem] = useState<"EDITORIAL" | "SWISS">(() => {
+    const saved = localStorage.getItem(key("system"));
+    return saved === "SWISS" || saved === "EDITORIAL" ? saved : wardrobe ? "SWISS" : "EDITORIAL";
+  });
+  const [theme, setTheme] = useState<"CHALK" | "SLATE" | "BERRY" | "MOSS">(() => {
+    const saved = localStorage.getItem(key("theme"));
+    return system === "SWISS" ? saved === "MOSS" ? "MOSS" : "SLATE" : saved === "BERRY" ? "BERRY" : "CHALK";
+  });
+  const [copy, setCopy] = useState(() => parseCopy(localStorage.getItem(key("copy"))) ?? defaults.copy);
+  const [request, setRequest] = useState<WritingRequest | undefined>(() => readLocal(key("request"), undefined));
+  const [pageEdits, setPageEdits] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const copyJob = current.jobs.find(job => job.id === copyJobId) ?? current.jobs.find(job => job.type === "COPYWRITE" && job.input?.target === "XIAOHONGSHU");
-  const copyStatus = useJobStatus(copyJobId);
-  const assistStatus = useJobStatus(assistJobId);
-  useEffect(() => { if (!copyJobId && copyJob) setCopyJobId(copyJob.id); }, [copyJobId, copyJob?.id]);
-  const copyResult = useCopywritingResult(copyJobId, copyJob?.status === "SUCCEEDED" || copyStatus.data?.status === "SUCCEEDED");
-  const assistResult = useCopywritingResult(assistJobId, assistStatus.data?.status === "SUCCEEDED");
-  const planJobId = current.jobs.find(job => job.type === "PLAN" && job.referenceSeries && Boolean((job.input?.referenceSeries as { socialCard?: unknown } | undefined)?.socialCard))?.id;
-  const cards = current.items.filter(item => item.series?.contentChannel && item.series.planJobId === planJobId);
+  const planning = useCreatePlanningJob(detail.id);
+  const confirm = useConfirmStoryboard(detail.id);
+  const family = prefs.image === "GENERAL" ? "GENERAL" : "APPAREL";
+  const pages = outline.length;
+  const sources = socialSources(current.assets, roles);
+  const productId = sources.find(source => isSeriesTruth(source.role))?.assetId;
+  const canStart = Boolean(productId) && sources.length <= 6 && !updateAssetRole.isPending && !upload.isPending;
+  const options = socialShots.flatMap(id => {
+    const shot = socialShotDefinition(id, family);
+    if (!shot) return [];
+    const label = id === "full" && prefs.image === "MIRROR" ? "镜前全身" : id === "cover" ? "封面" : id === "selfie" ? "自然自拍" : id === "face-obscured" ? "手机遮脸" : shot.label;
+    return [{ label, value: id }];
+  });
+  const nextShot = options.find(entry => !outline.includes(entry.value));
+  const invalidOutline = new Set(outline).size !== pages || outline.some(id => !options.some(entry => entry.value === id));
+  const planJob = current.jobs.find(job => job.type === "PLAN" && job.referenceSeries && Boolean((job.input?.referenceSeries as ReferenceSeriesInput | undefined)?.socialCard));
+  const planJobId = planJob?.id;
+  const snapshot = planJob?.input?.referenceSeries as ReferenceSeriesInput | undefined;
+  const activeJob = planJob?.status === "QUEUED" || planJob?.status === "RUNNING";
+  const cards = current.items.filter(item => item.series?.contentChannel && item.series.planJobId === planJobId)
+    .sort((a,b) => (snapshot?.shotIds.indexOf(a.series!.shotId) ?? 0) - (snapshot?.shotIds.indexOf(b.series!.shotId) ?? 0));
+  const batchCount = snapshot?.socialCard?.pageCount ?? pages;
   const outputByItem = useMemo(() => {
     const latest = new Map<string, (typeof current.outputs)[number]>();
+    if (!planJobId) return latest;
     for (const output of current.outputs) if (output.generationSnapshot?.series?.planJobId === planJobId && !latest.has(output.storyboardItemId)) latest.set(output.storyboardItemId, output);
     return latest;
   }, [current.outputs, planJobId]);
   const assets = new Map(current.assets.map(asset => [asset.id, asset]));
-  const activeJob = current.jobs.find(job => job.id === planJobId && (job.status === "QUEUED" || job.status === "RUNNING"));
-  useEffect(() => { if (!copyEdited && copyResult.data?.content) { try { const value = JSON.parse(copyResult.data.content) as typeof initialCopy; if (value.title && value.body && value.tags) { setCopyValue(value); localStorage.setItem(`xiaohongshu-copy:${detail.id}`, JSON.stringify(value)); } } catch { /* Keep editable local text on an older plain-text result. */ } } }, [copyResult.data, copyEdited, detail.id]);
-  useEffect(() => { if ((system === "EDITORIAL" && (theme === "SLATE" || theme === "MOSS")) || (system === "SWISS" && (theme === "CHALK" || theme === "BERRY"))) setTheme(system === "EDITORIAL" ? "CHALK" : "SLATE"); }, [system, theme]);
+  const writingJob = useJobStatus(request?.id);
+  const response = useCopywritingResult(request?.id, writingJob.data?.status === "SUCCEEDED");
+  const writingError = writingJob.isError || response.isError || ["FAILED", "CANCELLED"].includes(writingJob.data?.status ?? "");
+  const writing = copyStart.isPending || Boolean(request && !writingError && !response.data);
+  const draft = parseCopy(response.data?.content ?? null);
+  const proposedText = candidateText(response.data?.content);
+  const isActive = (itemId: string) => current.jobs.some(job => job.storyboardItemId === itemId && (job.status === "RUNNING" || job.status === "QUEUED"));
+  const missing = cards.filter(item => {
+    const task = current.jobs.find(job => job.storyboardItemId === item.id);
+    return !item.series?.blocked && !outputByItem.has(item.id) && !isActive(item.id) && !(task?.status === "FAILED" && !task.retryable);
+  });
+  const tagsText = uniqueTags(copy.tags).map(tag => "#" + tag).join(" ");
+  const hasDraft = cards.some(item => item.status === "DRAFT");
+
   useEffect(() => {
-    if (!assistResult.data?.content || !assistField) return;
-    try {
-      const parsed = JSON.parse(assistResult.data.content) as { title?: string; body?: string; tags?: string[]; content?: string };
-      if (assistField.kind === "title" && parsed.title) setCopy({ ...copy, title: parsed.title });
-      if (assistField.kind === "body" && parsed.body) setCopy({ ...copy, body: parsed.body });
-      if (assistField.kind === "tags" && Array.isArray(parsed.tags)) setCopy({ ...copy, tags: parsed.tags });
-      if (assistField.kind === "instruction" && parsed.content) setInstruction(parsed.content);
-      if (assistField.kind === "page" && parsed.content && assistField.itemId) void update.mutateAsync({ itemId: assistField.itemId, body: { promptInstruction: parsed.content } });
-    } catch {
-      notification.error({ title: "AI 帮写结果无法解析", description: "请保留当前内容并稍后重试。" });
-    } finally {
-      setAssistField(null);
-    }
-  }, [assistField, assistResult.data, copy, notification, update]);
-  useEffect(() => {
-    if (!autofillMode || autoFilled.current) return;
-    autoFilled.current = true;
-    setInstruction(defaults.instruction);
-    setOutline(["cover", "full", "half", "phone", "lifestyle"]);
-    setSystem(caseMode ? "SWISS" : "EDITORIAL");
-    setTheme(caseMode ? "SLATE" : "CHALK");
-    setCopyEdited(false);
-    setCopyValue(defaults.copy);
-    setAutoFillNotice(true);
-    localStorage.setItem(`xiaohongshu-instruction:${detail.id}`, defaults.instruction);
-    localStorage.setItem(`xiaohongshu-outline:${detail.id}`, JSON.stringify(["cover", "full", "half", "phone", "lifestyle"]));
-    localStorage.setItem(`xiaohongshu-copy:${detail.id}`, JSON.stringify(defaults.copy));
-    notification.success({ title: "已自动帮您填写", description: "已按当前项目预填主题、5 页大纲和文案草稿，请检查后再生成。" });
+    if (searchParams.get("autofill") !== "1") return;
     const next = new URLSearchParams(searchParams);
     next.delete("autofill");
     navigate(`/projects/${detail.id}?${next.toString()}`, { replace: true });
-  }, [autofillMode, autoFilled, caseMode, defaults, detail.id, navigate, notification]);
+  }, [detail.id, navigate, searchParams]);
+  useEffect(() => {
+    const values = { copy, outline, roles, reference: prefs, request };
+    for (const [name, value] of Object.entries(values)) {
+      const nameKey = `xiaohongshu-${name}:${detail.id}`;
+      if (value === undefined) localStorage.removeItem(nameKey);
+      else localStorage.setItem(nameKey, JSON.stringify(value));
+    }
+    localStorage.setItem(`xiaohongshu-instruction:${detail.id}`, instruction);
+    localStorage.setItem(`xiaohongshu-system:${detail.id}`, system);
+    localStorage.setItem(`xiaohongshu-theme:${detail.id}`, theme);
+  }, [copy, outline, roles, prefs, request, instruction, system, theme, detail.id]);
 
+  async function changeRole(assetId: string, role: Role) {
+    try {
+      const next = projectRole(role);
+      if (assets.get(assetId)?.role !== next) await updateAssetRole.mutateAsync({ assetId, role: next });
+      setRoles(previous => ({ ...previous, [assetId]: role }));
+    } catch (error) { notification.error({ title: "保存素材用途失败", description: String(error) }); }
+  }
   async function uploadFiles() {
     try {
-      for (const file of files.slice(0, Math.max(0, 6 - current.assets.length))) {
-        const product = !current.assets.some(asset => asset.role === "PRODUCT_TRUTH") && files.indexOf(file) === 0;
+      for (const file of files) {
+        const product = !productId && files.indexOf(file) === 0;
         const asset = await upload.mutateAsync({ projectId: detail.id, file, kind: product ? "PRODUCT" : "REFERENCE" });
-        setRoles(previous => ({ ...previous, [asset.id]: product ? "PRODUCT" : "STYLE" }));
+        setRoles(previous => ({ ...previous, [asset.id]: asset.role === "PRODUCT_TRUTH" ? "PRODUCT" : "STYLE" }));
       }
       setFiles([]);
     } catch (error) { notification.error({ title: "上传失败", description: error instanceof Error ? error.message : String(error) }); }
   }
-  async function run() {
-    if (!current.assets.some(asset => asset.role === "PRODUCT_TRUTH")) { notification.warning({ title: "请先上传并标记同款商品真值图" }); return; }
+
+  async function assist(kind: Focus, itemId?: string) {
+    if (!canStart || writing) return;
+    const card = cards.find(item => item.id === itemId);
+    const visual = kind === "instruction" || kind === "page";
+    const pagePlan = kind === "page" ? (current.jobs.find(job => job.id === card?.series?.planJobId)?.input?.referenceSeries as ReferenceSeriesInput | undefined) : undefined;
+    const pageSources = pagePlan?.sources ?? sources;
+    const writingPrefs = pagePlan?.socialCard ? {
+      ...prefs,
+      image: pagePlan.family === "GENERAL" ? "GENERAL" as const : pagePlan.socialCard.photoDirection ?? "APPAREL" as const,
+      style: pagePlan.socialCard.coverStyle ?? "CLASSIC" as const,
+      coverTitle: pagePlan.socialCard.coverTitle ?? "",
+    } : prefs;
+    const context = {
+      all: "生成一套独立的发布文案草稿。",
+      title: `只改写标题，当前标题「${copy.title}」`,
+      body: `只改写正文，当前正文「${copy.body}」`,
+      tags: `只生成 3–8 个标签，当前标签「${tagsText}」`,
+      instruction: `只改写图文计划。当前大纲 ${outline.map(id => options.find(o => o.value === id)?.label).join("、")}。${instruction}`,
+      page: `只改写「${card?.displayName}」的页面描述。${card ? pageEdits[card.id] ?? card.promptInstruction : ""}`,
+    }[kind];
+    const guide = visual ? imageBrief(writingPrefs, card?.series?.shotId) : writingBrief(prefs, kind);
+    const userInstruction = [context, guide].join("\n");
+    if (userInstruction.length > 4000) { notification.warning({ title: "帮写内容过长，请精简原稿后重试" }); return; }
+    try {
+      const job = await copyStart.mutateAsync({
+        target: visual ? "PLANNING_INSTRUCTION" : "XIAOHONGSHU", regenerationKey: randomUuid(), socialSources: pageSources, userInstruction,
+      });
+      setRequest({ kind, id: job.id, itemId });
+    } catch (error) { notification.error({ title: "文案任务提交失败", description: String(error) }); }
+  }
+
+  function accept(field: Focus) {
+    if (field === "all" && draft) setCopy({ ...draft, tags: uniqueTags(draft.tags) });
+    if (field === "title" && draft) setCopy({ ...copy, title: draft.title });
+    if (field === "body" && draft) setCopy({ ...copy, body: draft.body });
+    if (field === "tags" && draft) setCopy({ ...copy, tags: uniqueTags(draft.tags) });
+    if (field === "instruction" && proposedText) setInstruction(proposedText);
+    if (field === "page" && proposedText && request?.itemId) setPageEdits({ ...pageEdits, [request.itemId]: proposedText });
+    if (field === request?.kind) setRequest(undefined);
+  }
+
+  async function run(autoGenerate: boolean) {
+    if (!canStart || activeJob || invalidOutline) return;
+    const referenceSeries: ReferenceSeriesInput = {
+      sources, evidence: [], autoGenerate, genericModel: false, family, shotIds: outline,
+      socialCard: {
+        system, theme, pageCount: pages,
+        photoDirection: prefs.image === "MIRROR" || prefs.image === "DAILY" ? prefs.image : undefined,
+        coverStyle: prefs.style === "CLASSIC" ? undefined : prefs.style,
+        coverTitle: prefs.style === "PHOTO" ? "" : prefs.coverTitle.trim(),
+      },
+    };
+    const userInstruction = [instruction, imageBrief(prefs), `按选定的 ${pages} 页大纲逐页规划，使用 ${system} 版式。`].join("\n");
+    if (userInstruction.length > 4000) { notification.warning({ title: "图文计划过长，请精简后再提交" }); return; }
     setBusy(true);
     try {
-      const sources = current.assets.filter(asset => asset.mimeType.startsWith("image/")).map(asset => ({ assetId: asset.id, role: roles[asset.id] ?? (asset.role === "PRODUCT_TRUTH" ? "PRODUCT" : asset.role === "LAYOUT_REFERENCE" ? "LAYOUT" : "STYLE") }));
-      const referenceSeries = { sources, evidence: [], autoGenerate: true, genericModel: false, family: "APPAREL" as const, shotIds: outline.length ? outline : defaultSeriesShotIds("APPAREL"), socialCard: { system, theme, pageCount: pages } };
-      const response = await api.POST("/projects/{projectId}/planning-jobs", { params: { path: { projectId: detail.id } }, headers: { "Idempotency-Key": crypto.randomUUID() }, body: { userInstruction: "EcomGen Xiaohongshu " + instruction + " 使用" + system + "版式。", referenceSeries } });
-      if (!response.response.ok) throw new Error(response.error ? JSON.stringify(response.error) : "小红书图文计划提交失败");
-      const copyJob = await copyStart.mutateAsync({ target: "XIAOHONGSHU", regenerationKey: crypto.randomUUID() });
-      setCopyJobId(copyJob.id);
+      await planning.mutateAsync({ userInstruction, referenceSeries });
+      notification.success({ title: autoGenerate ? "已提交图文批次" : "已提交分镜规划，确认后再出图" });
+      if (autoGenerate) await assist("all");
       await refresh.refetch();
-      notification.success({ title: "图文批次已提交", description: "已开始大纲、文案和逐页图像任务" });
-    } catch (error) { notification.error({ title: "图文提交失败", description: error instanceof Error ? error.message : String(error) }); }
+    } catch (error) { notification.error({ title: "图文计划提交失败", description: String(error) }); }
     finally { setBusy(false); }
   }
-  async function redo(itemId: string, promptInstruction: string) {
-    const item = cards.find(card => card.id === itemId);
-    if (!item?.series) return;
-    try { const saved = await update.mutateAsync({ itemId, body: { promptInstruction } }); await generate.mutateAsync({ storyboardItemIds: [itemId], generationBatchId: item.series.planJobId, revision: "retry" }); void refresh.refetch(); return saved; }
-    catch (error) { notification.error({ title: "单页重做失败", description: error instanceof Error ? error.message : String(error) }); }
+
+  async function savePage(id: string) {
+    const promptInstruction = pageEdits[id];
+    if (promptInstruction === undefined) return;
+    await update.mutateAsync({ itemId: id, body: { promptInstruction } });
+    setPageEdits(previous => {
+      if (previous[id] !== promptInstruction) return previous;
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
   }
-  async function assist(field: Exclude<AssistField, null>) {
-    setAssistField(field);
+
+  async function generatePages(retryId?: string) {
+    const selection = retryId ? cards.filter(item => item.id === retryId) : missing;
+    const version = cards[0]?.storyboardVersion;
+    if (!selection.length || !planJobId || !version || busy) return;
+    setBusy(true);
     try {
-      const target = field.kind === "title" || field.kind === "body" || field.kind === "tags" ? "XIAOHONGSHU" : "PLANNING_INSTRUCTION";
-      const context = field.kind === "title"
-        ? `只改写标题，当前标题：${copy.title}`
-        : field.kind === "body"
-          ? `只改写正文，当前正文：${copy.body}`
-          : field.kind === "tags"
-            ? `只生成 3-8 个标签，当前标签：${copy.tags.join("、")}`
-            : field.kind === "instruction"
-              ? `只改写整套图文计划说明，当前说明：${instruction}`
-              : `只改写页面描述，页面：${cards.find(item => item.id === field.itemId)?.displayName ?? "当前页面"}`;
-      const job = await copyStart.mutateAsync({ target, regenerationKey: crypto.randomUUID(), userInstruction: context });
-      setAssistJobId(job.id);
-    } catch (error) {
-      setAssistField(null);
-      notification.error({ title: "AI 帮写提交失败", description: error instanceof Error ? error.message : String(error) });
-    }
+      for (const item of selection) await savePage(item.id);
+      if (hasDraft) await confirm.mutateAsync({ generationBatchId: planJobId, version });
+      await generate.mutateAsync({ storyboardItemIds: selection.map(item => item.id), generationBatchId: planJobId, revision: retryId ? "retry" : undefined });
+      notification.success({ title: retryId ? "已提交单页重做" : "已提交选定批次的缺页" });
+    } catch (error) { notification.error({ title: "出图提交失败", description: String(error) }); }
+    finally { void refresh.refetch(); setBusy(false); }
   }
+
   async function zip() {
     const outputIds = cards.map(item => outputByItem.get(item.id)?.id).filter((id): id is string => Boolean(id));
     if (!outputIds.length) return;
@@ -201,19 +264,136 @@ export function SocialStudio({ detail }: { detail: ProjectDetail }) {
   const [textUrl, setTextUrl] = useState("");
   useEffect(() => {
     if (typeof URL.createObjectURL !== "function") { setTextUrl(""); return undefined; }
-    const url = URL.createObjectURL(new Blob([copy.title + "\n\n" + copy.body + "\n\n" + copy.tags.map(tag => "#" + tag.replace(/^#/, "")).join(" ")], { type: "text/plain;charset=utf-8" }));
+    const url = URL.createObjectURL(new Blob([copy.title + "\n\n" + copy.body + "\n\n" + tagsText], { type: "text/plain;charset=utf-8" }));
     setTextUrl(url);
     return () => { if (typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(url); };
-  }, [copy]);
+  }, [copy, tagsText]);
   const rolesOptions = Object.entries(labels).map(([value, label]) => ({ value, label }));
-  useEffect(() => { localStorage.setItem(`xiaohongshu-roles:${detail.id}`, JSON.stringify(roles)); }, [detail.id, roles]);
-
+  const ai = (label: string, kind: Focus, id?: string) => <AiWriteButton label={label}
+    loading={writing && request?.kind === kind && request.itemId === id} disabled={!canStart || writing || busy}
+    onClick={() => void assist(kind, id)}/>;
+  const suggestion = (kind: Focus, itemId?: string) => {
+    if (!request || request.kind !== kind || request.itemId !== itemId) return null;
+    const canUse = kind === "instruction" || kind === "page" ? Boolean(proposedText) : Boolean(draft);
+    return <div className={styles.suggestion}>
+      {writing ? <span><Spin size="small"/> AI 草稿生成中，原稿可继续编辑</span> : <>
+        <div className={styles.heading}><strong>{writingError ? "帮写任务失败" : canUse ? "AI 候选 · 原稿已保留" : "无法解析草稿"}</strong>
+          <Button size="small" onClick={() => setRequest(undefined)}>收起</Button></div>
+        {canUse && <>
+          {(kind === "title" || kind === "all") && <b>{draft?.title}</b>}
+          {(kind === "body" || kind === "all") && <div>{draft?.body}</div>}
+          {(kind === "tags" || kind === "all") && <div>{uniqueTags(draft?.tags ?? []).map(tag => "#" + tag).join(" ")}</div>}
+          {proposedText && <div>{proposedText}</div>}
+          <div className={styles.actions}>
+            {kind === "all" && <><Button size="small" onClick={() => accept("title")}>只用标题</Button><Button size="small" onClick={() => accept("body")}>只用正文</Button><Button size="small" onClick={() => accept("tags")}>只用标签</Button></>}
+            <Button type="primary" size="small" onClick={() => accept(kind)}>{kind === "all" ? "替换整份文案" : "采用候选"}</Button>
+          </div>
+        </>}
+      </>}
+    </div>;
+  };
   return <main className={styles.page}>
-    <header className={styles.header}><div><span className={styles.kicker}>ECOMGEN / REDNOTE STUDIO · {detail.name}</span><h1>小红书图文</h1><p>商品真值、逐页进度、素材来源和版本保留在当前项目中。</p>{autoFillNotice ? <div className={styles.autoFillNotice} role="status"><strong>已自动帮您填写</strong><span>已按当前项目预填主题、5 页大纲和文案草稿，请检查后再生成。</span><button type="button" onClick={() => setAutoFillNotice(false)} aria-label="关闭自动填写提示">×</button></div> : null}</div><div className={styles.actions}><Button icon={<BookOpen size={15}/>} onClick={() => navigate("/help/xiaohongshu")}>小红书使用教程</Button><Button onClick={() => navigate("/library")}>小红书案例库</Button><Button onClick={() => navigate("/projects/" + detail.id + "?view=setup")}>返回工作台</Button></div></header>
-    <section className={styles.panel}><div className={styles.heading}><div><small>01 / INPUT</small><h2>上传商品图与标记素材用途</h2></div><Tag color="green">商品真值优先 · 最多 6 张</Tag></div><p>PRODUCT_TRUTH 决定颜色、轮廓与可见结构。POSE、STYLE、LAYOUT、COPY 只提供各自用途，不作为商品事实。</p><div className={styles.upload}><input aria-label="上传商品和参考图片" type="file" accept="image/*" multiple onChange={event => setFiles(Array.from(event.target.files ?? []))}/><Button onClick={() => void uploadFiles()} loading={upload.isPending} disabled={!files.length}>上传到项目</Button></div><div className={styles.assets}>{current.assets.map(asset => <div className={styles.asset} key={asset.id}><img src={assetPreviewUrl(asset)} alt={asset.originalName ?? "项目素材"}/><div><strong>{asset.originalName}</strong><small>{asset.width} × {asset.height}</small></div><Select aria-label={"素材用途 " + asset.originalName} value={roles[asset.id] ?? (asset.role === "PRODUCT_TRUTH" ? "PRODUCT" : asset.role === "LAYOUT_REFERENCE" ? "LAYOUT" : "STYLE")} options={rolesOptions} onChange={value => { const role = value as Role; setRoles(previous => ({ ...previous, [asset.id]: role })); const assetRole = ["PRODUCT", "FRONT", "BACK", "DETAIL"].includes(role) ? "PRODUCT_TRUTH" : role === "LAYOUT" ? "LAYOUT_REFERENCE" : "STYLE_REFERENCE"; void updateAssetRole.mutateAsync({ assetId: asset.id, role: assetRole }).catch(error => notification.error({ title: "保存素材用途失败", description: String(error) })); }}/></div>)}</div></section>
-    <section className={styles.panel}><div className={styles.heading}><div><small>02 / TEMPLATE</small><h2>页数、风格与可编辑大纲</h2></div><Button size="small" disabled={outline.length >= 9} onClick={() => setOutline(current => [...current, "lifestyle"])}>增加页面</Button></div><div className={styles.config}><label>视觉系统<Select value={system} onChange={setSystem} options={[{ value: "EDITORIAL", label: "Editorial Magazine" }, { value: "SWISS", label: "Swiss International" }]}/></label><label>受限预设主题<Select value={theme} onChange={setTheme} options={themeOptions}/></label></div><div className={styles.outline}>{outline.map((id,index)=><div className={styles.outlineRow} key={index}><span>{String(index+1).padStart(2,"0")}</span><Select value={id} options={[{value:"full",label:"镜前全身"},{value:"phone",label:"镜前构图"},{value:"half",label:"等身上身"},{value:"cover",label:"封面"},{value:"lifestyle",label:"搭配场景"},{value:"front",label:"正面主图"},{value:"back",label:"背面证据页"},{value:"macro",label:"材质细节页"},{value:"detail-1",label:"局部细节页"}]} onChange={value=>setOutline(current=>current.map((entry,i)=>i===index?value:entry))}/><Button disabled={index===0} onClick={()=>setOutline(current=>{const next=[...current];[next[index-1],next[index]]=[next[index]!,next[index-1]!];return next})}>↑</Button><Button disabled={index===outline.length-1} onClick={()=>setOutline(current=>{const next=[...current];[next[index],next[index+1]]=[next[index+1]!,next[index]!];return next})}>↓</Button><Button danger disabled={outline.length<=3} onClick={()=>setOutline(current=>current.filter((_,i)=>i!==index))}>删除</Button></div>)}</div><div className={styles.aiField}><Input.TextArea aria-label="图文计划与大纲叙述" value={instruction} rows={3} onChange={event => setInstruction(event.target.value)}/><AiWriteButton label="AI 帮写图文计划" loading={assistField?.kind === "instruction"} onClick={() => void assist({ kind: "instruction" })}/></div><p>默认五页，可调整为 3–9 页，逐页调整页面类型与顺序。背面和细节页缺少素材时会显示待补素材。所有页面采用 3:4 竖版。</p><Button type="primary" icon={<Sparkles size={15}/>} loading={busy || activeJob?.status === "RUNNING"} disabled={!current.assets.some(asset => asset.role === "PRODUCT_TRUTH")} onClick={() => void run()}>一次授权 · 生成图文、图片与文案</Button></section>
-    <section className={styles.panel}><div className={styles.heading}><div><small>03 / COPY</small><h2>标题、正文与 Tag</h2></div><Button icon={<RefreshCw size={14}/>} loading={copyStart.isPending} onClick={async () => { try { const job = await copyStart.mutateAsync({ target: "XIAOHONGSHU", regenerationKey: crypto.randomUUID() }); setCopyJobId(job.id); } catch (error) { notification.error({ title: "文案任务失败", description: String(error) }); } }}>重新生成文案</Button></div>{copyJob?.status === "QUEUED" || copyJob?.status === "RUNNING" || copyStatus.data?.status === "QUEUED" || copyStatus.data?.status === "RUNNING" ? <Spin/> : null}<label>标题<div className={styles.aiField}><Input value={copy.title} maxLength={20} showCount onChange={event => setCopy({ ...copy, title: event.target.value })}/><AiWriteButton label="AI 帮写标题" loading={assistField?.kind === "title"} onClick={() => void assist({ kind: "title" })}/></div></label><label>正文<div className={styles.aiField}><Input.TextArea rows={5} value={copy.body} onChange={event => setCopy({ ...copy, body: event.target.value })}/><AiWriteButton label="AI 帮写正文" loading={assistField?.kind === "body"} onClick={() => void assist({ kind: "body" })}/></div></label><div className={styles.tagField}><div className={styles.tags}>{copy.tags.map((tag, index) => <Input aria-label={"Tag " + (index + 1)} key={index} value={tag} onChange={event => setCopy({ ...copy, tags: copy.tags.map((item, i) => i === index ? event.target.value : item) })}/>)}</div><AiWriteButton label="AI 帮写 Tag" loading={assistField?.kind === "tags"} onClick={() => void assist({ kind: "tags" })}/></div><div className={styles.actions}><Button size="small" icon={<Copy size={14}/>} onClick={() => copyText(copy.title)}>复制标题</Button><Button size="small" icon={<Copy size={14}/>} onClick={() => copyText(copy.body)}>复制正文</Button><Button size="small" icon={<Copy size={14}/>} onClick={() => copyText(copy.tags.map(tag => "#" + tag.replace(/^#/, "")).join(" "))}>复制 Tag</Button><a href={textUrl} download="xiaohongshu-copy.txt"><Download size={14}/>文案文本</a></div></section>
-    <section className={styles.panel}><div className={styles.heading}><div><small>04 / PAGE QUEUE</small><h2>逐页结果 · {cards.length} / {pages}</h2></div><Button icon={<Download size={15}/>} loading={exportJob.isPending} disabled={!cards.some(item => outputByItem.has(item.id))} onClick={() => void zip()}>导出 PNG ZIP</Button></div>{exportRecord.data?.status === "SUCCEEDED" && <a className={styles.zipLink} href={exportDownloadUrl(exportRecord.data)} download>下载已完成的套图 ZIP</a>}<p>大纲来自当前批次。状态、失败原因、生成输入和历史输出由项目任务记录恢复。</p><div className={styles.grid}>{cards.map((item, index) => { const output = outputByItem.get(item.id); const task = current.jobs.find(job => job.storyboardItemId === item.id); const history = current.outputs.filter(candidate => candidate.storyboardItemId === item.id && candidate.generationSnapshot?.series?.planJobId === planJobId); return <article className={styles.card} key={item.id}><div className={styles.image}>{output ? <img src={outputPreviewUrl(output)} alt={item.displayName}/> : <div><b>{item.series?.blocked ? "待补素材" : task?.status ?? "等待生成"}</b><span>{item.series?.blocked ?? (task?.error as { message?: string } | null)?.message ?? "图片任务进入队列"}</span></div>}<small>{String(index + 1).padStart(2, "0")} / {pages}</small></div><div className={styles.cardText}><div className={styles.heading}><h3>{item.displayName}</h3><Tag color={item.series?.blocked ? "orange" : output ? "green" : task?.status === "FAILED" ? "red" : "blue"}>{item.series?.blocked ? "待补素材" : output ? "成功" : task?.status ?? "占位"}</Tag></div><small>来源 {item.series?.inputs.map(source => (labels[source.role as Role] ?? source.role) + " · " + (assets.get(source.assetId)?.originalName ?? "素材已删除")).join("；") ?? "无"}</small><div className={styles.aiField}><Input.TextArea aria-label={item.displayName + " 页面描述"} defaultValue={item.promptInstruction} autoSize={{ minRows: 2, maxRows: 4 }} onBlur={event => { if (event.target.value !== item.promptInstruction) void update.mutateAsync({ itemId: item.id, body: { promptInstruction: event.target.value } }); }}/><AiWriteButton label="AI 帮写页面描述" loading={assistField?.kind === "page" && assistField.itemId === item.id} onClick={() => void assist({ kind: "page", itemId: item.id })}/></div><div className={styles.actions}><Button size="small" icon={<RefreshCw size={13}/>} loading={generate.isPending} disabled={Boolean(item.series?.blocked)} onClick={event => { const input = event.currentTarget.closest("article")?.querySelector("textarea"); void redo(item.id, input?.value ?? item.promptInstruction); }}>单页重做</Button>{output ? <a href={outputPreviewUrl(output)} download={"xiaohongshu-" + (index + 1) + ".png"}><Download size={13}/>PNG</a> : null}</div>{history.length > 1 ? <details><summary>历史版本 · {history.length - 1}</summary>{history.slice(1).map((version, versionIndex) => <a key={version.id} href={outputPreviewUrl(version)} download={`xiaohongshu-${index + 1}-history-${versionIndex + 1}.png`}><Download size={13}/>旧版本 {versionIndex + 1}</a>)}</details> : null}<details><summary>最终提示词与素材输入</summary><pre>{item.compiledPrompt ?? item.promptInstruction}</pre></details></div></article>; })}</div></section>
+    <header className={styles.header}><div><span className={styles.kicker}>ECOMGEN / REDNOTE STUDIO · {detail.name}</span><h1>小红书图文</h1><p>商品真值、逐页进度、素材来源和版本保留在当前项目中。</p>{notice ? <div className={styles.autoFillNotice} role="status"><strong>{restored ? "已恢复项目草稿" : "已自动帮您填写"}</strong><span>{restored ? "已保留上次编辑的页面和文案。" : "已预填 5 页大纲和文案草稿，请检查后再生成。"}</span><button type="button" onClick={() => setNotice(false)} aria-label="关闭自动填写提示">×</button></div> : null}</div><div className={styles.actions}><Button icon={<BookOpen size={15}/>} onClick={() => navigate("/help/xiaohongshu")}>小红书使用教程</Button><Button onClick={() => navigate("/library")}>小红书案例库</Button><Button onClick={() => navigate("/projects/" + detail.id + "?view=setup")}>返回工作台</Button></div></header>
+    <section className={styles.panel}>
+      <div className={styles.heading}><div><small>01 / INPUT</small><h2>上传商品图与标记素材用途</h2></div><Tag color="green">已选 {sources.length} / 6 张</Tag></div>
+      <p>商品真值决定颜色、轮廓与可见结构。模特须为获授权的成人。姿态、画风、版式和文案截图仅供对应环节参考。</p>
+      <div className={styles.upload}><input aria-label="上传商品和参考图片" type="file" accept="image/*" multiple onChange={event => setFiles(Array.from(event.target.files ?? []))}/>
+        <Button onClick={() => void uploadFiles()} loading={upload.isPending} disabled={!files.length || sources.length + files.length > 6}>上传到项目</Button></div>
+      {sources.length + files.length > 6 && <span role="alert">最多支持 6 张，请减少本次选择或先在项目中整理素材。</span>}
+      <div className={styles.assets}>{sources.map(({ assetId, role }) => {
+        const asset = assets.get(assetId)!;
+        return <div className={styles.asset} key={asset.id}><img src={assetPreviewUrl(asset)} alt={asset.originalName ?? "项目素材"}/>
+          <div><strong>{asset.originalName}</strong><small>{asset.width} × {asset.height}</small></div>
+          <Select aria-label={"素材用途 " + asset.originalName} value={role} options={rolesOptions} disabled={updateAssetRole.isPending} onChange={value => void changeRole(assetId, value)}/>
+        </div>;
+      })}</div>
+    </section>
+    <SocialReference prefs={prefs} onChange={setPrefs} product={productId ? assets.get(productId) : undefined} page={outline.indexOf("cover") + 1} count={pages} copy={copy} onCopy={setCopy}/>
+    <section className={styles.panel}>
+      <div className={styles.heading}><div><small>03 / OUTLINE</small><h2>页数、风格与可编辑大纲</h2></div>
+        <Button size="small" disabled={pages >= 9 || !nextShot} onClick={() => nextShot && setOutline([...outline, nextShot.value])}>增加页面</Button></div>
+      <div className={styles.config}>
+        <label>视觉系统<Select value={system} onChange={value => { setSystem(value); setTheme(value === "EDITORIAL" ? "CHALK" : "SLATE"); }} options={[{ value: "EDITORIAL", label: "Editorial Magazine" }, { value: "SWISS", label: "Swiss International" }]}/></label>
+        <label>主题色<Select value={theme} onChange={setTheme} options={themeOptions.filter(option => (system === "EDITORIAL") === ["CHALK", "BERRY"].includes(option.value))}/></label>
+      </div>
+      <div className={styles.outline}>{outline.map((id,index) => {
+        const number = index + 1;
+        const move = (offset: number) => {
+          const next = [...outline];
+          next[index] = next[index + offset]!;
+          next[index + offset] = id;
+          setOutline(next);
+        };
+        return <div className={styles.outlineRow} key={index}>
+          <span>{String(number).padStart(2,"0")}</span>
+          <Select aria-label={`第 ${number} 页镜头`} value={id} options={options.map(option => ({ ...option, disabled: option.value !== id && outline.includes(option.value) }))}
+            onChange={value => setOutline(outline.map((entry, i) => i === index ? value : entry))}/>
+          <Button aria-label={`上移第 ${number} 页`} disabled={!index} onClick={() => move(-1)}>↑</Button>
+          <Button aria-label={`下移第 ${number} 页`} disabled={number === pages} onClick={() => move(1)}>↓</Button>
+          <Button danger disabled={pages <= 3} onClick={() => setOutline(outline.filter((_,i) => i !== index))}>删除</Button>
+        </div>;
+      })}</div>
+      {invalidOutline && <span role="alert">大纲有重复镜头或与当前构图不兼容的镜头，请更换或删除相应页面。</span>}
+      <div className={styles.aiField}><Input.TextArea aria-label="图文计划与大纲叙述" value={instruction} rows={3} onChange={event => setInstruction(event.target.value)}/>{ai("AI 帮写图文计划", "instruction")}</div>
+      {suggestion("instruction")}
+      <p>3:4 竖版 · 3–9 页。正面、背面和材质页需标记对应同款图。先看分镜只会调用规划模型，确认后再出图。</p>
+      {!productId && <p>请先上传并标记同款商品真值图，即可规划和使用 AI 帮写。</p>}
+      <div className={styles.actions}>
+        <Button type="primary" loading={busy || activeJob} disabled={!canStart || invalidOutline} onClick={() => void run(false)}>先看分镜</Button>
+        <Button icon={<Sparkles size={15}/>} disabled={!canStart || busy || activeJob || invalidOutline || writing} onClick={() => void run(true)}>一次授权 · 生成图文、图片与文案</Button>
+      </div>
+    </section>
+    <section className={styles.panel}>
+      <div className={styles.heading}><div><small>04 / COPY</small><h2>标题、正文与 Tag</h2></div>
+        <Button icon={<RefreshCw size={14}/>} disabled={!canStart || busy || writing} onClick={() => void assist("all")}>重新生成文案</Button>
+      </div>
+      {suggestion("all")}
+      <label>发布标题<div className={styles.aiField}><Input aria-label="发布标题" value={copy.title} maxLength={20} showCount onChange={event => setCopy({ ...copy, title: event.target.value })}/>{ai("AI 帮写标题", "title")}</div></label>
+      {suggestion("title")}
+      <label>正文<div className={styles.aiField}><Input.TextArea aria-label="发布正文" rows={5} value={copy.body} onChange={event => setCopy({ ...copy, body: event.target.value })}/>{ai("AI 帮写正文", "body")}</div></label>
+      {suggestion("body")}
+      <div className={styles.tagField}><div className={styles.tags}>{copy.tags.map((tag, index) => <Input aria-label={"Tag " + (index + 1)} key={index} value={tag} maxLength={30} allowClear
+        suffix={<button type="button" aria-label={"移除标签 " + (index+1)} onClick={() => setCopy({ ...copy, tags: copy.tags.filter((_,i) => i !== index) })}>×</button>}
+        onChange={event => setCopy({ ...copy, tags: copy.tags.map((item, i) => i === index ? event.target.value : item) })}/>)}
+        <Button disabled={copy.tags.length >= 8} onClick={() => setCopy({ ...copy, tags: [...copy.tags, ""] })}>＋ 添加标签</Button>
+      </div>{ai("AI 帮写 Tag", "tags")}</div>
+      {suggestion("tags")}
+      <div className={styles.actions}><Button size="small" icon={<Copy size={14}/>} onClick={() => copyText(copy.title)}>复制标题</Button><Button size="small" icon={<Copy size={14}/>} onClick={() => copyText(copy.body)}>复制正文</Button><Button size="small" icon={<Copy size={14}/>} onClick={() => copyText(tagsText)}>复制 Tag</Button><a href={textUrl} download="xiaohongshu-copy.txt"><Download size={14}/>文案文本</a></div>
+    </section>
+    <section className={styles.panel}>
+      <div className={styles.heading}><div><small>05 / PAGE QUEUE</small><h2>逐页结果 · {outputByItem.size} / {batchCount}</h2></div>
+        <Button icon={<Download size={15}/>} loading={exportJob.isPending} disabled={!outputByItem.size} onClick={() => void zip()}>导出 PNG ZIP</Button></div>
+      {exportRecord.data?.status === "SUCCEEDED" && <a className={styles.zipLink} href={exportDownloadUrl(exportRecord.data)} download>下载已完成的套图 ZIP</a>}
+      {activeJob && <p role="status">正在按大纲规划分镜…</p>}
+      {planJob?.status === "FAILED" && <span role="alert">{String(planJob.error?.message ?? "分镜规划失败")}</span>}
+      <p>修改上方参考和大纲会在下一批生效。单页重做沿用原批次的商品图、构图和封面设置。</p>
+      {missing.length > 0 && <div className={styles.actions}><Button type="primary" disabled={busy || update.isPending || writing} onClick={() => void generatePages()}>{hasDraft ? "确认分镜并生成" : "仅生成缺页"} · {missing.length} 张</Button></div>}
+      <div className={styles.grid}>{cards.map((item,index) => {
+        const output = outputByItem.get(item.id);
+        const task = current.jobs.find(job => job.storyboardItemId === item.id);
+        const history = current.outputs.filter(candidate => candidate.storyboardItemId === item.id && candidate.generationSnapshot?.series?.planJobId === planJobId);
+        const blocked = item.series?.blocked;
+        const status = blocked ? "待补素材" : isActive(item.id) ? "生成中" : task?.status === "FAILED" ? "失败" : output ? "成功" : item.status === "DRAFT" ? "待确认" : "待生成";
+        return <article className={styles.card} key={item.id}>
+          <div className={styles.image}>{output ? <img src={outputPreviewUrl(output)} alt={item.displayName}/> : <div><b>{status}</b><span>{blocked ?? String(task?.error?.message ?? item.series?.intent ?? "")}</span></div>}<small>{String(index+1).padStart(2,"0")} / {batchCount}</small></div>
+          <div className={styles.cardText}><div className={styles.heading}><h3>{item.displayName}</h3><Tag color={blocked ? "orange" : status === "失败" ? "red" : output ? "green" : "blue"}>{status}</Tag></div>
+            <small>来源 {item.series?.inputs.map(source => (labels[source.role] ?? source.role) + " · " + (assets.get(source.assetId)?.originalName ?? "素材已删除")).join("；") || "无"}</small>
+            {task?.status === "FAILED" && output && <span role="alert">{String(task.error?.message ?? "重做失败，仍展示上次结果")}</span>}
+            <div className={styles.aiField}><Input.TextArea aria-label={item.displayName + " 页面描述"} value={pageEdits[item.id] ?? item.promptInstruction} autoSize={{ minRows: 3, maxRows: 6 }}
+              disabled={busy || isActive(item.id)} onChange={event => setPageEdits({ ...pageEdits, [item.id]: event.target.value })}/>
+              {!isActive(item.id) && ai("AI 帮写页面描述", "page", item.id)}</div>
+            {suggestion("page", item.id)}
+            <div className={styles.actions}>
+              {pageEdits[item.id] !== undefined && <Button size="small" disabled={busy || update.isPending} onClick={() => void savePage(item.id).catch(error => notification.error({ title: "保存失败", description: String(error) }))}>保存描述</Button>}
+              <Button size="small" icon={<RefreshCw size={13}/>} disabled={hasDraft || Boolean(blocked) || (task?.status === "FAILED" && !task.retryable) || isActive(item.id) || busy || update.isPending} onClick={() => void generatePages(item.id)}>单页重做</Button>
+              {output && <a href={outputPreviewUrl(output)} download={"xiaohongshu-" + (index+1) + ".png"}><Download size={13}/>PNG</a>}
+            </div>
+            {history.length > 1 && <details><summary>历史版本 · {history.length - 1}</summary>{history.slice(1).map((version, i) => <a key={version.id} href={outputPreviewUrl(version)} download={`xiaohongshu-${index+1}-history-${i+1}.png`}><Download size={13}/>旧版本 {i+1}</a>)}</details>}
+            <details><summary>最终提示词与素材输入</summary><pre>{item.compiledPrompt ?? item.promptInstruction}</pre></details>
+          </div>
+        </article>;
+      })}</div>
+    </section>
     <footer>EcomGen 案例演示。合成人像或商品视觉为 AI 示意，不是真实买家实拍。发布前请核对颜色、轮廓、领型、袖型、面料、图案、扣件、肩带、缝线和全部事实性文案。</footer>
   </main>;
 }
