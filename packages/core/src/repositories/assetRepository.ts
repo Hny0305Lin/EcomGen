@@ -13,6 +13,7 @@ export interface AssetRecord {
   mimeType: string;
   width: number | null;
   height: number | null;
+  purpose?: "SKU";
   createdAt: string;
 }
 
@@ -23,8 +24,8 @@ export class AssetRepository {
   public getAsset(id: string): AssetRecord | undefined { const row = this.db.prepare("SELECT * FROM assets WHERE id=?").get(id); return row ? mapAsset(row as Row) : undefined; }
   public createAsset(input: Omit<AssetRecord, "id" | "createdAt">): AssetRecord {
     const record: AssetRecord = { ...input, id: randomUUID(), createdAt: now() };
-    this.db.prepare(`INSERT INTO assets (id,project_id,role,storage_path,hash,original_name,mime_type,width,height,created_at)
-      VALUES (@id,@projectId,@role,@storagePath,@hash,@originalName,@mimeType,@width,@height,@createdAt)`).run(record);
+    this.db.prepare(`INSERT INTO assets (id,project_id,role,storage_path,hash,original_name,mime_type,width,height,purpose,created_at)
+      VALUES (@id,@projectId,@role,@storagePath,@hash,@originalName,@mimeType,@width,@height,@purpose,@createdAt)`).run({ ...record, purpose: record.purpose ?? null });
     return record;
   }
 
@@ -55,6 +56,7 @@ function mapAsset(row: Row): AssetRecord {
     mimeType: String(row.mime_type),
     width: row.width === null || row.width === undefined ? null : Number(row.width),
     height: row.height === null || row.height === undefined ? null : Number(row.height),
+    purpose: row.purpose === "SKU" ? "SKU" : undefined,
     createdAt: String(row.created_at)
   };
 }

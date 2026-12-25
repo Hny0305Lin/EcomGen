@@ -56,7 +56,7 @@ export type CreateExportJobRequest = Static<typeof CreateExportJobRequest>;
 export const EditGenerationConfigInput = Type.Object({ reasoningProviderId: Type.String({ format: "uuid" }), reasoningModelId: Type.String({ minLength: 1 }), imageProviderId: Type.String({ format: "uuid" }), imageModelId: Type.String({ minLength: 1 }), imageResolution: Type.Optional(schemaRef(ImageResolution)), candidateCount: Type.Optional(Type.Integer({ minimum: 1, maximum: 4 })) }, { $id: "#/components/schemas/EditGenerationConfigInput" });
 export type EditGenerationConfigInput = Static<typeof EditGenerationConfigInput>;
 
-export const UploadAssetInput = Type.Object({ file: Type.String({ format: "binary" }), role: Type.Optional(schemaRef(AssetRole)), kind: Type.Optional(schemaRef(UserAssetKind)) }, { $id: "#/components/schemas/UploadAssetInput" });
+export const UploadAssetInput = Type.Object({ file: Type.String({ format: "binary" }), role: Type.Optional(schemaRef(AssetRole)), kind: Type.Optional(schemaRef(UserAssetKind)), purpose: Type.Optional(Type.Literal("SKU", { description: "SKU 图裂变专用上传，不计入项目素材库容量。" })) }, { $id: "#/components/schemas/UploadAssetInput" });
 export const CopyLibraryAssetToProjectInput = Type.Object({ itemId: Type.String({ description: "Library item ID: 'asset:<uuid>' or 'output:<uuid>'." }), role: Type.Optional(schemaRef(AssetRole)), kind: Type.Optional(schemaRef(UserAssetKind)) }, { $id: "#/components/schemas/CopyLibraryAssetToProjectInput" });
 export type CopyLibraryAssetToProjectInput = Static<typeof CopyLibraryAssetToProjectInput>;
 export const UpdateAssetInput = Type.Object({ role: Type.Optional(schemaRef(AssetRole)), kind: Type.Optional(schemaRef(UserAssetKind)) }, { $id: "#/components/schemas/UpdateAssetInput" });

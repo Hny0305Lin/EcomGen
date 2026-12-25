@@ -70,6 +70,7 @@ const operationSchemaRefs = {
   confirmStoryboard: { request: "ConfirmStoryboardInput" },
   createGenerationJobs: { request: "CreateGenerationJobInput", response: { "202": "GenerationJobsResponse" } },
   createSkuBatch: { request: "CreateSkuBatchInput" },
+  listAllSkuBatches: { response: { "200": "SkuBatchHistoryList" } },
   retrySkuBatchSku: { request: "RetrySkuBatchInput" },
   confirmSkuBatch: { request: "ConfirmSkuBatchInput" },
   updateEditSessionMemory: { request: "UpdateEditSessionMemoryInput" },

@@ -49,7 +49,26 @@ export async function executeCopywriting(ctx: WorkerContext, job: JobRecord): Pr
   const model = provider.models.find((candidate) => candidate.id === project.reasoningModelId);
   if (!model) throw new Error("Configured reasoning model no longer exists in its provider");
   if (!model.supportsVision) throw new Error("Selected reasoning model must support Vision for AI copywriting");
-  const assets = selectVisionAssets(repository.listAssets(project.id));
+  const projectAssets = repository.listAssets(project.id);
+  const requestedSkuImages = Array.isArray(job.input.skuImages)
+    ? job.input.skuImages.filter((item): item is { rowIndex: number; assetIds: string[] } =>
+      Boolean(item) && typeof item === "object" && Number.isInteger((item as Record<string, unknown>).rowIndex) && Array.isArray((item as Record<string, unknown>).assetIds),
+    )
+    : undefined;
+  let assets = selectVisionAssets(projectAssets);
+  if (requestedSkuImages?.length) {
+    const byId = new Map(projectAssets.map((asset) => [asset.id, asset]));
+    const seen = new Set<string>();
+    const selected = requestedSkuImages.flatMap((row) => row.assetIds.map((assetId) => {
+      const asset = byId.get(assetId);
+      if (!asset || !asset.mimeType.startsWith("image/") || asset.role !== "PRODUCT_TRUTH") throw new Error("SKU AI 只能使用当前项目的商品真值图");
+      if (seen.has(asset.id)) return undefined;
+      seen.add(asset.id);
+      return asset;
+    }).filter((asset): asset is typeof projectAssets[number] => Boolean(asset)));
+    if (!selected.length) throw new Error("SKU AI 至少需要一张商品真值图");
+    assets = selected;
+  }
   if (!assets.some((asset) => asset.role === "PRODUCT_TRUTH")) throw new Error("AI copywriting requires at least one product image");
   const target = job.input.target;
   const userInstruction = typeof job.input.userInstruction === "string" ? job.input.userInstruction : undefined;
@@ -60,10 +79,11 @@ export async function executeCopywriting(ctx: WorkerContext, job: JobRecord): Pr
       Boolean(row) && typeof row === "object" && typeof (row as Record<string, unknown>).name === "string" && typeof (row as Record<string, unknown>).variant === "string",
     )
     : undefined;
-  if (target !== "PRODUCT_DESCRIPTION" && target !== "PLANNING_INSTRUCTION" && target !== "SKU_BATCH" && target !== "XIAOHONGSHU") throw new Error("Copywriting job has an invalid target");
+  if (target !== "PRODUCT_DESCRIPTION" && target !== "PLANNING_INSTRUCTION" && target !== "SKU_BATCH" && target !== "SKU_CLASSIFY" && target !== "XIAOHONGSHU") throw new Error("Copywriting job has an invalid target");
   await updateJob(job, { progress: 25 });
   const visualAttachments = await visionImageContents(assets);
   const imageHandles = assignImageHandles(assets);
+  const skuImages = requestedSkuImages?.map((row) => ({ rowIndex: row.rowIndex, handles: row.assetIds.map((assetId) => imageHandle(imageHandles, assetId)) }));
   const result = await writeCopywriting({
     target: target as CopywritingTarget,
     model: buildReasoningModel({ providerId: provider.id, modelId: model.id, baseUrl: provider.baseUrl, protocol: provider.reasoningProtocol, supportsVision: model.supportsVision, supportsThinking: model.supportsThinking, supportsStructuredOutput: model.supportsStructuredOutput }),
@@ -80,6 +100,7 @@ export async function executeCopywriting(ctx: WorkerContext, job: JobRecord): Pr
     skuCategory,
     skuComposition,
     skuRows,
+    skuImages,
     assets: assets.map((asset) => ({ handle: imageHandle(imageHandles, asset.id), role: asset.role, name: asset.originalName, mimeType: asset.mimeType })),
     referenceImages: visualAttachments,
   });

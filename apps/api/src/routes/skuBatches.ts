@@ -140,6 +140,10 @@ function prompt(batch: SkuBatch, sku: SkuBatchSku): string {
           (preserve
             ? " Keep the original display method and drape."
             : " Use flat lay unless a dress form or an adult model is requested.")
+          : batch.category === "COMPUTER"
+            ? "Preserve the exact computer or office product silhouette, ports, keyboard layout, screen proportions, buttons, cables, connectors, labels and included parts. Do not invent hardware specifications or performance claims."
+            : batch.category === "PET"
+              ? "Preserve the exact pet-supply product shape, visible dimensions, materials, closures, seams, attachments, textures and included parts. Do not add animals, functions or safety claims unless supported by product images and user facts."
         : "Preserve the product's exact visible color, silhouette, markings, construction and included parts. Do not infer invisible specifications or add unsupported details.",
     "Shared scene: " + (batch.sceneDescription || "Use the supplied scene references."),
     preserve
@@ -388,7 +392,14 @@ export function registerSkuBatchRoutes(app: FastifyInstance, ctx: ApiContext): v
     ensureProject(repository, projectId);
     return { items: repository.listSkuBatches(projectId) };
   });
+  app.get("/api/v1/sku-batches", async () => ({ items: repository.listAllSkuBatches() }));
   app.get("/api/v1/sku-batches/:batchId", async (request) => read(parameter(request, "batchId")));
+  app.delete("/api/v1/sku-batches/:batchId", async (request, reply) => {
+    const result = repository.deleteSkuBatch(parameter(request, "batchId"));
+    if (result === "missing") return reply.code(204).send();
+    if (result === "running") throw new ApiError(409, "CONFLICT", "批次正在生成，请完成或停止任务后再删除");
+    return reply.code(204).send();
+  });
   app.post("/api/v1/projects/:projectId/sku-batches", async (request, reply) => {
     const body = parseBody(CreateSkuBatchInput, request.body);
     return reply.code(201).send(repository.writeTransaction(() => prepare(ctx, parameter(request, "projectId"), body)));

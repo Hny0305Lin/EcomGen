@@ -110,6 +110,7 @@ export function adaptAsset(raw: unknown): Asset | null {
     id,
     projectId,
     role: typedRole,
+    purpose: raw.purpose === "SKU" ? "SKU" : undefined,
     kind,
     mimeType,
     originalName: asString(raw.originalName),

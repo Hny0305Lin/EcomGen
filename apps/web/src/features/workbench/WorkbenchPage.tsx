@@ -37,6 +37,9 @@ export function WorkbenchPage() {
   const project = useProject(projectId);
   useProjectEvents(projectId);
   useEffect(() => {
+    if (project.data) setDisplayRatio(project.data.imageAspectRatio);
+  }, [project.data?.id, project.data?.imageAspectRatio]);
+  useEffect(() => {
     setSelectedFixedShotIds(projectId ? loadFixedShotIds(projectId) : []);
   }, [projectId]);
   const regular = useMemo(() => project.data && ({
@@ -120,7 +123,6 @@ export function WorkbenchPage() {
         }
         center={<div className={styles.skuNav}>
           <StageBar current={sku ? undefined : view} completed={done} onChange={setView} />
-          <Button size="small" type={sku ? "primary" : "default"} onClick={() => openSku("latest")}>SKU 图裂变</Button>
           <Button size="small" type={searchParams.get("xiaohongshu") === "1" ? "primary" : "default"} onClick={() => void navigate(`/projects/${detail.id}?view=setup&xiaohongshu=1&autofill=1`, { replace: true })}>小红书图文</Button>
         </div>}
         settingsOpen={settingsOpen}
@@ -149,7 +151,7 @@ export function WorkbenchPage() {
           {searchParams.get("xiaohongshu") === "1" ? (
             <SocialStudio detail={detail} />
           ) : view === "setup" && sku ? (
-            <SkuBatchPanel key={detail.id} detail={detail} ratio={sidebarCollapsed ? detail.imageAspectRatio : displayRatio ?? detail.imageAspectRatio} selected={sku} onSelect={openSku} />
+            <SkuBatchPanel key={detail.id} detail={detail} ratio={displayRatio ?? detail.imageAspectRatio} selected={sku} onSelect={openSku} />
           ) : view === "setup" ? (
             <div className={styles.setupPreview}>
               <div className={styles.previewHeader}>

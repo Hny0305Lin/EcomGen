@@ -120,6 +120,25 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/SkuBatchSku"
+    SkuBatchHistoryItem:
+      allOf:
+        - $ref: "#/components/schemas/SkuBatch"
+        - type: object
+          required:
+            - projectName
+          properties:
+            projectName:
+              minLength: 1
+              type: string
+    SkuBatchHistoryList:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SkuBatchHistoryItem"
     SkuBatchSku:
       type: object
       required:
@@ -196,6 +215,8 @@ components:
         - GENERAL
         - PHONE
         - APPAREL
+        - COMPUTER
+        - PET
     SkuBatchComposition:
       type: string
       enum:
@@ -976,6 +997,7 @@ components:
         - PRODUCT_DESCRIPTION
         - PLANNING_INSTRUCTION
         - SKU_BATCH
+        - SKU_CLASSIFY
         - XIAOHONGSHU
         - LISTING
     JobType:
@@ -1228,6 +1250,9 @@ components:
           $ref: "#/components/schemas/AssetRole"
         kind:
           $ref: "#/components/schemas/UserAssetKind"
+        purpose:
+          const: SKU
+          type: string
         url:
           type: string
         storagePath:
@@ -1322,6 +1347,28 @@ components:
               variant:
                 maxLength: 300
                 type: string
+        skuImages:
+          maxItems: 100
+          description: 按 SKU 行提供商品真值图。提供时只向视觉模型发送这些图片。
+          type: array
+          items:
+            type: object
+            required:
+              - rowIndex
+              - assetIds
+            properties:
+              rowIndex:
+                minimum: 0
+                maximum: 99
+                type: integer
+              assetIds:
+                minItems: 1
+                maxItems: 6
+                uniqueItems: true
+                type: array
+                items:
+                  format: uuid
+                  type: string
     CreateExportJobInput:
       type: object
       properties:
@@ -4156,6 +4203,10 @@ components:
           $ref: "#/components/schemas/AssetRole"
         kind:
           $ref: "#/components/schemas/UserAssetKind"
+        purpose:
+          description: SKU 图裂变专用上传，不计入项目素材库容量。
+          const: SKU
+          type: string
     UploadEditReferenceAssetInput:
       type: object
       required:

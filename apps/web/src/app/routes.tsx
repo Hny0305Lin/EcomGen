@@ -37,6 +37,12 @@ const PatternDraftWorkspacePage = lazy(() =>
 const PatternDraftsPage = lazy(() =>
   import("../features/pattern-drafts/PatternDraftsPage").then((module) => ({ default: module.PatternDraftsPage })),
 );
+const SkuBatchesPage = lazy(() =>
+  import("../features/sku-batches/SkuBatchesPage").then((module) => ({ default: module.SkuBatchesPage })),
+);
+const SkuBatchWorkspacePage = lazy(() =>
+  import("../features/sku-batches/SkuBatchWorkspacePage").then((module) => ({ default: module.SkuBatchWorkspacePage })),
+);
 
 function RouteFallback() {
   return (
@@ -126,6 +132,22 @@ export const router = createBrowserRouter([
     element: (
       <Suspense fallback={<RouteFallback />}>
         <PatternDraftsPage />
+      </Suspense>
+    ),
+  },
+  {
+    path: "/sku-batches",
+    element: (
+      <Suspense fallback={<RouteFallback />}>
+        <SkuBatchesPage />
+      </Suspense>
+    ),
+  },
+  {
+    path: "/sku-batches/:batchId",
+    element: (
+      <Suspense fallback={<RouteFallback />}>
+        <SkuBatchWorkspacePage />
       </Suspense>
     ),
   },

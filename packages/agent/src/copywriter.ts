@@ -3,7 +3,7 @@ import type { CopywritingTarget, PlatformTarget, TargetMarket } from "@ecomgen/c
 import { createAgent, type ReasoningModel } from "./runtime.js";
 import { parseJsonResponse } from "./json-response.js";
 import { latestAssistantText, requiredText } from "./model-reply.js";
-import { COPYWRITING_DESCRIPTION_SCHEMA, COPYWRITING_INSTRUCTION_SCHEMA, COPYWRITING_SKU_BATCH_SCHEMA } from "./structured-output.js";
+import { COPYWRITING_DESCRIPTION_SCHEMA, COPYWRITING_INSTRUCTION_SCHEMA, COPYWRITING_SKU_BATCH_SCHEMA, COPYWRITING_SKU_CLASSIFICATION_SCHEMA } from "./structured-output.js";
 
 export interface CopywritingInput {
   target: CopywritingTarget;
@@ -21,6 +21,7 @@ export interface CopywritingInput {
   skuCategory?: string;
   skuComposition?: string;
   skuRows?: Array<{ name: string; variant: string }>;
+  skuImages?: Array<{ rowIndex: number; handles: string[] }>;
   // 素材只以 handle（P1/R1）进入模型上下文，避免数据库 ID 泄漏进提示词。
   assets: Array<{ handle: string; role: string; name: string; mimeType: string }>;
   referenceImages: ImageContent[];
@@ -46,11 +47,12 @@ Critical rules:
 // 重试由 boundedAgentStream 注入。
 /** 使用 Pi Agent 将项目事实和带角色的视觉输入转换为可编辑文案。 */
 export async function writeCopywriting(input: CopywritingInput): Promise<CopywritingResult> {
-  const outputSchema = input.target === "PRODUCT_DESCRIPTION" ? COPYWRITING_DESCRIPTION_SCHEMA : input.target === "SKU_BATCH" ? COPYWRITING_SKU_BATCH_SCHEMA : input.target === "XIAOHONGSHU" ? { name: "xiaohongshu_copy", schema: { type: "object", additionalProperties: false, required: ["title", "body", "tags"], properties: { title: { type: "string", minLength: 4, maxLength: 20 }, body: { type: "string", minLength: 20, maxLength: 900 }, tags: { type: "array", minItems: 3, maxItems: 8, items: { type: "string", minLength: 2, maxLength: 30 } } } } } : COPYWRITING_INSTRUCTION_SCHEMA;
+  const outputSchema = input.target === "PRODUCT_DESCRIPTION" ? COPYWRITING_DESCRIPTION_SCHEMA : input.target === "SKU_BATCH" ? COPYWRITING_SKU_BATCH_SCHEMA : input.target === "SKU_CLASSIFY" ? COPYWRITING_SKU_CLASSIFICATION_SCHEMA : input.target === "XIAOHONGSHU" ? { name: "xiaohongshu_copy", schema: { type: "object", additionalProperties: false, required: ["title", "body", "tags"], properties: { title: { type: "string", minLength: 4, maxLength: 20 }, body: { type: "string", minLength: 20, maxLength: 900 }, tags: { type: "array", minItems: 3, maxItems: 8, items: { type: "string", minLength: 2, maxLength: 30 } } } } } : COPYWRITING_INSTRUCTION_SCHEMA;
   const agent = createAgent({ workflow: "COPYWRITE", model: input.model, apiKey: input.apiKey, systemPrompt: SYSTEM_PROMPT, tools: [], outputSchema });
   const schema = input.target === "PRODUCT_DESCRIPTION"
     ? '{"productName":string,"coreSellingPoints":string[],"suitableAudience":string,"expectedScenarios":string}'
     : input.target === "SKU_BATCH" ? '{"rows":[{"name":string,"variant":string}],"sceneDescription":string}'
+      : input.target === "SKU_CLASSIFY" ? '{"rows":[{"rowIndex":number,"category":"GENERAL"|"PHONE"|"APPAREL"|"COMPUTER"|"PET","productType":string,"confidence":number,"summary":string}]}'
       : input.target === "XIAOHONGSHU" ? '{"title":string,"body":string,"tags":string[]}' : '{"content":string}';
   const payload = {
     target: input.target,
@@ -65,11 +67,14 @@ export async function writeCopywriting(input: CopywritingInput): Promise<Copywri
     skuCategory: input.skuCategory,
     skuComposition: input.skuComposition,
     skuRows: input.skuRows,
+    skuImages: input.skuImages,
     visualAttachments: input.assets.map((asset, index) => ({ attachmentIndex: index + 1, ...asset })),
   };
   const task = input.target === "XIAOHONGSHU"
     ? "Write original Chinese Xiaohongshu editorial copy using only verified SKU facts. Avoid body-shape claims, invented reviews, copied phrases, identities and brands. Return a 4-20 character editable title, practical 20-900 character body and 3-8 relevant editable hashtags. Mention AI illustration for synthetic models. Never describe reference clothing as the SKU."
-    : input.target === "SKU_BATCH"
+    : input.target === "SKU_CLASSIFY"
+      ? "Classify the product shown in each SKU row's PRODUCT TRUTH images. The skuImages mapping gives rowIndex and image handles, which exactly identify each row's pictures. Classify each row independently. Use PHONE for phones and phone accessories, APPAREL for clothing, COMPUTER for computers and office equipment including keyboards and mice, PET for pet supplies, and GENERAL for all other products. Describe only visible evidence, do not infer unseen specifications. Return one result for every mapped row, preserving rowIndex. Give confidence from 0 to 1 and a concise visible-evidence summary."
+      : input.target === "SKU_BATCH"
       ? "Fill the current multi-SKU form. Return exactly the same number of rows and keep their order. For each row, provide a concise product name and a visible variant such as color, style or size when supported by the supplied product evidence. Leave variant empty when no visible distinction is supported. Also write a concise shared scene description covering background, lighting, props, placement, camera and exclusions. Adapt the scene to the current SKU category and composition mode. Never invent product specifications."
     : input.target === "PLANNING_INSTRUCTION"
       ? "Write a concise directly usable visual scene instruction focused on background, lighting, props, placement, camera and exclusions. Keep the product identity and verified facts unchanged, and do not invent product specifications."
@@ -105,6 +110,21 @@ const PRODUCT_DESCRIPTION_LIMIT = 600;
 export function validateCopywriting(target: CopywritingTarget, value: unknown): CopywritingResult {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Copywriting model returned an invalid result");
   const record = value as Record<string, unknown>;
+  if (target === "SKU_CLASSIFY") {
+    if (!Array.isArray(record.rows) || record.rows.length === 0 || record.rows.length > 100) throw new Error("Copywriting model returned invalid SKU classification rows");
+    const allowed = new Set(["GENERAL", "PHONE", "APPAREL", "COMPUTER", "PET"]);
+    const indices = new Set<number>();
+    const rows = record.rows.map((row) => {
+      if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error("Copywriting model returned an invalid SKU classification row");
+      const item = row as Record<string, unknown>;
+      if (!Number.isInteger(item.rowIndex) || (item.rowIndex as number) < 0 || (item.rowIndex as number) > 99 || indices.has(item.rowIndex as number)) throw new Error("Copywriting model returned invalid SKU classification row indices");
+      if (typeof item.category !== "string" || !allowed.has(item.category)) throw new Error("Copywriting model returned an invalid SKU category");
+      if (typeof item.confidence !== "number" || item.confidence < 0 || item.confidence > 1) throw new Error("Copywriting model returned an invalid classification confidence");
+      indices.add(item.rowIndex as number);
+      return { rowIndex: item.rowIndex, category: item.category, productType: requiredText(item.productType, "productType", "Copywriting"), confidence: item.confidence, summary: checkedLength(requiredText(item.summary, "summary", "Copywriting"), 500) };
+    });
+    return { target, content: JSON.stringify({ rows }) };
+  }
   if (target === "PRODUCT_DESCRIPTION") {
     const productName = requiredText(record.productName, "productName", "Copywriting");
     const sellingPoints = Array.isArray(record.coreSellingPoints)

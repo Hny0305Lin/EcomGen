@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   ASSET_FIXTURE,
   ASSET_ID,
+  GENERATE_JOB_FIXTURE,
   OUTPUT_FIXTURE,
   PROJECT_FIXTURE,
   PROJECT_ID,
@@ -32,7 +33,7 @@ describe("工作台 · 配置", () => {
     const user = userEvent.setup();
     server.use(
       http.post(BASE + "/projects/:id/copywriting-jobs", async ({ request }) => {
-        expect(await request.json()).toMatchObject({ target: "SKU_BATCH", skuCategory: "通用" });
+        expect(await request.json()).toMatchObject({ target: "SKU_BATCH", skuCategory: "电脑和办公" });
         return HttpResponse.json({
           id: "sku-scene-copywrite", projectId: PROJECT_ID, storyboardItemId: null, type: "COPYWRITE", status: "QUEUED", progress: 0,
           retryable: true, requestFingerprint: "sku-scene-copywrite", providerId: PROVIDER_ID, modelId: "gpt-4o", estimatedCost: null,
@@ -54,7 +55,7 @@ describe("工作台 · 配置", () => {
     await screen.findByRole("button", { name: "添加 SKU" });
     const category = screen.getByLabelText("类目预设");
     await user.click(category);
-    await user.click(await screen.findByText("通用", {
+    await user.click(await screen.findByText("电脑和办公", {
       selector: ".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content",
     }));
     const button = await screen.findByRole("button", { name: "AI 一键填写" });
@@ -64,6 +65,61 @@ describe("工作台 · 配置", () => {
     await waitFor(() => expect(screen.getByLabelText("共同场景描述")).toHaveValue(
       "米白色桌面，左侧柔和窗光，商品居中展示，背景简洁，保留商品全部可见细节，不出现文字和其他品牌。",
     ));
+  });
+
+  it("通用普货先按逐行图片识别，再按识别类目填写 SKU", async () => {
+    const user = userEvent.setup();
+    const requests: Array<Record<string, unknown>> = [];
+    server.use(
+      http.post(BASE + "/projects/:id/copywriting-jobs", async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>;
+        requests.push(body);
+        const id = body.target === "SKU_CLASSIFY" ? "sku-classify-job" : "sku-fill-job";
+        return HttpResponse.json({
+          id, projectId: PROJECT_ID, storyboardItemId: null, type: "COPYWRITE", status: "QUEUED", progress: 0,
+          retryable: true, requestFingerprint: id, providerId: PROVIDER_ID, modelId: "gpt-4o", estimatedCost: null,
+          actualCost: null, cancelRequested: false, error: null, createdAt: "2026-08-01T00:00:00.000Z", updatedAt: "2026-08-01T00:00:00.000Z",
+        }, { status: 202 });
+      }),
+      http.get(BASE + "/jobs/:jobId", ({ params }) => HttpResponse.json({
+        id: params.jobId as string, projectId: PROJECT_ID, storyboardItemId: null, type: "COPYWRITE", status: "SUCCEEDED", progress: 100,
+        retryable: true, requestFingerprint: params.jobId as string, providerId: PROVIDER_ID, modelId: "gpt-4o", estimatedCost: null,
+        actualCost: null, cancelRequested: false, error: null, createdAt: "2026-08-01T00:00:00.000Z", updatedAt: "2026-08-01T00:00:01.000Z",
+      })),
+      http.get(BASE + "/copywriting-jobs/:jobId/result", ({ params }) => HttpResponse.json({
+        jobId: params.jobId as string, projectId: PROJECT_ID, target: params.jobId === "sku-classify-job" ? "SKU_CLASSIFY" : "SKU_BATCH",
+        content: params.jobId === "sku-classify-job"
+          ? JSON.stringify({ rows: [{ rowIndex: 0, category: "COMPUTER", productType: "无线键盘", confidence: 0.96, summary: "可见键盘主体和按键布局" }] })
+          : JSON.stringify({ rows: [{ name: "无线键盘", variant: "黑色" }], sceneDescription: "浅色办公桌面" }),
+        createdAt: "2026-08-01T00:00:01.000Z",
+      })),
+    );
+    renderWorkbench("setup&sku=new");
+    await screen.findByRole("button", { name: "添加 SKU" });
+    await user.click(screen.getByLabelText("类目预设"));
+    await user.click(await screen.findByText("通用普货", {
+      selector: ".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content",
+    }));
+    const imagePicker = await screen.findByLabelText("第1行商品图");
+    await user.click(imagePicker);
+    await user.click(await screen.findByText("商品真值 · product.png", {
+      selector: ".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content",
+    }));
+    await user.keyboard("{Escape}");
+    await user.click(await screen.findByRole("button", { name: "AI 识别并填写" }));
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[0]).toMatchObject({
+      target: "SKU_CLASSIFY", skuCategory: "通用普货", skuRows: [{ name: "", variant: "" }],
+      skuImages: [{ rowIndex: 0, assetIds: [ASSET_ID] }],
+    });
+    expect(requests[1]).toMatchObject({
+      target: "SKU_BATCH", skuCategory: "电脑和办公",
+      skuImages: [{ rowIndex: 0, assetIds: [ASSET_ID] }],
+      userInstruction: expect.stringContaining("第1行：电脑和办公 · 无线键盘（96%）可见键盘主体和按键布局"),
+    });
+    await waitFor(() => expect(screen.getByLabelText("第1行商品名称")).toHaveValue("无线键盘"));
+    await waitFor(() => expect(screen.getByLabelText("共同场景描述")).toHaveValue("浅色办公桌面"));
+    expect(screen.getByText(/电脑和办公 · 无线键盘 · 置信度 96%/)).toBeInTheDocument();
   });
 
   it("SKU 留空自动编号，填充只补下方空白名称，各行图片和试样选择保持对应", async () => {
@@ -77,7 +133,7 @@ describe("工作台 · 配置", () => {
     const add = await screen.findByRole("button", { name: "添加 SKU" });
     const category = screen.getByLabelText("类目预设");
     await user.click(category);
-    const general = await screen.findByText("通用", {
+    const general = await screen.findByText("通用普货", {
       selector: ".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content",
     });
     await user.click(general);
@@ -147,6 +203,86 @@ describe("工作台 · 配置", () => {
     expect(body).toBeUndefined();
     await user.click(await screen.findByRole("button", {name:"授权生成 1 张"}));
     await waitFor(()=>expect(body).toEqual({expectedAspectRatio:"AUTO",action:"REMAINING",imageCount:1,authorizeCharges:true,previewJobId:OUTPUT_FIXTURE.jobId}));
+  });
+
+  it("侧栏收起时 SKU 重做使用刚保存的项目比例", async () => {
+    const user = userEvent.setup();
+    const batch = {
+      id: "retry-batch", projectId: PROJECT_ID, category: "PHONE", composition: "PRESERVE_COMPOSITION",
+      sceneDescription: "窗边桌面", status: "PARTIAL", previewSkuId: "retry-row", previewConfirmed: true,
+      imageResolution: "1K", imageAspectRatio: "3:4", estimatedCost: { imageCount: 1 }, sceneReferenceAssetIds: [],
+      preflight: { modelId: PROJECT_FIXTURE.imageModelId, providerId: PROVIDER_ID, limit: 3, assets: [{ ...ASSET_FIXTURE, name: "商品.png" }] },
+      skus: [{ id: "retry-row", skuCode: "SKU-01", name: "手机壳", status: "SUCCEEDED", assetIds: [ASSET_ID], jobId: OUTPUT_FIXTURE.jobId }],
+    };
+    let savedRatio = "3:4";
+    let retryBody: unknown;
+    server.use(
+      http.get(`${BASE}/projects/:projectId`, () => HttpResponse.json(projectDetailPayload({ imageAspectRatio: savedRatio }))),
+      http.get(`${BASE}/projects/:projectId/sku-batches`, () => HttpResponse.json({ items: [batch] })),
+      http.patch(`${BASE}/projects/:projectId`, async ({ request }) => {
+        const body = await request.json() as { imageAspectRatio?: string };
+        expect(body).toEqual({ imageAspectRatio: "1:1" });
+        savedRatio = body.imageAspectRatio!;
+        return HttpResponse.json({ ...PROJECT_FIXTURE, imageAspectRatio: savedRatio });
+      }),
+      http.post(`${BASE}/sku-batches/:batchId/skus/:skuId/retry`, async ({ request }) => {
+        retryBody = await request.json();
+        return HttpResponse.json({ batch, job: GENERATE_JOB_FIXTURE }, { status: 202 });
+      }),
+    );
+    renderWorkbench("setup&sku=retry-batch");
+    await screen.findByRole("button", { name: "重做该 SKU" });
+    await user.click(screen.getByLabelText("图片比例"));
+    await waitFor(() => {
+      const option = Array.from(document.querySelectorAll(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option"))
+        .find((node) => node.textContent?.includes("1:1"));
+      expect(option).toBeTruthy();
+    });
+    const ratioOption = Array.from(document.querySelectorAll(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option"))
+      .find((node) => node.textContent?.includes("1:1"));
+    expect(ratioOption).toBeTruthy();
+    await user.click(ratioOption as HTMLElement);
+    await waitFor(() => expect(screen.getByText("当前比例 1:1")).toBeInTheDocument());
+    await user.click(screen.getByLabelText("收起配置面板"));
+    await user.click(screen.getByRole("button", { name: "重做该 SKU" }));
+    await user.click(await screen.findByRole("button", { name: /授权生成 1 张/ }));
+    await waitFor(() => expect(retryBody).toEqual({
+      authorizeCharges: true, previousJobId: OUTPUT_FIXTURE.jobId, expectedAspectRatio: "1:1",
+    }));
+  });
+
+  it("从任一 SKU 版本发起模板生成，并授权批次内其他 SKU", async () => {
+    const user = userEvent.setup();
+    let body: unknown;
+    const batch = {
+      id: "template-batch", projectId: PROJECT_ID, category: "GENERAL", composition: "PRESERVE_COMPOSITION",
+      sceneDescription: "浅色桌面", status: "PARTIAL", previewSkuId: null, previewConfirmed: true,
+      imageResolution: "1K", imageAspectRatio: "AUTO", estimatedCost: { imageCount: 2 }, sceneReferenceAssetIds: [],
+      preflight: { modelId: PROJECT_FIXTURE.imageModelId, providerId: PROVIDER_ID, limit: 3, assets: [{ ...ASSET_FIXTURE, name: "商品.png" }] },
+      skus: [
+        { id: "template-source", skuCode: "BLUE", name: "挂绳", status: "SUCCEEDED", assetIds: [ASSET_ID], jobId: OUTPUT_FIXTURE.jobId, retryable: true },
+        { id: "template-target", skuCode: "RED", name: "挂绳", status: "SUCCEEDED", assetIds: [ASSET_ID], jobId: OUTPUT_FIXTURE.jobId, retryable: true },
+      ],
+    };
+    const source = { ...OUTPUT_FIXTURE, id: "template-source-output", storyboardItemId: "template-source",
+      generationSnapshot: { skuBatchId: batch.id, skuId: "template-source", skuCode: "BLUE" } };
+    const target = { ...OUTPUT_FIXTURE, id: "template-target-output", storyboardItemId: "template-target",
+      generationSnapshot: { skuBatchId: batch.id, skuId: "template-target", skuCode: "RED" } };
+    server.use(
+      http.get(BASE + "/projects/:id", () => HttpResponse.json(projectDetailPayload({ outputs: [source, target] }))),
+      http.get(BASE + "/projects/:id/sku-batches", () => HttpResponse.json({ items: [batch] })),
+      http.post(BASE + "/sku-batches/:batchId/confirm", async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json({ batch, jobs: [] }, { status: 202 });
+      }),
+    );
+    renderWorkbench("setup&sku=" + batch.id);
+    await user.click((await screen.findAllByRole("button", { name: "以此版本为模板，生成其他所有 SKU" }))[0]!);
+    await user.click(screen.getByRole("button", { name: "授权生成 1 张" }));
+    await waitFor(() => expect(body).toMatchObject({
+      action: "TEMPLATE", templateOutputId: source.id, imageCount: 1, authorizeCharges: true, expectedAspectRatio: "AUTO",
+    }));
+    expect((body as { requestId?: string }).requestId).toMatch(/^[0-9a-f-]{36}$/i);
   });
 
   it("旧系列视图地址回落到普通工作台且不显示已移除入口", async () => {
@@ -465,7 +601,7 @@ describe("工作台 · 左栏收缩", () => {
 
     expect(await screen.findByRole("heading", { name: "小红书图文" })).toBeInTheDocument();
     expect(await screen.findByRole("status")).toHaveTextContent("已自动帮您填写");
-    expect(screen.getByLabelText("图文计划与大纲叙述")).toHaveValue(expect.stringContaining("无线耳机"));
+    expect((screen.getByLabelText("图文计划与大纲叙述") as HTMLTextAreaElement).value).toContain("无线耳机 SPU");
     expect(screen.getByRole("button", { name: "AI 帮写图文计划" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "AI 帮写标题" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "AI 帮写正文" })).toBeInTheDocument();

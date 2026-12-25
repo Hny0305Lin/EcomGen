@@ -170,6 +170,32 @@ async function seedSourceAsset(repository: EcomRepository, projectId: string, co
   return repository.createAsset({ projectId, role, storagePath: stored.path, hash: stored.hash, originalName: "source.png", mimeType: "image/png", width: null, height: null });
 }
 
+describe("POST /api/v1/projects/:projectId/copywriting-jobs SKU 图片映射", () => {
+  it("要求通用普货识别逐行提供当前项目的商品真值图", async () => {
+    const provider = saveProvider();
+    const project = makeProject(provider.id);
+    const first = await seedSourceAsset(repository, project.id, await samplePng());
+    const second = await seedSourceAsset(repository, project.id, await samplePng({ r: 90, g: 60, b: 30 }));
+    const reference = await seedSourceAsset(repository, project.id, await samplePng({ r: 70, g: 80, b: 30 }), "STYLE_REFERENCE");
+    const foreignProject = makeProject(provider.id, { name: "foreign" });
+    const foreign = await seedSourceAsset(repository, foreignProject.id, await samplePng({ r: 20, g: 20, b: 20 }));
+    const url = `/api/v1/projects/${project.id}/copywriting-jobs`;
+    const base = { target: "SKU_CLASSIFY", regenerationKey: randomUUID(), skuRows: [{ name: "", variant: "" }, { name: "", variant: "" }] };
+    const post = (skuImages?: unknown) => app.inject({ method: "POST", url, payload: { ...base, regenerationKey: randomUUID(), ...(skuImages === undefined ? {} : { skuImages }) } });
+
+    expect((await post()).statusCode).toBe(400);
+    expect((await post([{ rowIndex: 0, assetIds: [first.id] }])).statusCode).toBe(400);
+    expect((await post([{ rowIndex: 0, assetIds: [first.id] }, { rowIndex: 0, assetIds: [second.id] }])).statusCode).toBe(400);
+    expect((await post([{ rowIndex: 0, assetIds: [first.id] }, { rowIndex: 1, assetIds: [reference.id] }])).statusCode).toBe(400);
+    expect((await post([{ rowIndex: 0, assetIds: [first.id] }, { rowIndex: 1, assetIds: [foreign.id] }])).statusCode).toBe(400);
+
+    const accepted = await post([{ rowIndex: 0, assetIds: [first.id] }, { rowIndex: 1, assetIds: [second.id] }]);
+    expect(accepted.statusCode).toBe(202);
+    const job = repository.getJob(accepted.json<{ id: string }>().id);
+    expect(job?.input).toMatchObject({ target: "SKU_CLASSIFY", skuImages: [{ rowIndex: 0, assetIds: [first.id] }, { rowIndex: 1, assetIds: [second.id] }] });
+  });
+});
+
 describe("多 SKU 裂变场景", () => {
   async function setup(limit = 4) {
     const provider = saveProvider([DEFAULT_MODELS[0]!, { ...DEFAULT_MODELS[1]!, maxInputImages: limit }]);
@@ -194,6 +220,40 @@ describe("多 SKU 裂变场景", () => {
       { skus: [rows[0], { ...rows[1], skuCode: " case-0 " }] }, { previewSkuCode: "unknown" }, { previewConfirmed: true },
     ]) expect((await create(body)).statusCode).toBe(400);
     expect(repository.listSkuBatches(project.id)).toHaveLength(0);
+  });
+
+  it("全局历史可跨项目查看、删除单个批次，且运行批次不能删除", async () => {
+    const first = await setup();
+    const secondProject = seedProject("second project");
+    const secondAsset = await seedSourceAsset(repository, secondProject.id, await samplePng({ r: 5, g: 90, b: 160 }));
+    const second = await app.inject({
+      method: "POST",
+      url: `/api/v1/projects/${secondProject.id}/sku-batches`,
+      payload: { category: "PHONE", sceneDescription: "简洁桌面", skus: [{ name: "另一商品", assetIds: [secondAsset.id] }] },
+    });
+    expect(second.statusCode).toBe(201);
+    const firstBatch = (await first.create()).json<{ batch: { id: string } }>().batch;
+    const secondBatch = second.json<{ batch: { id: string } }>().batch;
+
+    const listing = await app.inject({ method: "GET", url: "/api/v1/sku-batches" });
+    expect(listing.statusCode).toBe(200);
+    expect(listing.json<{ items: Array<{ id: string; projectName: string }> }>().items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: firstBatch.id, projectName: first.project.name }),
+        expect.objectContaining({ id: secondBatch.id, projectName: secondProject.name }),
+      ]),
+    );
+
+    const running = repository.createJob({
+      id: randomUUID(), projectId: first.project.id, storyboardItemId: null, type: "GENERATE",
+      input: { skuBatchId: firstBatch.id }, providerId: first.provider.id, modelId: "image",
+    });
+    repository.updateJob(running.id, { status: "RUNNING" });
+    expect((await app.inject({ method: "DELETE", url: `/api/v1/sku-batches/${firstBatch.id}` })).statusCode).toBe(409);
+    repository.updateJob(running.id, { status: "SUCCEEDED", progress: 100 });
+    expect((await app.inject({ method: "DELETE", url: `/api/v1/sku-batches/${firstBatch.id}` })).statusCode).toBe(204);
+    expect(repository.getSkuBatch(firstBatch.id)).toBeUndefined();
+    expect(repository.getSkuBatch(secondBatch.id)).toBeDefined();
   });
 
   it("缺省、空白编号避让后续手填编号，按预览编号发送当前商品的主体约束", async () => {
@@ -224,6 +284,56 @@ describe("多 SKU 裂变场景", () => {
     expect(result.statusCode).toBe(202);
     expect(repository.getStoryboardItem(batch.skus[0].id)?.promptInstruction).toContain(
       "Preserve the product's exact visible color, silhouette, markings, construction and included parts.",
+    );
+  });
+
+  it("选择任一 SKU 成品版本为模板时授权其余所有 SKU，并复用同一授权", async () => {
+    const { create, post, rows } = await setup();
+    const batch = (await create({
+      previewSkuCode: "case-0",
+      skus: [...rows, { skuCode: "case-2", name: "第三款手机壳", assetIds: [rows[1]!.assetIds[0]!] }],
+    })).json().batch;
+    const preview = (await post("sku-batches/" + batch.id + "/confirm", {
+      action: "PREVIEW", authorizeCharges: true, imageCount: 1,
+    })).json();
+    const sourceJob = preview.jobs[0];
+    repository.updateJob(sourceJob.id, { status: "SUCCEEDED", progress: 100 });
+    const source = repository.createOutput({
+      projectId: batch.projectId,
+      storyboardItemId: batch.skus[0].id,
+      jobId: sourceJob.id,
+      candidateIndex: 1,
+      generationSnapshot: {
+        resolution: "1K", aspectRatio: "AUTO", size: "1024x1024", candidateIndex: 1,
+        skuBatchId: batch.id, skuId: batch.skus[0].id, skuCode: batch.skus[0].skuCode,
+      },
+      storagePath: "outputs/template.png", hash: "template-hash", width: 1024, height: 1024,
+    });
+    const request = {
+      action: "TEMPLATE", templateOutputId: source.id, requestId: randomUUID(),
+      authorizeCharges: true, imageCount: 2, expectedAspectRatio: "AUTO",
+    };
+
+    const submitted = await post("sku-batches/" + batch.id + "/confirm", request);
+    expect(submitted.statusCode).toBe(202);
+    const jobs = submitted.json().jobs;
+    expect(jobs.map((job: { storyboardItemId: string }) => job.storyboardItemId)).toEqual([
+      batch.skus[1].id,
+      batch.skus[2].id,
+    ]);
+    expect(jobs.map((job: { input: unknown }) => job.input)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          action: "TEMPLATE",
+          skuDerivation: {
+            source: expect.objectContaining({ outputId: source.id, skuId: batch.skus[0].id, kind: "TEMPLATE" }),
+          },
+        }),
+      ]),
+    );
+    const repeated = await post("sku-batches/" + batch.id + "/confirm", request);
+    expect(repeated.json().jobs.map((job: { id: string }) => job.id).sort()).toEqual(
+      jobs.map((job: { id: string }) => job.id).sort(),
     );
   });
 
@@ -268,6 +378,25 @@ describe("多 SKU 裂变场景", () => {
 });
 
 describe("asset library", () => {
+  it("SKU 专用上传不占用项目素材容量，普通上传仍受容量限制", async () => {
+    const project = seedProject("sku-upload-capacity");
+    for (let index = 0; index < 6; index += 1) {
+      repository.createAsset({ projectId: project.id, role: "PRODUCT_TRUTH", storagePath: `assets/${project.id}/${index}.png`, hash: `existing-${index}`, originalName: `${index}.png`, mimeType: "image/png", width: null, height: null });
+    }
+    const boundary = "----ecomgen-sku-capacity";
+    const upload = (content: Buffer, fields: Record<string, string>) => app.inject({
+      method: "POST",
+      url: `/api/v1/projects/${project.id}/assets`,
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      payload: multipartBody(boundary, { field: "file", filename: "sku.png", mimeType: "image/png", content }, fields),
+    });
+
+    const sku = await upload(await samplePng({ r: 12, g: 34, b: 56 }), { kind: "PRODUCT", purpose: "SKU" });
+    expect(sku.statusCode).toBe(200);
+    expect(sku.json<{ purpose?: string }>().purpose).toBe("SKU");
+    expect((await upload(await samplePng({ r: 80, g: 40, b: 120 }), { kind: "PRODUCT" })).statusCode).toBe(400);
+  });
+
   it("updates a project asset role and rejects changes beyond the role-specific capacity", async () => {
     const project = seedProject("asset-role");
     const asset = await seedSourceAsset(repository, project.id, await samplePng(), "STYLE_REFERENCE");

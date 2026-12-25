@@ -102,6 +102,34 @@ export const COPYWRITING_SKU_BATCH_SCHEMA: StructuredOutputSchema = {
   },
 };
 
+export const COPYWRITING_SKU_CLASSIFICATION_SCHEMA: StructuredOutputSchema = {
+  name: "ecomgen_sku_classification",
+  schema: {
+    type: "object",
+    ...noAdditionalProperties,
+    properties: {
+      rows: {
+        type: "array",
+        minItems: 1,
+        maxItems: 100,
+        items: {
+          type: "object",
+          ...noAdditionalProperties,
+          properties: {
+            rowIndex: { type: "integer", minimum: 0, maximum: 99 },
+            category: { type: "string", enum: ["GENERAL", "PHONE", "APPAREL", "COMPUTER", "PET"] },
+            productType: { type: "string", minLength: 1, maxLength: 160 },
+            confidence: { type: "number", minimum: 0, maximum: 1 },
+            summary: { type: "string", minLength: 1, maxLength: 500 },
+          },
+          required: ["rowIndex", "category", "productType", "confidence", "summary"],
+        },
+      },
+    },
+    required: ["rows"],
+  },
+};
+
 /** 花型 Listing 文案的产出契约；字段与 contracts 的 ListingCopy 对齐，平台字数硬校验在 validateListingCopy。 */
 export const LISTING_COPY_SCHEMA: StructuredOutputSchema = {
   name: "ecomgen_listing_copy",

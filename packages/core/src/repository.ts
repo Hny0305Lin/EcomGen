@@ -271,6 +271,8 @@ export class EcomRepository {
   public createSkuBatch(input: Parameters<SkuBatchRepository["create"]>[0]): SkuBatchRecord { return this.skuBatches.create(input); }
   public getSkuBatch(id: string): SkuBatchRecord | undefined { return this.skuBatches.get(id); }
   public listSkuBatches(projectId: string): SkuBatchRecord[] { return this.skuBatches.list(projectId); }
+  public listAllSkuBatches(): ReturnType<SkuBatchRepository["listAll"]> { return this.skuBatches.listAll(); }
+  public deleteSkuBatch(id: string): ReturnType<SkuBatchRepository["delete"]> { return this.skuBatches.delete(id); }
   public updateSkuBatch(...args: Parameters<SkuBatchRepository["update"]>): void { this.skuBatches.update(...args); }
   public bindSkuJob(...args: Parameters<SkuBatchRepository["bind"]>): void { this.skuBatches.bind(...args); }
 

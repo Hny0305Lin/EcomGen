@@ -1,6 +1,6 @@
 import type { ProjectRecord } from "./projectRepository.js";
 import { randomUUID } from "node:crypto";
-import type { SkuBatch, SkuBatchSku, SkuBatchStatus } from "@ecomgen/contracts";
+import type { SkuBatch, SkuBatchHistoryItem, SkuBatchSku, SkuBatchStatus } from "@ecomgen/contracts";
 import type { SqliteDatabase } from "../database.js";
 import { type Row, json, now, parse } from "./internal.js";
 
@@ -70,6 +70,26 @@ export class SkuBatchRepository {
       .prepare("SELECT * FROM sku_batches WHERE project_id=? ORDER BY created_at DESC, rowid DESC")
       .all(projectId) as Row[];
     return rows.map((row) => this.map(row));
+  }
+
+  /** 全局历史列表带项目名称，供独立 SKU 工作区浏览。 */
+  public listAll(): SkuBatchHistoryItem[] {
+    const rows = this.db
+      .prepare("SELECT b.*,p.name AS project_name FROM sku_batches b JOIN projects p ON p.id=b.project_id ORDER BY b.created_at DESC, b.rowid DESC")
+      .all() as Row[];
+    return rows.map((row) => ({ ...this.map(row), projectName: String(row.project_name) }));
+  }
+
+  /** 删除批次本身及其 SKU 行。运行中的任务必须先停止，避免 worker 继续写入已删除的批次。 */
+  public delete(id: string): "deleted" | "missing" | "running" {
+    return this.db.transaction(() => {
+      const row = this.db.prepare("SELECT id FROM sku_batches WHERE id=?").get(id) as Row | undefined;
+      if (!row) return "missing" as const;
+      const active = this.db.prepare("SELECT 1 FROM jobs WHERE json_extract(input_json,'$.skuBatchId')=? AND status IN ('QUEUED','RUNNING') LIMIT 1").get(id);
+      if (active) return "running" as const;
+      this.db.prepare("DELETE FROM sku_batches WHERE id=?").run(id);
+      return "deleted" as const;
+    })();
   }
 
   public update(id: string, patch: Partial<Pick<SkuBatch, "previewSkuId" | "previewConfirmed">>): void {

@@ -11,12 +11,13 @@ export interface UploadAssetInput {
   file: File;
   kind: UserAssetKind;
   layout?: boolean;
+  purpose?: "SKU";
 }
 
 export function useUploadAsset() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ projectId, file, kind, layout }: UploadAssetInput) => {
+    mutationFn: async ({ projectId, file, kind, layout, purpose }: UploadAssetInput) => {
       const raw = await unwrap(
         api.POST("/projects/{projectId}/assets", {
           params: { path: { projectId } },
@@ -28,10 +29,11 @@ export function useUploadAsset() {
             if (body.role) {
               const form = new FormData();
               form.append("role", body.role);
+              if (purpose) form.append("purpose", purpose);
               form.append("file", file);
               return form;
             }
-            return serializeAssetForm({ file, kind: body.kind ?? kind });
+            return serializeAssetForm({ file, kind: body.kind ?? kind, purpose });
           },
         }),
       );

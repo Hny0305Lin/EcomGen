@@ -208,7 +208,7 @@ export function readSegmentationModel(repository: EcomRepository, value: unknown
 }
 
 export function assertProjectAssetCapacity(repository: Pick<EcomRepository, "listAssets">, projectId: string, role: AssetRole): void {
-  const assets = repository.listAssets(projectId).filter((asset) => asset.mimeType.startsWith("image/"));
+  const assets = repository.listAssets(projectId).filter((asset) => asset.mimeType.startsWith("image/") && asset.purpose !== "SKU");
   const limit = role === "PRODUCT_TRUTH" ? MAX_PRODUCT_IMAGE_ASSETS : MAX_REFERENCE_IMAGE_ASSETS;
   const count = assets.filter((asset) => asset.role === role || (role !== "PRODUCT_TRUTH" && asset.role !== "PRODUCT_TRUTH")).length;
   if (count >= limit) {

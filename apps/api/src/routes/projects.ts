@@ -240,15 +240,16 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const projectId = parameter(request, "projectId"); ensureProject(repository, projectId); const data = await request.file(); if (!data) throw new ApiError(400, "VALIDATION_ERROR", "A file is required");
     if (!data.mimetype.startsWith("image/")) throw new ApiError(400, "VALIDATION_ERROR", "Only image files are supported");
     const fields = data.fields as Record<string, { value?: unknown }>;
+    const purpose = fields.purpose?.value === "SKU";
     const role = parseAssetRole(fields.kind?.value ?? fields.role?.value);
     const content = await data.toBuffer(); const hash = contentHash(content);
     const existing = findProjectAssetByHash(repository, projectId, hash);
     if (existing) return existing;
-    assertProjectAssetCapacity(repository, projectId, role);
+    if (!purpose) assertProjectAssetCapacity(repository, projectId, role);
     const stored = await storage.putAsset(projectId, data.filename, content);
     const dimensions = await imageDimensions(content);
     await writeThumbnail(storage, hash, content);
-    return repository.createAsset({ projectId, role, storagePath: stored.path, hash: stored.hash, originalName: data.filename, mimeType: data.mimetype, width: dimensions.width, height: dimensions.height });
+    return repository.createAsset({ projectId, role, purpose: purpose ? "SKU" : undefined, storagePath: stored.path, hash: stored.hash, originalName: data.filename, mimeType: data.mimetype, width: dimensions.width, height: dimensions.height });
   });
   app.patch("/api/v1/assets/:assetId", async (request) => {
     const id = parameter(request, "assetId");
@@ -425,13 +426,35 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
     if (productImages.length === 0) throw new ApiError(400, "VALIDATION_ERROR", "AI copywriting requires at least one product image");
     verifyCopywritingModel(repository, project.reasoningProviderId, project.reasoningModelId);
     const body = parseBody(CreateCopywritingJobInput, request.body ?? {});
+    const target = enumValue<CopywritingTarget>(body.target, ["PRODUCT_DESCRIPTION", "PLANNING_INSTRUCTION", "SKU_BATCH", "SKU_CLASSIFY", "XIAOHONGSHU"], "target");
+    if (target === "SKU_CLASSIFY" && !body.skuImages?.length) {
+      throw new ApiError(400, "VALIDATION_ERROR", "商品识别需要为每个 SKU 行提供商品真值图");
+    }
+    if (body.skuImages?.length) {
+      const projectAssets = new Map(repository.listAssets(projectId).map((asset) => [asset.id, asset]));
+      const rowIndices = new Set<number>();
+      for (const row of body.skuImages) {
+        if (rowIndices.has(row.rowIndex)) throw new ApiError(400, "VALIDATION_ERROR", "skuImages 的 rowIndex 不能重复");
+        rowIndices.add(row.rowIndex);
+        for (const assetId of row.assetIds) {
+          const asset = projectAssets.get(assetId);
+          if (!asset || !asset.mimeType.startsWith("image/") || asset.role !== "PRODUCT_TRUTH") {
+            throw new ApiError(400, "VALIDATION_ERROR", "skuImages 只能包含当前项目的商品真值图");
+          }
+        }
+      }
+      if (target === "SKU_CLASSIFY" && (!body.skuRows?.length || rowIndices.size !== body.skuRows.length || body.skuRows.some((_, index) => !rowIndices.has(index)))) {
+        throw new ApiError(400, "VALIDATION_ERROR", "商品识别图片必须逐行对应所有 SKU 行");
+      }
+    }
     const input = {
-      target: enumValue<CopywritingTarget>(body.target, ["PRODUCT_DESCRIPTION", "PLANNING_INSTRUCTION", "SKU_BATCH", "XIAOHONGSHU"], "target"),
+      target,
       regenerationKey: readText(body.regenerationKey, "regenerationKey"),
       userInstruction: body.userInstruction?.trim() || undefined,
       skuCategory: body.skuCategory?.trim() || undefined,
       skuComposition: body.skuComposition?.trim() || undefined,
       skuRows: body.skuRows,
+      skuImages: body.skuImages,
     };
     const fingerprint = requestFingerprint({ type: "COPYWRITE", projectId, input, idempotencyKey: request.headers["idempotency-key"] ?? null });
     const existing = repository.findJobByFingerprint(projectId, fingerprint);

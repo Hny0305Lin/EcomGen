@@ -477,6 +477,22 @@ export interface paths {
         get: operations["getSkuBatch"];
         put?: never;
         post?: never;
+        delete: operations["deleteSkuBatch"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sku-batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listAllSkuBatches"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1920,6 +1936,12 @@ export interface components {
             updatedAt: string;
             skus: components["schemas"]["SkuBatchSku"][];
         };
+        SkuBatchHistoryItem: components["schemas"]["SkuBatch"] & {
+            projectName: string;
+        };
+        SkuBatchHistoryList: {
+            items: components["schemas"]["SkuBatchHistoryItem"][];
+        };
         SkuBatchSku: {
             jobId: string | null;
             source?: components["schemas"]["SkuSource"];
@@ -1938,7 +1960,7 @@ export interface components {
             error: string | null;
         };
         /** @enum {string} */
-        SkuBatchCategory: "GENERAL" | "PHONE" | "APPAREL";
+        SkuBatchCategory: "GENERAL" | "PHONE" | "APPAREL" | "COMPUTER" | "PET";
         /** @enum {string} */
         SkuBatchComposition: "PRESERVE_COMPOSITION" | "RECOMPOSE_SCENE";
         /** @enum {string} */
@@ -2188,7 +2210,7 @@ export interface components {
         /** @enum {string} */
         PlanningMode: "AI" | "MANUAL";
         /** @enum {string} */
-        CopywritingTarget: "PRODUCT_DESCRIPTION" | "PLANNING_INSTRUCTION" | "SKU_BATCH" | "XIAOHONGSHU" | "LISTING";
+        CopywritingTarget: "PRODUCT_DESCRIPTION" | "PLANNING_INSTRUCTION" | "SKU_BATCH" | "SKU_CLASSIFY" | "XIAOHONGSHU" | "LISTING";
         /** @enum {string} */
         JobType: "PLAN" | "COPYWRITE" | "GENERATE" | "EXPORT" | "EDIT_PLAN" | "EDIT_GENERATE" | "LAYER_PLAN" | "LAYER_EXPORT" | "SUITE_FORGE" | "MODEL_CAST" | "PATTERN_EXTRACT" | "PATTERN_FORGE" | "PATTERN_DERIVE" | "PATTERN_VARIANT" | "PATTERN_TILE_CHECK" | "PRINT_PACK" | "PATTERN_DRAFT_GENERATE" | "PATTERN_DRAFT_EDIT" | "PATTERN_DRAFT_CUTOUT" | "PATTERN_DRAFT_PROCESS";
         /** @enum {string} */
@@ -2261,6 +2283,8 @@ export interface components {
             projectId: string;
             role: components["schemas"]["AssetRole"];
             kind?: components["schemas"]["UserAssetKind"];
+            /** @constant */
+            purpose?: "SKU";
             url?: string;
             storagePath?: string;
             mimeType: string;
@@ -2296,6 +2320,11 @@ export interface components {
             skuRows?: {
                 name: string;
                 variant: string;
+            }[];
+            /** @description 按 SKU 行提供商品真值图。提供时只向视觉模型发送这些图片。 */
+            skuImages?: {
+                rowIndex: number;
+                assetIds: string[];
             }[];
         };
         CreateExportJobInput: {
@@ -3402,6 +3431,11 @@ export interface components {
             file: string;
             role?: components["schemas"]["AssetRole"];
             kind?: components["schemas"]["UserAssetKind"];
+            /**
+             * @description SKU 图裂变专用上传，不计入项目素材库容量。
+             * @constant
+             */
+            purpose?: "SKU";
         };
         UploadEditReferenceAssetInput: {
             /** Format: binary */
@@ -5258,6 +5292,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SkuBatch"];
+                };
+            };
+        };
+    };
+    deleteSkuBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batchId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SKU batch deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listAllSkuBatches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SKU batch history across projects. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkuBatchHistoryList"];
                 };
             };
         };

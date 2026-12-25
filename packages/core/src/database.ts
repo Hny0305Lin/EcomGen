@@ -315,6 +315,7 @@ function migrate(database: SqliteDatabase): void {
       mime_type TEXT NOT NULL,
       width INTEGER,
       height INTEGER,
+      purpose TEXT,
       created_at TEXT NOT NULL,
       FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
     );
@@ -919,6 +920,7 @@ function migrate(database: SqliteDatabase): void {
       UPDATE sku_batches SET status='DRAFT';`);
   }
   if (!columnNames(database, "sku_batch_skus").has("job_id")) database.exec("ALTER TABLE sku_batch_skus ADD COLUMN job_id TEXT");
+  if (!columnNames(database, "assets").has("purpose")) database.exec("ALTER TABLE assets ADD COLUMN purpose TEXT");
   backfillModelSpecDimensions(database);
 }
 

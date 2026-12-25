@@ -2,7 +2,13 @@ import { Type, type Static } from "@sinclair/typebox";
 import { ImageAspectRatio, ImageResolution } from "./enums.js";
 import { schemaRef } from "./ref.js";
 
-export const SkuBatchCategory = Type.Union([Type.Literal("GENERAL"), Type.Literal("PHONE"), Type.Literal("APPAREL")], {
+export const SkuBatchCategory = Type.Union([
+  Type.Literal("GENERAL"),
+  Type.Literal("PHONE"),
+  Type.Literal("APPAREL"),
+  Type.Literal("COMPUTER"),
+  Type.Literal("PET"),
+], {
   $id: "#/components/schemas/SkuBatchCategory",
 });
 export type SkuBatchCategory = Static<typeof SkuBatchCategory>;
@@ -121,6 +127,14 @@ export const SkuBatch = Type.Object(
   { $id: "#/components/schemas/SkuBatch" },
 );
 export type SkuBatch = Static<typeof SkuBatch>;
+/** 全局历史列表使用的轻量项目标识，批次仍保留项目作为执行上下文。 */
+export const SkuBatchHistoryItem = Type.Intersect([
+  schemaRef(SkuBatch),
+  Type.Object({ projectName: Type.String({ minLength: 1 }) }),
+], { $id: "#/components/schemas/SkuBatchHistoryItem" });
+export type SkuBatchHistoryItem = Static<typeof SkuBatchHistoryItem>;
+export const SkuBatchHistoryList = Type.Object({ items: Type.Array(schemaRef(SkuBatchHistoryItem)) }, { $id: "#/components/schemas/SkuBatchHistoryList" });
+export type SkuBatchHistoryList = Static<typeof SkuBatchHistoryList>;
 export const CreateSkuBatchInput = Type.Object(
   {
     category: schemaRef(SkuBatchCategory),

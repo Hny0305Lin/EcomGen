@@ -210,6 +210,10 @@ export function SetupPanel({
   const [imageKeyDraft, setImageKeyDraft] = useState(modelKey(detail.imageProviderId, detail.imageModelId));
   const [imageResolution, setImageResolution] = useState(detail.imageResolution);
   const [imageAspectRatio, setImageAspectRatio] = useState(detail.imageAspectRatio);
+  const setImageRatio = (value: ProjectDetail["imageAspectRatio"]) => {
+    setImageAspectRatio(value);
+    onRatioChange?.(value);
+  };
   useEffect(() => onRatioChange?.(imageAspectRatio), [imageAspectRatio, onRatioChange]);
   const [candidatesPerType, setCandidatesPerType] = useState(detail.candidatesPerType);
   const candidateRef = useRef(detail.candidatesPerType);
@@ -751,7 +755,7 @@ export function SetupPanel({
               value={imageAspectRatio}
               options={ASPECT_SELECT_OPTIONS}
               optionRender={renderAspectOption}
-              onChange={(value) => void saveOptimistic(value, setImageAspectRatio, imageAspectRatio, { imageAspectRatio: value }, "保存比例失败")}
+              onChange={(value) => void saveOptimistic(value, setImageRatio, imageAspectRatio, { imageAspectRatio: value }, "保存比例失败")}
             />
           </label>
         </div>

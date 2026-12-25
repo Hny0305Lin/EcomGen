@@ -1,8 +1,9 @@
 import { SkuLocalEdit, availableSegment, ratioNotice, canSubmitSku, type EditSource } from "./SkuLocalEdit";
 import { App, Button, Image, Input, Select, Tag } from "antd";
-import { ArrowDownToLine, Plus, Trash2, WandSparkles } from "lucide-react";
+import { ArrowDownToLine, Clock3, Plus, Trash2, WandSparkles } from "lucide-react";
 import { skuRatioUnits, resolveSkuCodes, skuSubjectInstruction } from "@ecomgen/contracts";
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   exportDownloadUrl,
@@ -26,6 +27,7 @@ import { randomUuid } from "../../lib/randomUuid";
 import styles from "./workbench.module.css";
 
 type Row = { skuCode: string; name: string; variant: string; assetIds: string[] };
+type Classification = { rowIndex: number; category: SkuBatch["category"]; productType: string; confidence: number; summary: string };
 type Sku = SkuBatch["skus"][number];
 type Create = components["schemas"]["CreateSkuBatchInput"];
 type Confirm = components["schemas"]["ConfirmSkuBatchInput"];
@@ -49,9 +51,11 @@ const roles: Record<string, string> = {
   LAYOUT_REFERENCE: "版式参考",
 };
 const category: Record<SkuBatch["category"], string> = {
-  GENERAL: "通用",
+  GENERAL: "通用普货",
   PHONE: "手机及配件",
   APPAREL: "服装",
+  COMPUTER: "电脑和办公",
+  PET: "宠物用品",
 };
 const composition = { PRESERVE_COMPOSITION: "保持商品主体不变，只换场景", RECOMPOSE_SCENE: "按共同场景重新构图" };
 const charge = "供应商未提供单价，费用未知。每张单独请求，按供应商实际用量计费。";
@@ -122,6 +126,10 @@ function Editor({
   const [scene, setScene] = useState(initial?.sceneDescription ?? "");
   const [skuAiJobId, setSkuAiJobId] = useState<string>();
   const handledSkuAiJobs = useRef(new Set<string>());
+  const [skuClassifyJobId, setSkuClassifyJobId] = useState<string>();
+  const [classification, setClassification] = useState<Classification[]>();
+  const handledSkuClassifyJobs = useRef(new Set<string>());
+  const classificationInputs = useRef(new Map<string, string>());
   const [refs, setRefs] = useState(initial?.sceneReferenceAssetIds ?? []);
   const [rows, setRows] = useState<Row[]>(
     () =>
@@ -138,7 +146,10 @@ function Editor({
   const assets = detail.assets.filter((a) => a.mimeType.startsWith("image/") && roles[a.role]);
   const skuAiJob = useJob(detail.id, skuAiJobId).data;
   const skuAiResult = useCopywritingResult(skuAiJobId, skuAiJob?.status === "SUCCEEDED");
+  const skuClassifyJob = useJob(detail.id, skuClassifyJobId).data;
+  const skuClassifyResult = useCopywritingResult(skuClassifyJobId, skuClassifyJob?.status === "SUCCEEDED");
   const skuAiActive = createCopywriting.isPending || skuAiJob?.status === "QUEUED" || skuAiJob?.status === "RUNNING";
+  const skuClassifyActive = createCopywriting.isPending || skuClassifyJob?.status === "QUEUED" || skuClassifyJob?.status === "RUNNING";
   const skuAiUnavailableReason = assets.some((asset) => asset.role === "PRODUCT_TRUTH")
     ? undefined
     : "请先上传至少一张商品图";
@@ -177,6 +188,45 @@ function Editor({
     notification.error({ title: "AI 批量填写失败", description: jobErrorText(skuAiJob) ?? "生成服务未返回内容" });
     setSkuAiJobId(undefined);
   }, [notification, skuAiJob, skuAiJobId]);
+  useEffect(() => {
+    if (!skuClassifyJobId || !skuClassifyResult.data || handledSkuClassifyJobs.current.has(skuClassifyJobId)) return;
+    handledSkuClassifyJobs.current.add(skuClassifyJobId);
+    try {
+      const expected = classificationInputs.current.get(skuClassifyJobId);
+      const current = JSON.stringify(rows.map((row) => row.assetIds));
+      if (!expected || expected !== current) throw new Error("识别期间商品图或 SKU 行有变化，请重新识别");
+      const draft = JSON.parse(skuClassifyResult.data.content) as { rows?: Array<Record<string, unknown>> };
+      const categories = new Set(["GENERAL", "PHONE", "APPAREL", "COMPUTER", "PET"]);
+      if (!Array.isArray(draft.rows) || draft.rows.length !== rows.length) throw new Error("AI 返回的识别行数与当前 SKU 行数不一致");
+      const next = draft.rows.map((item, index) => {
+        if (item.rowIndex !== index || typeof item.category !== "string" || !categories.has(item.category) || typeof item.productType !== "string" || typeof item.summary !== "string" || typeof item.confidence !== "number") throw new Error("AI 返回的商品识别结果无效");
+        return { rowIndex: index, category: item.category as SkuBatch["category"], productType: item.productType, confidence: item.confidence, summary: item.summary };
+      });
+      setClassification(next);
+      const distinct = new Set(next.map((item) => item.category));
+      if (distinct.size !== 1) {
+        notification.warning({ title: "识别到多个商品类目", description: "请确认批次类目后，再使用 AI 一键填写。" });
+        setKind("GENERAL");
+      } else {
+        const detected = next[0]!.category;
+        setKind(detected);
+        const summary = next.map((item) => "第" + (item.rowIndex + 1) + "行：" + category[item.category] + " · " + item.productType + "（" + Math.round(item.confidence * 100) + "%）" + item.summary).join("\n");
+        void writeSkuBatch(detected, summary);
+      }
+    } catch (error) {
+      notification.error({ title: "AI 商品识别结果无法使用", description: error instanceof Error ? error.message : "请重试" });
+    } finally {
+      classificationInputs.current.delete(skuClassifyJobId);
+      setSkuClassifyJobId(undefined);
+    }
+  }, [notification, rows, skuClassifyJobId, skuClassifyResult.data]);
+  useEffect(() => {
+    if (!skuClassifyJobId || !skuClassifyJob || skuClassifyJob.status !== "FAILED" || handledSkuClassifyJobs.current.has(skuClassifyJobId)) return;
+    handledSkuClassifyJobs.current.add(skuClassifyJobId);
+    notification.error({ title: "AI 商品识别失败", description: jobErrorText(skuClassifyJob) ?? "生成服务未返回内容" });
+    classificationInputs.current.delete(skuClassifyJobId);
+    setSkuClassifyJobId(undefined);
+  }, [notification, skuClassifyJob, skuClassifyJobId]);
   const saved = assets.map((a) => ({ id: a.id, role: a.role, name: a.originalName ?? a.id, hash: a.hash ?? "" }));
   const patch = (i: number, change: Partial<Row>) =>
     setRows((list) => list.map((row, index) => (i === index ? { ...row, ...change } : row)));
@@ -212,8 +262,8 @@ function Editor({
       skus: rows,
     });
   }
-  async function writeSkuBatch() {
-    if (skuAiActive || skuAiUnavailableReason) return;
+  async function writeSkuBatch(categoryOverride = kind, classificationSummary?: string) {
+    if (skuAiActive || (skuClassifyActive && !classificationSummary) || skuAiUnavailableReason) return;
     try {
       const rowsContext = rows
         .map(
@@ -225,21 +275,51 @@ function Editor({
         target: "SKU_BATCH",
         regenerationKey: randomUuid(),
         userInstruction: [
-          `当前 SKU 类目：${category[kind]}`,
+          `当前 SKU 类目：${category[categoryOverride]}`,
           `构图方式：${composition[mode]}`,
           "批次商品：\n" + rowsContext,
+          classificationSummary ?? (classification?.length
+            ? "AI 商品识别结果（按行）：\n" + classification.map((item) => "第" + (item.rowIndex + 1) + "行：" + category[item.category] + " · " + item.productType + "（" + Math.round(item.confidence * 100) + "%）" + item.summary).join("\n")
+            : ""),
           "仅补充空白字段，已有商品名称、变体和共同场景由用户确认后优先保留。",
           preserve
             ? "保持每款商品主体的原有颜色、结构、姿态和位置，只完善环境场景。"
             : "允许按共同场景重新安排商品位置、比例和视角，但必须保持各款商品可见特征。",
         ].join("\n"),
-        skuCategory: category[kind],
+        skuCategory: category[categoryOverride],
         skuComposition: composition[mode],
         skuRows: rows.map((row) => ({ name: row.name, variant: row.variant })),
+        ...(rows.every((row) => row.assetIds.length > 0)
+          ? { skuImages: rows.map((row, rowIndex) => ({ rowIndex, assetIds: row.assetIds })) }
+          : {}),
       });
       setSkuAiJobId(job.id);
     } catch (error) {
       notification.error({ title: "AI 批量填写提交失败", description: errorText(error) });
+    }
+  }
+  async function classifySkuImages() {
+    if (skuClassifyActive || skuAiActive || skuAiUnavailableReason) return;
+    const missingRow = rows.findIndex((row) => row.assetIds.length === 0);
+    if (missingRow >= 0) {
+      notification.warning({ title: "每行都需要商品图", description: "请先为第 " + (missingRow + 1) + " 行选择至少一张商品真值图。" });
+      return;
+    }
+    const skuImages = rows.map((row, rowIndex) => ({ rowIndex, assetIds: row.assetIds }));
+    const fingerprint = JSON.stringify(skuImages.map((row) => row.assetIds));
+    try {
+      setClassification(undefined);
+      const job = await createCopywriting.mutateAsync({
+        target: "SKU_CLASSIFY",
+        regenerationKey: randomUuid(),
+        skuCategory: category.GENERAL,
+        skuRows: rows.map((row) => ({ name: row.name, variant: row.variant })),
+        skuImages,
+      });
+      classificationInputs.current.set(job.id, fingerprint);
+      setSkuClassifyJobId(job.id);
+    } catch (error) {
+      notification.error({ title: "AI 商品识别提交失败", description: errorText(error) });
     }
   }
   function picker(ids: string[], index?: number) {
@@ -255,6 +335,7 @@ function Editor({
             file,
             kind: product ? "PRODUCT" : "REFERENCE",
             layout,
+            purpose: "SKU",
           });
           const role = product ? "PRODUCT_TRUTH" : layout ? "LAYOUT_REFERENCE" : "STYLE_REFERENCE";
           if (asset.role !== role)
@@ -312,17 +393,39 @@ function Editor({
         <div className={styles.skuActions}>
           <strong>1　核对商品与图片</strong>
           <Select aria-label="类目预设" value={kind} options={options(category)} onChange={setKind} />
-          <Button
-            icon={<WandSparkles size={14} />}
-            loading={skuAiActive}
-            disabled={Boolean(skuAiUnavailableReason) || skuAiActive}
-            title={skuAiUnavailableReason ?? "根据商品图和当前表单补齐空白的 SKU 信息与共同场景"}
-            onClick={() => void writeSkuBatch()}
-          >
-            AI 一键填写
-          </Button>
+          {kind === "GENERAL" ? (
+            <Button
+              icon={<WandSparkles size={14} />}
+              loading={skuClassifyActive || skuAiActive}
+              disabled={Boolean(skuAiUnavailableReason) || skuClassifyActive || skuAiActive || uploading}
+              title={skuAiUnavailableReason ?? "先按每行已选商品图识别产品类目，再补齐 SKU 信息和共同场景"}
+              onClick={() => void classifySkuImages()}
+            >
+              AI 识别并填写
+            </Button>
+          ) : (
+            <Button
+              icon={<WandSparkles size={14} />}
+              loading={skuAiActive}
+              disabled={Boolean(skuAiUnavailableReason) || skuAiActive || skuClassifyActive}
+              title={skuAiUnavailableReason ?? "根据商品图和当前表单补齐空白的 SKU 信息与共同场景"}
+              onClick={() => void writeSkuBatch()}
+            >
+              AI 一键填写
+            </Button>
+          )}
         </div>
-        <p>编号留空将自动分配。每行第一张为主图，其余用于核对细节。每个项目最多 6 张商品图和 6 张参考图。</p>
+        {classification && (
+          <div className={styles.skuInstruction} aria-live="polite">
+            {classification.map((item) => (
+              <p key={item.rowIndex}>
+                第 {item.rowIndex + 1} 行 · {category[item.category]} · {item.productType} · 置信度 {Math.round(item.confidence * 100)}%<br />
+                {item.summary}
+              </p>
+            ))}
+          </div>
+        )}
+        <p>编号留空将自动分配。每行第一张为主图，其余用于核对细节。SKU 专用上传不占项目素材库的数量额度，每行最多选择 6 张商品图。</p>
         {rows.map((row, i) => (
           <div className={styles.skuEntry} key={i}>
             <div className={styles.skuFields}>
@@ -392,6 +495,10 @@ function Editor({
             ? "请补齐镜头、接口、标识或挂绳连接件特写。仅容量等不可见属性不同，建议确认是否需要重复出图。"
             : kind === "APPAREL"
               ? "请补齐领口、肩带、蕾丝、印花和接缝特写。如需改为平铺、人台或成年模特展示，请选重新构图并补齐对应视角。"
+              : kind === "COMPUTER"
+                ? "请补齐接口、按键布局、屏幕比例、线缆和随附部件特写。不要根据外观推断处理器、内存或性能。"
+                : kind === "PET"
+                  ? "请补齐尺寸参照、扣件、缝线、连接件和随附部件特写。功能及安全性以已确认信息为准。"
               : "请核对商品材质、外形、标识、连接件等可见细节，并补充主体关键部位的特写，避免遗漏。"}
         </p>
       </div>
@@ -576,12 +683,11 @@ function Zip({ detail, ids }: { detail: ProjectDetail; ids: string[] }) {
   );
 }
 
-function Review({ detail, batch, copy }: { detail: ProjectDetail; batch: SkuBatch; copy: () => void }) {
+function Review({ detail, batch, ratio, copy }: { detail: ProjectDetail; batch: SkuBatch; ratio: ProjectDetail["imageAspectRatio"]; copy: () => void }) {
   const client = useQueryClient();
   const { modal, notification } = App.useApp();
   const [editing, setEditing] = useState<EditSource>();
   const local = !batch.sceneDescription && !batch.sceneReferenceAssetIds.length;
-  const ratio = detail.imageAspectRatio;
   const path = { batchId: batch.id };
   const history = new Map<string, Output[]>();
   for (const out of detail.outputs) {
@@ -922,6 +1028,7 @@ export function SkuBatchPanel({
   onSelect: (id: string) => void;
 }) {
   const client = useQueryClient();
+  const navigate = useNavigate();
   const key = qk.skuBatches(detail.id);
   const query = useQuery({
     queryKey: key,
@@ -951,26 +1058,7 @@ export function SkuBatchPanel({
           {ratio !== detail.imageAspectRatio ? " · 正在保存" : ""}
         </Tag>
         <div className={styles.skuActions}>
-          <Select
-            aria-label="历史批次"
-            placeholder="历史批次"
-            style={{ width: 245 }}
-            value={batch?.id}
-            onChange={onSelect}
-            options={batches.map((b) => ({
-              value: b.id,
-              label:
-                b.skus[0]?.name +
-                " · " +
-                b.skus[0]?.skuCode +
-                " 等 " +
-                b.skus.length +
-                " 款 · " +
-                status[b.status] +
-                " · " +
-                new Date(b.createdAt).toLocaleString(),
-            }))}
-          />
+          <Button icon={<Clock3 size={15} />} onClick={() => void navigate("/sku-batches")}>所有批次</Button>
           {selected !== "local" && <Button onClick={() => onSelect("local")}>SKU统一场景与本体，裂变颜色</Button>}
           <Button onClick={() => onSelect("new")} icon={<Plus size={15} />}>
             {selected === "local" ? "新建多 SKU 裂变场景" : "新批次"}
@@ -986,7 +1074,7 @@ export function SkuBatchPanel({
         {query.isPending ? (
           "正在读取批次…"
         ) : batch ? (
-          <Review key={batch.id} detail={detail} batch={batch} copy={() => onSelect("copy-" + batch.id)} />
+          <Review key={batch.id} detail={detail} batch={batch} ratio={ratio} copy={() => onSelect("copy-" + batch.id)} />
         ) : source || selected === "local" || selected === "new" || selected === "latest" ? (
           <Editor
             key={source?.id ?? selected}

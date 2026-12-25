@@ -187,4 +187,16 @@ describe("writeCopywriting", () => {
     });
     expect(() => validateCopywriting("SKU_BATCH", { rows: [], sceneDescription: "场景" })).toThrow("invalid SKU rows");
   });
+
+  it("校验逐行 SKU 图片分类结果和五个类目", () => {
+    const result = validateCopywriting("SKU_CLASSIFY", {
+      rows: [{ rowIndex: 0, category: "COMPUTER", productType: "机械键盘", confidence: 0.94, summary: "可见完整键盘和按键布局" }],
+    });
+    expect(JSON.parse(result.content)).toEqual({
+      rows: [{ rowIndex: 0, category: "COMPUTER", productType: "机械键盘", confidence: 0.94, summary: "可见完整键盘和按键布局" }],
+    });
+    expect(() => validateCopywriting("SKU_CLASSIFY", {
+      rows: [{ rowIndex: 0, category: "FURNITURE", productType: "椅子", confidence: 0.9, summary: "椅子" }],
+    })).toThrow("invalid SKU category");
+  });
 });

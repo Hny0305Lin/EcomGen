@@ -801,6 +801,23 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SkuBatch"
+    delete:
+      operationId: deleteSkuBatch
+      responses:
+        "204":
+          description: SKU batch deleted.
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /sku-batches:
+    get:
+      operationId: listAllSkuBatches
+      responses:
+        "200":
+          description: SKU batch history across projects.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SkuBatchHistoryList"
   /sku-batches/{batchId}/confirm:
     parameters:
       - name: batchId

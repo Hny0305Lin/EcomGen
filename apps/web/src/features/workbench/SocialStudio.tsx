@@ -1,7 +1,7 @@
 import { App, Button, Input, Select, Spin, Tag } from "antd";
 import { BookOpen, Copy, Download, RefreshCw, Sparkles, WandSparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { defaultSeriesShotIds } from "@ecomgen/contracts";
 import type { ProjectDetail } from "../../api/adapters/projectDetail";
 import { api } from "../../api/client";
@@ -59,7 +59,8 @@ export function SocialStudio({ detail }: { detail: ProjectDetail }) {
   const [exportId, setExportId] = useState<string>();
   const exportRecord = useExport(exportId);
   const [files, setFiles] = useState<File[]>([]);
-  const query = new URLSearchParams(window.location.search);
+  const [searchParams] = useSearchParams();
+  const query = searchParams;
   const caseMode = query.get("case") === "wardrobe";
   const autofillMode = query.get("autofill") === "1";
   const [autoFillNotice, setAutoFillNotice] = useState(autofillMode);
@@ -134,7 +135,7 @@ export function SocialStudio({ detail }: { detail: ProjectDetail }) {
     localStorage.setItem(`xiaohongshu-outline:${detail.id}`, JSON.stringify(["cover", "full", "half", "phone", "lifestyle"]));
     localStorage.setItem(`xiaohongshu-copy:${detail.id}`, JSON.stringify(defaults.copy));
     notification.success({ title: "已自动帮您填写", description: "已按当前项目预填主题、5 页大纲和文案草稿，请检查后再生成。" });
-    const next = new URLSearchParams(window.location.search);
+    const next = new URLSearchParams(searchParams);
     next.delete("autofill");
     navigate(`/projects/${detail.id}?${next.toString()}`, { replace: true });
   }, [autofillMode, autoFilled, caseMode, defaults, detail.id, navigate, notification]);
