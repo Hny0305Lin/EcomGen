@@ -135,6 +135,7 @@ const IMAGE_DOWNLOAD_TIMEOUT_MS = 120_000;
 /** 模型列表探测（GET /models）超时；挂起的上游不能让连通性测试或模型发现无限等待。 */
 export const MODEL_LIST_TIMEOUT_MS = 15_000;
 const IMAGE_REQUEST_RETRIES = 1;
+const IDEMPOTENT_IN_PROGRESS_RETRIES = 60;
 const RETRYABLE_IMAGE_STATUS = new Set([408, 429, 500, 502, 503, 504]);
 
 function imageRequestTimeoutMs(): number {
@@ -159,7 +160,8 @@ function isTransientImageRequestError(error: unknown): boolean {
 
 function imageErrorCode(body: string): string | undefined {
   try {
-    return (JSON.parse(body) as { error?: { code?: string } })?.error?.code;
+    const code = (JSON.parse(body) as { error?: { code?: unknown } })?.error?.code;
+    return typeof code === "string" ? code : undefined;
   } catch {
     // 兼容渠道也可能直接返回文本或 HTML 错误页。
     return undefined;
@@ -271,6 +273,7 @@ export class OpenAiCompatibleImageProvider {
   /** 兼容渠道的常规请求可按原策略对瞬时故障重试，需由上游实现幂等键去重。 */
   private async postWithRetry(url: URL, headers: Record<string, string>, body: BodyInit, cancel?: AbortSignal, disableTransientRetry = false): Promise<Response> {
     let previousError: unknown;
+    let inProgressRetries = 0;
     const retries = disableTransientRetry ? 0 : IMAGE_REQUEST_RETRIES;
     for (let attempt = 0; ; attempt += 1) {
       cancel?.throwIfAborted();
@@ -282,7 +285,8 @@ export class OpenAiCompatibleImageProvider {
           signal: requestSignal(cancel, imageRequestTimeoutMs())
         });
         if (response.ok) return response;
-        throw new ProviderError(await response.text(), response.status);
+        const message = await response.text();
+        throw new ProviderError(message, response.status);
       } catch (error) {
         // 取消不是瞬时故障：重试会再发一次已计费的生成请求。
         if (cancel?.aborted) throw error;
@@ -302,10 +306,16 @@ export class OpenAiCompatibleImageProvider {
           }
           if (id != null) throw error;
         }
-        const replay = this.options.studio && !disableTransientRetry && headers["Idempotency-Key"] && error instanceof ProviderError
-          && ((attempt === 0 && error.status === 522) || (attempt === 1 && error.status === 409 && imageErrorCode(error.message) === "idempotent_in_progress"));
+        const replay = !disableTransientRetry && headers["Idempotency-Key"] && error instanceof ProviderError
+          && ((this.options.studio && attempt === 0 && error.status === 522)
+            || (error.status === 409 && imageErrorCode(error.message) === "idempotent_in_progress" && inProgressRetries < IDEMPOTENT_IN_PROGRESS_RETRIES));
         if (replay) {
-          await new Promise<void>((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+          if (error instanceof ProviderError && error.status === 409 && imageErrorCode(error.message) === "idempotent_in_progress") {
+            inProgressRetries += 1;
+            await new Promise<void>((resolve) => setTimeout(resolve, 1000 * Math.min(inProgressRetries, 5)));
+          } else {
+            await new Promise<void>((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
+          }
         } else if (attempt >= retries || !isTransientImageRequestError(error)) throw error;
         previousError = error;
       }

@@ -357,6 +357,35 @@ describe("生图响应格式识别与 Seedream 域参数", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("幂等键仍在处理中时继续轮询原请求直到完成", async () => {
+    vi.useFakeTimers();
+    try {
+      const png = Buffer.from("89504e470d0a1a0a00000000", "hex");
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(Response.json({ error: { code: "idempotent_in_progress" } }, { status: 409 }))
+        .mockResolvedValueOnce(Response.json({ error: { code: "idempotent_in_progress" } }, { status: 409 }))
+        .mockResolvedValueOnce(Response.json({ error: { code: "idempotent_in_progress" } }, { status: 409 }))
+        .mockResolvedValueOnce(Response.json({ error: { code: "idempotent_in_progress" } }, { status: 409 }))
+        .mockResolvedValueOnce(Response.json({ error: { code: "idempotent_in_progress" } }, { status: 409 }))
+        .mockResolvedValueOnce(Response.json({ error: { code: "idempotent_in_progress" } }, { status: 409 }))
+        .mockResolvedValueOnce(Response.json({ error: { code: "idempotent_in_progress" } }, { status: 409 }))
+        .mockResolvedValueOnce(Response.json({ error: { code: "idempotent_in_progress" } }, { status: 409 }))
+        .mockResolvedValueOnce(Response.json({ error: { code: "idempotent_in_progress" } }, { status: 409 }))
+        .mockResolvedValueOnce(Response.json({ error: { code: "idempotent_in_progress" } }, { status: 409 }))
+        .mockResolvedValueOnce(Response.json({ error: { code: "idempotent_in_progress" } }, { status: 409 }))
+        .mockResolvedValueOnce(Response.json({ error: { code: "idempotent_in_progress" } }, { status: 409 }))
+        .mockResolvedValueOnce(Response.json({ data: [{ b64_json: png.toString("base64") }] }));
+      vi.stubGlobal("fetch", fetchMock);
+      const provider = new OpenAiCompatibleImageProvider({ baseUrl: "https://example.test/v1", apiKey: "test" });
+      const pending = provider.generate({ model: "seedream-5-5", prompt: "stand", idempotencyKey: "job-C" });
+      const result = expect(pending).resolves.toMatchObject({ image: png });
+      await vi.runAllTimersAsync();
+      await result;
+      expect(fetchMock).toHaveBeenCalledTimes(13);
+      expect(fetchMock.mock.calls.map(([, init]) => new Headers(init.headers).get("Idempotency-Key"))).toEqual(Array(13).fill("job-C"));
+    } finally { vi.useRealTimers(); }
+  });
+
   it("收到网关请求 ID 时只查询原图，不再次提交生成", async () => {
     const id = crypto.randomUUID();
     const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ gateway_request_id: id }, { status: 522 }))
