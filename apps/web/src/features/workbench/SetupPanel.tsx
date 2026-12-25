@@ -796,12 +796,14 @@ export function SetupPanel({
         <div className={styles.productTypePicker}>
           <label className={styles.fieldLabel}>
             <span className={styles.fieldLabelTitle}>出图分类</span>
-            <Select
+            <select
+              className={styles.productTypeSelect}
               aria-label="出图分类"
               value={productType}
-              options={PRODUCT_TYPE_OPTIONS.map(({ value, label }) => ({ value, label }))}
-              onChange={(value: ProductType) => changeProductType(value)}
-            />
+              onChange={(event) => changeProductType(event.currentTarget.value as ProductType)}
+            >
+              {PRODUCT_TYPE_OPTIONS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            </select>
           </label>
           <p className={styles.hint}>{PRODUCT_TYPE_OPTIONS.find((option) => option.value === productType)?.hint}</p>
         </div>

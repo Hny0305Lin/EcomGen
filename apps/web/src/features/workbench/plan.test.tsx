@@ -42,6 +42,23 @@ function usePlanningCapture() {
 }
 
 describe("工作台 · 规划", () => {
+  it("切换出图分类时只显示对应的手动模板", async () => {
+    const user = userEvent.setup();
+
+    renderSetup();
+    await screen.findByDisplayValue("无线耳机 SPU");
+    await user.click(screen.getByRole("button", { name: "手动选择" }));
+
+    expect(await screen.findByRole("button", { name: "白底/纯色底产品主图" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "平铺图" })).not.toBeInTheDocument();
+
+    const productType = screen.getByRole("combobox", { name: "出图分类" });
+    await user.selectOptions(productType, "APPAREL");
+
+    expect(await screen.findByRole("button", { name: "平铺图" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "白底/纯色底产品主图" })).not.toBeInTheDocument();
+  });
+
   it("手动选择后提交规划方式和 requestedTypes", async () => {
     const user = userEvent.setup();
     const captured = usePlanningCapture();
