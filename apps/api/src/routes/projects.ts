@@ -243,7 +243,9 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const purpose = fields.purpose?.value === "SKU";
     const role = parseAssetRole(fields.kind?.value ?? fields.role?.value);
     const content = await data.toBuffer(); const hash = contentHash(content);
-    const existing = findProjectAssetByHash(repository, projectId, hash);
+    const existing = repository.listAssets(projectId).find((asset) =>
+      asset.hash === hash && (purpose ? asset.purpose === "SKU" : asset.purpose !== "SKU"),
+    );
     if (existing) return existing;
     if (!purpose) assertProjectAssetCapacity(repository, projectId, role);
     const stored = await storage.putAsset(projectId, data.filename, content);

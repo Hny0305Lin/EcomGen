@@ -127,6 +127,7 @@ export class LibraryRepository {
              a.width AS width, a.height AS height, a.role AS role, a.created_at AS created_at,
              NULL AS model_spec_json
       FROM assets a JOIN projects p ON p.id = a.project_id
+      WHERE a.purpose IS NULL
       UNION ALL
       SELECT 'output:' || o.id, 'GENERATED', 'GENERATED',
              o.project_id, p.name, COALESCE(si.display_name, si.asset_type, '生成图'),

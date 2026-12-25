@@ -44,6 +44,7 @@ export function WorkbenchPage() {
   }, [projectId]);
   const regular = useMemo(() => project.data && ({
     ...project.data,
+    assets: project.data.assets.filter((asset) => asset.purpose !== "SKU"),
     outputs: project.data.outputs.filter((output) => !output.generationSnapshot?.skuBatchId),
     jobs: project.data.jobs.filter((job) => !job.skuBatchId),
   }), [project.data]);
@@ -91,7 +92,7 @@ export function WorkbenchPage() {
     );
   }
 
-  const detail = project.data;
+  const detail = regular!;
   const sku = view === "setup" ? searchParams.get("sku") : null;
   const openSku = (id: string) => void navigate("/projects/" + detail.id + "?view=setup&sku=" + encodeURIComponent(id), { replace: true });
 
@@ -151,7 +152,7 @@ export function WorkbenchPage() {
           {searchParams.get("xiaohongshu") === "1" ? (
             <SocialStudio detail={detail} />
           ) : view === "setup" && sku ? (
-            <SkuBatchPanel key={detail.id} detail={detail} ratio={displayRatio ?? detail.imageAspectRatio} selected={sku} onSelect={openSku} />
+            <SkuBatchPanel key={detail.id} detail={project.data} ratio={displayRatio ?? detail.imageAspectRatio} selected={sku} onSelect={openSku} />
           ) : view === "setup" ? (
             <div className={styles.setupPreview}>
               <div className={styles.previewHeader}>

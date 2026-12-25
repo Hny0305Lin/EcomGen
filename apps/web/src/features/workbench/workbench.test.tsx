@@ -285,11 +285,12 @@ describe("工作台 · 配置", () => {
     expect((body as { requestId?: string }).requestId).toMatch(/^[0-9a-f-]{36}$/i);
   });
 
-  it("旧系列视图地址回落到普通工作台且不显示已移除入口", async () => {
+  it("旧系列视图地址回落到普通工作台，SKU 图裂变由独立入口管理", async () => {
     renderWorkbench("series");
 
     expect(await screen.findByDisplayValue("无线耳机 SPU")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "参考图生成系列图" })).not.toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "全局导航" })).toHaveTextContent("SKU 图裂变");
   });
 
   it("展示产品图分组与像素保护角标，不展示变体", async () => {
