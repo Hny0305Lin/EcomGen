@@ -700,6 +700,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/outputs/{outputId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                outputId: components["parameters"]["OutputId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["deleteOutput"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{projectId}/outputs/{outputId}/edit-sessions": {
         parameters: {
             query?: never;
@@ -5654,6 +5672,28 @@ export interface operations {
                     "application/json": components["schemas"]["GenerationJobsResponse"];
                 };
             };
+            409: components["responses"]["Conflict"];
+        };
+    };
+    deleteOutput: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                outputId: components["parameters"]["OutputId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Generated output deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
         };
     };

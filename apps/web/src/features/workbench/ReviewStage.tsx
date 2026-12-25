@@ -1,5 +1,5 @@
-import { App, Button, Image, InputNumber, Modal, Select } from "antd";
-import { ChevronLeft, ChevronRight, Download, Maximize2, Minus, Plus } from "lucide-react";
+import { App, Button, Image, InputNumber, Modal, Popconfirm, Select } from "antd";
+import { ChevronLeft, ChevronRight, Download, Maximize2, Minus, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 
 import type { Output, ProjectDetail, StoryboardItem } from "../../api/adapters/projectDetail";
@@ -91,12 +91,16 @@ export function ReviewStage({
   detail,
   selectedOutputIds,
   onSelectionChange,
+  onDeleteOutput,
+  deletingOutputId,
   onRetryItem,
   initialOutputId,
 }: {
   detail: ProjectDetail;
   selectedOutputIds: string[];
   onSelectionChange: (ids: string[]) => void;
+  onDeleteOutput: (outputId: string) => void;
+  deletingOutputId: string | null;
   onRetryItem: (itemId: string, generationConfig: NonNullable<GenerationJobInput["generationConfig"]>, generationBatchId?: string) => void;
   initialOutputId?: string | null;
 }) {
@@ -224,6 +228,8 @@ export function ReviewStage({
                             onOpenVersions={() => setVersionRootId(output.id)}
                             selected={selectedOutputIds.includes(output.id)}
                             onToggleSelection={() => toggleSelection(output.id)}
+                            onDelete={() => onDeleteOutput(output.id)}
+                            deleting={deletingOutputId === output.id}
                             overflowCount={index === visibleOutputs.length - 1 ? overflowCount : 0}
                             onExpand={() => toggleExpanded(groupKey)}
                           />
@@ -280,6 +286,8 @@ function ReviewCard({
   onOpenVersions,
   selected,
   onToggleSelection,
+  onDelete,
+  deleting,
   overflowCount = 0,
   onExpand,
 }: {
@@ -293,6 +301,8 @@ function ReviewCard({
   onOpenVersions?: () => void;
   selected: boolean;
   onToggleSelection: () => void;
+  onDelete: () => void;
+  deleting: boolean;
   /** 折叠时最后一张图上叠加的隐藏数量；为 0 时不渲染遮罩 */
   overflowCount?: number;
   onExpand?: () => void;
@@ -338,6 +348,19 @@ function ReviewCard({
               <Maximize2 size={16} strokeWidth={1.75} />
               灯箱
             </button>
+            <Popconfirm
+              title="删除这张成图？"
+              description="删除后无法恢复。"
+              okText="删除"
+              cancelText="取消"
+              okButtonProps={{ danger: true, loading: deleting }}
+              onConfirm={onDelete}
+            >
+              <button type="button" className={styles.reviewDelete} disabled={deleting} aria-label="删除图片">
+                <Trash2 size={16} strokeWidth={1.75} />
+                删除
+              </button>
+            </Popconfirm>
           </div>
         )}
       </div>

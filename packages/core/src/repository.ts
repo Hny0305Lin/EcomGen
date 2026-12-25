@@ -321,6 +321,8 @@ export class EcomRepository {
   public getOutput(id: string): OutputRecord | undefined { return this.outputs.getOutput(id); }
   public listOutputs(projectId: string): OutputRecord[] { return this.outputs.listOutputs(projectId); }
   public listEditOutputs(sessionId: string): OutputRecord[] { return this.outputs.listEditOutputs(sessionId); }
+  public deleteOutput(id: string): OutputRecord | undefined { return this.outputs.deleteOutput(id); }
+  public isOutputReferenced(id: string): boolean { return this.outputs.isOutputReferenced(id); }
   public isOutputInEditSession(sessionId: string, outputId: string): boolean { return this.outputs.isOutputInEditSession(sessionId, outputId); }
 
   // ---- edit sessions / turns / reference assets ----

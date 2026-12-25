@@ -159,6 +159,71 @@ describe("POST /api/v1/jobs/:jobId/retry", () => {
   });
 });
 
+describe("DELETE /api/v1/outputs/:outputId", () => {
+  it("移除成图记录与原图文件，重复查找返回 404", async () => {
+    const provider = saveProvider();
+    const project = makeProject(provider.id);
+    repository.saveStoryboard(project.id, "", "CONFIRMED", [{
+      assetType: "hero-image",
+      displayName: "首图",
+      shotRole: null,
+      templateVariant: null,
+      candidateCount: 1,
+      referencedAssets: [],
+      mode: "CREATIVE",
+      status: "GENERATED",
+      promptInstruction: "商品首图",
+      compiledPrompt: null,
+      factClaims: [],
+      riskFlags: [],
+      sortOrder: 0,
+    }]);
+    const item = repository.listStoryboardItems(project.id)[0]!;
+    const job = repository.createJob({ id: randomUUID(), projectId: project.id, storyboardItemId: item.id, type: "GENERATE", input: {}, providerId: provider.id, modelId: "image" });
+    const stored = await new LocalAssetStore(dataDir).putOutput(project.id, Buffer.from("image"));
+    const output = repository.createOutput({ projectId: project.id, storyboardItemId: item.id, jobId: job.id, candidateIndex: 1, generationSnapshot: null, storagePath: stored.path, hash: stored.hash });
+    const storage = new LocalAssetStore(dataDir);
+    expect(await storage.exists(stored.path)).toBe(true);
+
+    const deleted = await app.inject({ method: "DELETE", url: "/api/v1/outputs/" + output.id });
+    expect(deleted.statusCode).toBe(204);
+    expect(repository.getOutput(output.id)).toBeUndefined();
+    expect(await storage.exists(stored.path)).toBe(false);
+    const missingOutput = await app.inject({ method: "DELETE", url: "/api/v1/outputs/" + output.id });
+    expect(missingOutput.statusCode).toBe(404);
+  });
+
+  it("编辑会话仍引用成图时拒绝删除", async () => {
+    const provider = saveProvider();
+    const project = makeProject(provider.id);
+    repository.saveStoryboard(project.id, "", "CONFIRMED", [{
+      assetType: "hero-image",
+      displayName: "首图",
+      shotRole: null,
+      templateVariant: null,
+      candidateCount: 1,
+      referencedAssets: [],
+      mode: "CREATIVE",
+      status: "GENERATED",
+      promptInstruction: "商品首图",
+      compiledPrompt: null,
+      factClaims: [],
+      riskFlags: [],
+      sortOrder: 0,
+    }]);
+    const item = repository.listStoryboardItems(project.id)[0]!;
+    const job = repository.createJob({ id: randomUUID(), projectId: project.id, storyboardItemId: item.id, type: "GENERATE", input: {}, providerId: provider.id, modelId: "image" });
+    const stored = await new LocalAssetStore(dataDir).putOutput(project.id, Buffer.from("image"));
+    const output = repository.createOutput({ projectId: project.id, storyboardItemId: item.id, jobId: job.id, candidateIndex: 1, generationSnapshot: null, storagePath: stored.path, hash: stored.hash });
+    repository.createEditSession({ id: randomUUID(), projectId: project.id, currentOutputId: output.id, status: "ACTIVE", memorySummary: {} });
+
+    const response = await app.inject({ method: "DELETE", url: "/api/v1/outputs/" + output.id });
+    expect(response.statusCode).toBe(409);
+    expect(repository.getOutput(output.id)).toBeDefined();
+    expect(await new LocalAssetStore(dataDir).exists(stored.path)).toBe(true);
+  });
+});
+
 function seedProject(name: string) {
   const provider = saveProvider();
   return makeProject(provider.id, { name });
@@ -395,6 +460,12 @@ describe("asset library", () => {
     expect(sku.statusCode).toBe(200);
     expect(sku.json<{ purpose?: string }>().purpose).toBe("SKU");
     expect((await upload(await samplePng({ r: 80, g: 40, b: 120 }), { kind: "PRODUCT" })).statusCode).toBe(400);
+    const reusedHash = await samplePng({ r: 12, g: 34, b: 56 });
+    expect((await upload(reusedHash, { kind: "PRODUCT" })).statusCode).toBe(400);
+    const skuHash = sku.json<{ hash: string }>().hash;
+    const libraryItems = (await app.inject({ method: "GET", url: "/api/v1/library-assets" }))
+      .json<{ items: Array<{ hash: string }> }>().items;
+    expect(libraryItems.map((item) => item.hash)).not.toContain(skuHash);
   });
 
   it("updates a project asset role and rejects changes beyond the role-specific capacity", async () => {

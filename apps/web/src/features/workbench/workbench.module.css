@@ -2774,6 +2774,16 @@
   cursor: default;
 }
 
+.reviewActions .reviewDelete {
+  color: #ff8585;
+}
+
+.reviewActions .reviewDelete:hover:not(:disabled),
+.reviewActions .reviewDelete:focus-visible {
+  background: rgb(255 80 80 / 0.2);
+  color: #ffb0b0;
+}
+
 .lightboxBody {
   display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(220px, 0.8fr);

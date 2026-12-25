@@ -21,8 +21,23 @@ function publicLayerExport(record: LayerExportRecord): object {
 }
 
 export function registerOutputRoutes(app: FastifyInstance, ctx: ApiContext): void {
-  const { repository, enqueueOrMarkFailed } = ctx;
+  const { repository, enqueueOrMarkFailed, storage } = ctx;
   app.get("/api/v1/projects/:projectId/outputs", async (request) => repository.listOutputs(parameter(request, "projectId")));
+  app.delete("/api/v1/outputs/:outputId", async (request, reply) => {
+    const id = parameter(request, "outputId");
+    const output = repository.getOutput(id);
+    if (!output) missing("output", id);
+    // 编辑会话和编辑回合依赖当前成图。保留这些引用时拒绝删除，避免破坏可继续编辑的版本链。
+    if (repository.isOutputReferenced(output.id)) throw new ApiError(409, "CONFLICT", "这张图正在编辑会话中，暂时无法删除");
+    const layerExports = repository.listLayerExportsByOutput(output.id);
+    await storage.delete(output.storagePath);
+    for (const layerExport of layerExports) {
+      if (layerExport.psdStoragePath) await storage.delete(layerExport.psdStoragePath);
+      for (const layerFile of layerExport.layerFiles ?? []) await storage.delete(layerFile.storagePath);
+    }
+    repository.deleteOutput(id);
+    return reply.code(204).send();
+  });
   app.post("/api/v1/projects/:projectId/export-jobs", async (request, reply) => { const projectId = parameter(request, "projectId"); ensureProject(repository, projectId); const body = parseBody(CreateExportJobRequest, request.body ?? {}); const input = { outputIds: body.outputIds, filenamePrefix: body.filenamePrefix, longImage: body.longImage ?? null }; const fingerprint = requestFingerprint({ type: "EXPORT", projectId, input, idempotencyKey: request.headers["idempotency-key"] ?? null }); const existing = repository.findJobByFingerprint(projectId, fingerprint); if (existing) { const exportRecord = repository.getExportByJobId(existing.id); return reply.code(existing.status === "SUCCEEDED" ? 200 : 202).send({ job: existing, export: exportRecord ?? null }); } const job = repository.createJob({ id: randomUUID(), projectId, storyboardItemId: null, type: "EXPORT", input, requestFingerprint: fingerprint, estimatedCost: { status: "UNKNOWN", unit: "local-storage" } }); const exportRecord = repository.createExport({ projectId, jobId: job.id, status: "QUEUED", storagePath: null }); await enqueueOrMarkFailed(job, "export", { onFail: (failedJobId) => { const pendingExport = repository.getExportByJobId(failedJobId); if (pendingExport) repository.updateExport(pendingExport.id, { status: "FAILED" }); } }); return reply.code(202).send({ job, export: exportRecord }); });
   app.get("/api/v1/exports/:exportId", async (request) => { const result = repository.getExport(parameter(request, "exportId")); if (!result) missing("export", parameter(request, "exportId")); return result; });
   app.get("/api/v1/outputs/:outputId/layer-plan", async (request) => {

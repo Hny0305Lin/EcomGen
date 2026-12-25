@@ -69,6 +69,36 @@ function useEditedProject() {
 }
 
 describe("工作台 · 结果", () => {
+  it("删除不满意的成图后从结果区和下载选择中移除", async () => {
+    const user = userEvent.setup();
+    let outputs = [OUTPUT_FIXTURE, OUTPUT_B_FIXTURE];
+    let deletedOutputId: string | null = null;
+    server.use(
+      http.get(`${BASE}/projects/:projectId`, () =>
+        HttpResponse.json(projectDetailPayload({ ...confirmed, outputs })),
+      ),
+      http.get(`${BASE}/projects/:projectId/storyboard`, () =>
+        HttpResponse.json(storyboardPayload(confirmed.storyboard, confirmed.items)),
+      ),
+      http.delete(`${BASE}/outputs/:outputId`, ({ params }) => {
+        deletedOutputId = String(params.outputId);
+        outputs = outputs.filter((output) => output.id !== deletedOutputId);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+
+    renderResults();
+    await user.click(await screen.findByRole("checkbox", { name: "选择下载 白底/纯色底产品主图" }));
+    await user.click(screen.getAllByRole("button", { name: "删除图片" })[0]!);
+    await user.click(await screen.findByRole("button", { name: /^删除$/ }));
+
+    await waitFor(() => {
+      expect(deletedOutputId).toBe(OUTPUT_ID);
+      expect(screen.getAllByRole("button", { name: "删除图片" })).toHaveLength(1);
+      expect(screen.getByRole("button", { name: "清空选择" })).toBeDisabled();
+    });
+  });
+
   it("按中文分镜名分组，每张成图提供单图下载入口", async () => {
     const recipeItems = [
       { ...confirmed.items[0]!, ecommerceSkillRecipeIds: ["item-selling-point"] },

@@ -1080,6 +1080,18 @@ paths:
                 $ref: "#/components/schemas/GenerationJobsResponse"
         "409":
           $ref: "#/components/responses/Conflict"
+  /outputs/{outputId}:
+    parameters:
+      - $ref: "#/components/parameters/OutputId"
+    delete:
+      operationId: deleteOutput
+      responses:
+        "204":
+          description: Generated output deleted.
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /projects/{projectId}/outputs/{outputId}/edit-sessions:
     parameters:
       - $ref: "#/components/parameters/ProjectId"

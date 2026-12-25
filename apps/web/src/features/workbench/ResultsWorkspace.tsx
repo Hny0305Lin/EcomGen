@@ -6,6 +6,7 @@ import { exportDownloadUrl, type Output, type ProjectDetail } from "../../api/ad
 import { useCreateExportJob, useExport } from "../../api/hooks/useExport";
 import { useCreateGenerationJobs } from "../../api/hooks/useGeneration";
 import { useCancelJob, useRetryJob } from "../../api/hooks/useJobs";
+import { useDeleteOutput } from "../../api/hooks/useOutputs";
 import { outputPreviewUrl, outputThumbnailUrl } from "../../lib/assetUrl";
 import { errorText } from "../../lib/errorText";
 import { JOB_STATUS_LABEL } from "../../lib/factClaims";
@@ -31,6 +32,7 @@ export function ResultsWorkspace({ detail, initialOutputId }: {
   const generate = useCreateGenerationJobs(detail.id);
   const retryJob = useRetryJob(detail.id);
   const cancelJob = useCancelJob(detail.id);
+  const deleteOutput = useDeleteOutput(detail.id);
   const createExport = useCreateExportJob(detail.id);
   const [activeExportId, setActiveExportId] = useState<string>();
   const [selectedOutputIds, setSelectedOutputIds] = useState<string[]>([]);
@@ -274,6 +276,15 @@ export function ResultsWorkspace({ detail, initialOutputId }: {
         detail={detail}
         selectedOutputIds={selectedOutputIds}
         onSelectionChange={setSelectedOutputIds}
+        deletingOutputId={deleteOutput.isPending ? (deleteOutput.variables ?? null) : null}
+        onDeleteOutput={(outputId) => {
+          void deleteOutput.mutateAsync(outputId).then(() => {
+            setSelectedOutputIds((current) => current.filter((id) => id !== outputId));
+            notification.success({ title: "图片已删除" });
+          }).catch((error: unknown) => {
+            notification.error({ title: "删除图片失败", description: errorText(error) });
+          });
+        }}
         onRetryItem={(itemId, generationConfig, generationBatchId) => {
           void generate.mutateAsync({ storyboardItemIds: [itemId], revision: "retry", generationBatchId, generationConfig }).catch((error: unknown) => {
             notification.error({ title: "重新生成失败", description: errorText(error) });
