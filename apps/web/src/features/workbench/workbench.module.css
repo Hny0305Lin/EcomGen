@@ -1316,11 +1316,17 @@
   color: var(--text-3);
 }
 
-.suiteGroupHead::after {
-  content: "";
+.suiteGroupHead > span {
   flex: 1;
-  height: 1px;
-  background: var(--line-2);
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.suiteGroupHead button {
+  font-size: 12px;
+  padding-inline: 2px;
 }
 
 .hint,

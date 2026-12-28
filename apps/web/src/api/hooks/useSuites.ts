@@ -65,7 +65,9 @@ export function useSuite(suiteId: string | undefined) {
     queryKey: qk.suite(suiteId ?? ""),
     queryFn: async () => unwrap(api.GET("/suites/{suiteId}", { params: { path: { suiteId: suiteId ?? "" } } })),
     enabled: Boolean(suiteId),
-    staleTime: 5 * 60_000,
+    staleTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
   });
 }
 

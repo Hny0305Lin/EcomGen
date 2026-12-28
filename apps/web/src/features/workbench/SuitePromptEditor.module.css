@@ -1,0 +1,79 @@
+.header, .heading, .copyName {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+
+.header {
+  margin: 14px 0;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.header span, .copyName { white-space: nowrap; }
+
+.editor {
+  display: grid;
+  grid-template-columns: minmax(160px, 28%) minmax(0, 1fr);
+  gap: 18px;
+}
+
+.list {
+  height: 0;
+  min-height: 100%;
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--line-1);
+  background: var(--bg-0);
+  border-radius: var(--radius-m);
+}
+
+.list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.list button:hover { background: var(--bg-2); }
+.list button[aria-pressed="true"] {
+  background: var(--accent-subtle);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.list span:first-child { font: 11px var(--font-mono); }
+.list span:nth-child(2), .heading span:first-child, .header strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.list i {
+  margin-left: auto;
+  flex: 0 0 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.heading { margin-bottom: 10px; color: var(--text-1); }
+.heading button { flex: none; font-size: 12px; }
+.field p, .note { margin: 10px 0 0; color: var(--text-2); font-size: 12px; }
+.field .error { color: var(--danger); }
+.copyName { margin-top: 16px; font-size: 13px; }
+.note { padding-top: 12px; border-top: 1px solid var(--line-1); }
+
+@media (max-width: 640px) {
+  .editor { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .list { display: flex; height: auto; overflow-x: auto; }
+  .list button { flex: none; width: auto; }
+}

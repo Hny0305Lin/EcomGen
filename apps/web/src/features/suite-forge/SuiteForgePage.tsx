@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   Download,
+  FolderPlus,
   ImagePlus,
   Images,
   Info,
@@ -30,6 +31,7 @@ import { useNavigate } from "react-router";
 import { MAX_SUITE_FORGE_SOURCES, MAX_UPLOAD_FILE_BYTES } from "@ecomgen/contracts";
 
 import { useProviders } from "../../api/hooks/useProviders";
+import { useCreateProject } from "../../api/hooks/useProjects";
 import {
   useCancelSuiteForgeJob,
   useCommitSuiteForge,
@@ -42,14 +44,15 @@ import {
   type SuiteForgeJobSummary,
   type SuiteForgeResult,
 } from "../../api/hooks/useSuiteForge";
-import { useSuiteCategories } from "../../api/hooks/useSuites";
+import { useSuite, useSuiteCategories } from "../../api/hooks/useSuites";
 import { AppTopbar } from "../../components/AppTopbar";
 import { fadeUp, staggerContainer } from "../../design/motion";
 import { errorText } from "../../lib/errorText";
 import { useFileDropTarget } from "../../lib/fileDrop";
 import { formatShortDate } from "../../lib/format";
 import { clearForgeJobId, loadForgeJobId, saveForgeJobId } from "../../lib/forgeJobState";
-import { modelOptions } from "../../lib/modelOptions";
+import { modelOptions, parseModelKey, pickDefaultModels } from "../../lib/modelOptions";
+import { saveSuiteShots } from "../../lib/suiteSelection";
 import { SHOT_ROLE_LABEL, SHOT_ROLE_ORDER } from "../../lib/roles";
 import styles from "./SuiteForgePage.module.css";
 
@@ -203,6 +206,7 @@ export function SuiteForgePage() {
   const providers = useProviders();
   const categories = useSuiteCategories();
   const create = useCreateSuiteForge();
+  const createProject = useCreateProject();
   const commit = useCommitSuiteForge();
   const cancelRun = useCancelSuiteForgeJob();
   const recentQuery = useSuiteForgeJobList();
@@ -214,6 +218,9 @@ export function SuiteForgePage() {
   // 回查期间也要展示入库时最终保存的版本，避免下载到编辑前的旧草稿。
   const result = justCommitted && justCommitted.jobId === jobId ? justCommitted : resultQuery.data;
   const committedSuiteId = result?.status === "COMMITTED" ? result.suiteId : null;
+  // 反推记录保留入库时的快照。后续编辑、删除以套图库为准，避免用旧分镜创建项目。
+  const saved = useSuite(committedSuiteId ?? undefined);
+  const template = saved.isError ? result?.suite : saved.data ?? result?.suite;
 
   const phase: "compose" | "running" | "failed" | "review" | "done" = committedSuiteId
     ? "done"
@@ -352,9 +359,37 @@ export function SuiteForgePage() {
     try {
       const committed = await commit.mutateAsync({ jobId, suite });
       setJustCommitted(committed);
-      notification.success({ title: "已保存到套图库", description: "进入项目，点「套图」和「选择分镜」即可使用。" });
+      notification.success({ title: "已保存到套图库", description: "现在可以直接用这套分镜创建项目。" });
     } catch (error: unknown) {
       notification.error({ title: "入库失败", description: errorText(error) });
+    }
+  };
+
+  const createFromSuite = async () => {
+    if (!committedSuiteId || !saved.data || saved.isError || createProject.isPending) return;
+    const models = pickDefaultModels(providers.data?.items ?? []);
+    if (!models) {
+      notification.warning({ title: "请先配置模型", description: "创建项目需要一个推理模型和一个生图模型。" });
+      setSettingsOpen(true);
+      return;
+    }
+    const vision = selectedModel ?? visionModels[0];
+    const reasoning = vision && parseModelKey(vision.value);
+    const suite = saved.data;
+    const shots = suite.shots.map((shot) => `${committedSuiteId}::${shot.shotId}`);
+    try {
+      const project = await createProject.mutateAsync({
+        name: suite.name,
+        category: [suite.category.l1, suite.category.l2, suite.category.leaf].join(" / "),
+        defaultMode: "CREATIVE",
+        ...models,
+        ...(reasoning && { reasoningProviderId: reasoning.providerId, reasoningModelId: reasoning.modelId }),
+      });
+      saveSuiteShots(project.id, shots);
+      void navigate(`/projects/${project.id}?view=setup`, { state: { fromSuite: true } });
+      notification.success({ title: `已选中 ${shots.length} 个套图分镜`, description: "上传商品图后，点击「生成分镜并出图」。" });
+    } catch (error) {
+      notification.error({ title: "创建项目失败", description: errorText(error) });
     }
   };
 
@@ -723,23 +758,35 @@ export function SuiteForgePage() {
                   </Button>
                 )}
               </div>
-            ) : phase === "done" && result ? (
+            ) : phase === "done" && template ? (
               <div className={styles.done}>
                 <div className={styles.doneMark}><Check size={22} strokeWidth={2.5} aria-hidden /></div>
                 <p className={styles.doneTitle}>已保存到套图库</p>
-                <p className={styles.doneHint}>「{result.suite.name}」 · {result.suite.shots.length} 个分镜</p>
-                <p className={styles.doneHint}>反推保存的是分镜模板。此操作不会新建项目，源图也不会出现在资产库。</p>
-                <p className={styles.doneHint}>在项目中点「套图」→「选择分镜」，搜索模板名称即可使用。</p>
+                <p className={styles.doneHint}>「{template.name}」 · {template.shots.length} 个分镜</p>
+                <p className={styles.doneHint}>仅保存模板不会新建项目。使用此套图创建项目后，将自动选中全部分镜。</p>
+                {saved.isError ? (
+                  <p className={styles.doneHint} role="alert">
+                    无法读取套图库中的模板，可下载入库时的备份。
+                    <Button size="small" type="link" onClick={() => void saved.refetch()}>重新加载</Button>
+                  </p>
+                ) : <p className={styles.doneHint}>反推源图不会带入项目。上传商品图后，点击「生成分镜并出图」即可。</p>}
                 <div className={styles.doneActions}>
-                  <Button type="primary" icon={<LibraryBig size={15} strokeWidth={1.75} />} onClick={() => setShowTemplate(true)}>查看已保存的模板</Button>
+                  <Button
+                    type="primary"
+                    icon={<FolderPlus size={16} strokeWidth={1.75} />}
+                    loading={createProject.isPending}
+                    disabled={providers.isPending || saved.isFetching || saved.isError || !saved.data}
+                    onClick={() => void createFromSuite()}
+                  >使用此套图创建项目</Button>
+                  <Button icon={<LibraryBig size={15} strokeWidth={1.75} />} onClick={() => setShowTemplate(true)}>查看已保存的模板</Button>
                   <Button onClick={() => void navigate("/")}>去项目</Button>
                   <Button icon={<Images size={15} strokeWidth={1.75} />} onClick={reset}>再反推一套</Button>
                 </div>
-                <Modal title={result.suite.name} open={showTemplate} onCancel={() => setShowTemplate(false)} footer={
-                  <Button type="primary" icon={<Download size={16} />} onClick={() => downloadTemplate(result.suite)}>下载模板备份</Button>
+                <Modal title={template.name} open={showTemplate} onCancel={() => setShowTemplate(false)} footer={
+                  <Button type="primary" icon={<Download size={16} />} onClick={() => downloadTemplate(template)}>下载模板备份</Button>
                 }>
                   <p>可在「选择分镜」中点「导入」，粘贴备份文件的内容。</p>
-                  {result.suite.shots.map((shot, index) => (
+                  {template.shots.map((shot, index) => (
                     <details key={shot.shotId} className={styles.savedShot}>
                       <summary>{index + 1}. {shot.displayName}</summary>
                       <p>{shot.promptTemplate}</p>

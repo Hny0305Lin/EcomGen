@@ -2,15 +2,72 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { useState } from "react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { suiteFixtures } from "../../test/msw/fixtures";
 import { BASE, suiteStore, suitesResponse } from "../../test/msw/handlers";
 import { server } from "../../test/msw/server";
 import { renderWithProviders } from "../../test/render";
 import { SuitePickerDialog } from "./SuitePickerDialog";
+import { SuitePromptEditor } from "./SuitePromptEditor";
 
 const FIXTURE_COUNT = 45;
+
+describe("套图分镜提示词", () => {
+  const sample = suiteFixtures(1)[0]!;
+  const suite = {
+    ...sample,
+    styleLock: { lockText: "保持自然光" },
+    shots: sample.shots.map((shot) => ({ ...shot, promptTemplate: shot.displayName + " {product}", assetType: sample.id + "::" + shot.shotId })),
+  };
+
+  it("修改多个分镜，拒绝空提示词，保存后保持原套图的风格和分镜顺序", async () => {
+    const suiteId = "custom-suite-edit";
+    const body = {};
+    const close = vi.fn();
+    server.use(
+      http.get(BASE + "/suites/" + suiteId, () => HttpResponse.json({ ...suite, id: suiteId, origin: "user", createdAt: "2026-12-28T01:02:03Z" })),
+      http.patch(BASE + "/suites/" + suiteId, async ({ request }) => {
+        Object.assign(body, await request.json());
+        return HttpResponse.json({ ...body, id: suiteId, origin: "user" });
+      }),
+    );
+    renderWithProviders(<SuitePromptEditor suiteId={suiteId} selected={[]} onChange={vi.fn()} onClose={close} />);
+    const field = await screen.findByRole("textbox", { name: "主图 001提示词" });
+    const save = screen.getByRole("button", { name: "保存提示词" });
+    fireEvent.change(field, { target: { value: "   " } });
+    expect(save).toBeDisabled();
+    fireEvent.change(field, { target: { value: "光线柔和 {product}" } });
+    fireEvent.click(screen.getByRole("button", { name: /细节 001/ }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "侧面微距" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(close).toHaveBeenCalled());
+    expect(body).toMatchObject({
+      styleLock: suite.styleLock,
+      shots: [{ shotId: "shot-01", promptTemplate: "光线柔和 {product}" }, { shotId: "shot-02", promptTemplate: "侧面微距" }],
+    });
+  });
+
+  it("内置套图另存时移除旧标识，只替换已选分镜且不改变跨套顺序", async () => {
+    const copyId = "custom-suite-copy";
+    const onChange = vi.fn();
+    const body = {};
+    server.use(
+      http.get(BASE + "/suites/" + suite.id, () => HttpResponse.json(suite)),
+      http.post(BASE + "/suites", async ({ request }) => {
+        Object.assign(body, await request.json());
+        return HttpResponse.json({ ...body, id: copyId, origin: "user" }, { status: 201 });
+      }),
+    );
+    renderWithProviders(<SuitePromptEditor suiteId={suite.id} selected={["other::hero", suite.id + "::shot-02"]} onChange={onChange} onClose={vi.fn()} />);
+    fireEvent.change(await screen.findByRole("textbox", { name: "细节 001提示词" }), { target: { value: "微距拍摄" } });
+    fireEvent.click(screen.getByRole("button", { name: "另存为副本" }));
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith(["other::hero", copyId + "::shot-02"]));
+    expect(body).not.toHaveProperty("id");
+    expect(body).not.toHaveProperty("shots.0.assetType");
+    expect(body).toMatchObject({ shots: [{ promptTemplate: suite.shots[0]!.promptTemplate }, { promptTemplate: "微距拍摄" }] });
+  });
+});
 
 /**
  * 受控宿主：value/onChange 与真实调用方一致，由外部持有选择结果。

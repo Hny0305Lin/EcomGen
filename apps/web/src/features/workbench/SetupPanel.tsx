@@ -26,6 +26,7 @@ import { canResubmitPlan, isActiveJob, latestPlanJob } from "../../lib/planJob";
 import { PLATFORM_LABEL, RESOLUTION_LABEL } from "../../lib/roles";
 import { ASPECT_SELECT_OPTIONS, renderAspectOption } from "./aspectOptions";
 import { SuitePickerDialog } from "./SuitePickerDialog";
+import { SuitePromptEditor } from "./SuitePromptEditor";
 import { UserTemplateManager } from "./UserTemplateManager";
 import { DEFAULT_TARGET_IMAGE_COUNT, DRESS_FORM_RECIPE_ID, MARKET_GUIDANCE, MAX_TARGET_IMAGE_COUNT, MIN_DRESS_FORM_EXTENDED_LIMIT, MIN_DRESS_FORM_SHOTS, MIN_TARGET_IMAGE_COUNT, TARGET_MARKETS } from "@ecomgen/contracts";
 import { ECOMMERCE_SKILL_RECIPES } from "@ecomgen/ecom-skill";
@@ -163,7 +164,7 @@ export function SetupPanel({
   const [description, setDescription] = useState(detail.productDescription ?? "");
   const [facts, setFacts] = useState(toLines(detail.verifiedFacts));
   const [claims, setClaims] = useState(toLines(detail.prohibitedClaims));
-  const [selectionMode, setSelectionMode] = useState<"AI" | "MANUAL" | "SUITE">("AI");
+  const [selectionMode, setSelectionMode] = useState<"AI" | "MANUAL" | "SUITE">(storedSuiteShots.length ? "SUITE" : "AI");
   const [productType, setProductType] = useState<ProductType>(() => inferProductType(detail.category));
   const visibleCatalog = useMemo(
     () => catalog.filter((template) => templateMatchesProductType(template.id, productType)),
@@ -179,6 +180,9 @@ export function SetupPanel({
   const [targetImageCount, setTargetImageCount] = useState(DEFAULT_TARGET_IMAGE_COUNT);
   const [selected, setSelected] = useState<string[]>(stored);
   const [selectedSuiteShots, setSelectedSuiteShots] = useState<string[]>(storedSuiteShots);
+  useEffect(() => {
+    saveSuiteShots(detail.id, selectionMode === "SUITE" ? selectedSuiteShots : []);
+  }, [detail.id, selectionMode, selectedSuiteShots]);
   const [selectedSkillRecipes, setSelectedSkillRecipes] = useState<string[]>([]);
   const activeSelectedSkillRecipes = useMemo(
     () => selectedSkillRecipes.filter((id) => recipeMatchesProductType(id, productType) || id === DRESS_FORM_RECIPE_ID),
@@ -194,6 +198,7 @@ export function SetupPanel({
   const [dressFormAdultProps, setDressFormAdultProps] = useState(false);
   const canSelectAdultProps = selectionMode === "AI" && dressFormSelected && planningCount >= MIN_DRESS_FORM_EXTENDED_LIMIT;
   const [suitePickerOpen, setSuitePickerOpen] = useState(false);
+  const [editingSuite, setEditingSuite] = useState<string>();
   const [instruction, setInstruction] = useState("");
   const [managerOpen, setManagerOpen] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | undefined>(undefined);
@@ -496,7 +501,6 @@ export function SetupPanel({
       if (manualMode && (selectedForProductType.length > 0 || dressFormSelected)) {
         saveImageTypes(detail.id, selectedForProductType);
       }
-      if (selectedSuiteShots.length > 0) saveSuiteShots(detail.id, selectedSuiteShots);
       saveFixedShotIds(detail.id, fixedShotIds);
       setActiveJobId(created.id);
       if (AUTO_GENERATE_AFTER_PLAN) autoNavigateAfterPlan.current = true;
@@ -535,8 +539,7 @@ export function SetupPanel({
       setDressFormAdultProps(planning.dressFormAdultProps === true);
       setTargetImageCount(planning.targetImageCount ?? DEFAULT_TARGET_IMAGE_COUNT); setInstruction(planning.userInstruction ?? "");
       if (planning.requestedTypes.length > 0) saveImageTypes(detail.id, planning.requestedTypes);
-      if (snapshotShots.length > 0) saveSuiteShots(detail.id, snapshotShots);
-      if (fixedShotIds.length > 0) saveFixedShotIds(detail.id, fixedShotIds);
+      saveFixedShotIds(detail.id, fixedShotIds);
       notification.success({ title: "已套用最近配置" });
     } catch (error) {
       notification.error({ title: "套用配置失败", description: errorText(error) });
@@ -846,7 +849,10 @@ export function SetupPanel({
               <div className={styles.suiteGroups}>
                 {selectedShotGroups.map((group) => (
                   <div key={group.suiteId} className={styles.suiteGroup}>
-                    <span className={styles.suiteGroupHead}>{group.suiteName} · {group.shots.length} 个分镜</span>
+                    <div className={styles.suiteGroupHead}>
+                      <span title={group.suiteName}>{group.suiteName} · {group.shots.length} 个分镜</span>
+                      <Button size="small" type="link" onClick={() => setEditingSuite(group.suiteId)}>编辑提示词</Button>
+                    </div>
                     <div className={styles.chipRow}>
                       {group.shots.map(({ assetType, label }) => (
                         <button
@@ -984,7 +990,8 @@ export function SetupPanel({
       {job?.status === "QUEUED" || job?.status === "RUNNING" ? (
         <p className={styles.jobStatus}>{job.status === "QUEUED" ? "排队中" : "规划中"}</p>
       ) : null}
-      {canResubmitPlan(job) && job?.status === "FAILED" ? (
+      {/* 套图可在失败后换镜、修改提示词或另存副本，重试旧任务会绕开当前选择。 */}
+      {selectionMode !== "SUITE" && canResubmitPlan(job) && job?.status === "FAILED" ? (
         <Button disabled={pixelProtectionUnavailable} loading={retryJob.isPending} onClick={() => job && void retryJob.mutateAsync(job.id).then((next) => setActiveJobId(next.id))}>
           重试规划
         </Button>
@@ -1000,6 +1007,14 @@ export function SetupPanel({
         onClose={() => setManagerOpen(false)}
       />
 
+      {editingSuite && (
+        <SuitePromptEditor
+          suiteId={editingSuite}
+          selected={selectedSuiteShots}
+          onChange={setSelectedSuiteShots}
+          onClose={() => setEditingSuite(undefined)}
+        />
+      )}
       <SuitePickerDialog
         open={suitePickerOpen}
         value={selectedSuiteShots}

@@ -1,10 +1,11 @@
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { Route, Routes } from "react-router";
 import { describe, expect, it } from "vitest";
 
 import { PLAN_JOB_FIXTURE, PROJECT_ID, USER_TEMPLATE_FIXTURE, projectDetailPayload } from "../../test/msw/fixtures";
+import { saveSuiteShots } from "../../lib/suiteSelection";
 import { BASE, userTemplateStore } from "../../test/msw/handlers";
 import { server } from "../../test/msw/server";
 import { renderWithProviders } from "../../test/render";
@@ -245,6 +246,20 @@ describe("工作台 · 规划", () => {
     await waitFor(() => {
       expect(retried).toBe(true);
     });
+  });
+
+  it("上次规划失败后，按最新的套图选择提交生成，不重放旧任务", async () => {
+    const captured = usePlanningCapture();
+    const failed = { ...PLAN_JOB_FIXTURE, status: "FAILED", retryable: true, error: { message: "规划失败" } };
+    server.use(
+      http.get(`${BASE}/projects/:projectId`, () => HttpResponse.json(projectDetailPayload({ jobs: [failed] }))),
+      http.get(`${BASE}/jobs/:jobId`, () => HttpResponse.json(failed)),
+    );
+    const shots = ["custom-suite-new::shot-02"];
+    saveSuiteShots(PROJECT_ID, shots);
+    renderSetup();
+    fireEvent.click(await screen.findByRole("button", { name: "生成分镜并出图" }));
+    await waitFor(() => expect(captured).toMatchObject({ planningMode: "MANUAL", requestedSuiteShots: shots, autoGenerate: true }));
   });
 
   it("像素保护且无产品图时给出失败提示", async () => {

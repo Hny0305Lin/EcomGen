@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { adaptProject, adaptProjectDetail, type CreateProjectInput, type Project, type UpdateProjectInput } from "../adapters/projectDetail";
 import { api, unwrap } from "../client";
 import { qk } from "../queryKeys";
+import { saveSuiteShots } from "../../lib/suiteSelection";
 
 export function useProjects(options: { archived?: boolean } = {}) {
   const archived = options.archived ?? false;
@@ -78,6 +79,7 @@ export function useDeleteProject() {
       await api.DELETE("/projects/{projectId}", { params: { path: { projectId } } });
     },
     onSuccess: (_, projectId) => {
+      saveSuiteShots(projectId, []);
       queryClient.setQueryData<{ items: Project[]; nextCursor: string | null }>(qk.projects(true), (current) =>
         current ? { ...current, items: current.items.filter((project) => project.id !== projectId) } : current,
       );

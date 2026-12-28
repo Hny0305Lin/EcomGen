@@ -389,7 +389,17 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
       imageAspectRatio: body.imageAspectRatio === undefined ? undefined : enumValue<ImageAspectRatio>(body.imageAspectRatio, IMAGE_ASPECT_RATIOS, "imageAspectRatio"),
       regenerationKey: readOptionalText(body.regenerationKey)
     };
-    const fingerprint = requestFingerprint({ type: "PLAN", projectId, input, idempotencyKey: request.headers["idempotency-key"] ?? null }); const existing = repository.findJobByFingerprint(projectId, fingerprint); if (existing) return reply.code(existing.status === "SUCCEEDED" ? 200 : 202).send(existing);
+    // 套图编辑不改变项目修订号和分镜 ID，需把所选提示词与风格也纳入去重判断。
+    const suitePrompts = requestedSuiteShots.map((id) => {
+      const { suite, shot } = suiteCatalog.resolveShot(id)!;
+      return { promptTemplate: shot.promptTemplate, styleLock: suite.styleLock };
+    });
+    const fingerprint = requestFingerprint({
+      type: "PLAN", projectId, input, idempotencyKey: request.headers["idempotency-key"] ?? null,
+      ...(suitePrompts.length ? { suitePrompts } : {}),
+    });
+    const existing = repository.findJobByFingerprint(projectId, fingerprint);
+    if (existing) return reply.code(existing.status === "SUCCEEDED" ? 200 : 202).send(existing);
     verifyModel(repository, project.reasoningProviderId, project.reasoningModelId, "reasoning");
     const job = repository.createJob({ id: randomUUID(), projectId, storyboardItemId: null, type: "PLAN", input, requestFingerprint: fingerprint, providerId: project.reasoningProviderId, modelId: project.reasoningModelId, estimatedCost: { status: "UNKNOWN", unit: "provider-defined" } });
     await enqueueOrMarkFailed(job, "plan"); return reply.code(202).send(job);

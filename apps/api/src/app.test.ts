@@ -985,6 +985,30 @@ describe("GET /api/v1/suites 分页与筛选", () => {
     shots: [{ shotId: "shot-1", order: 1, shotRole: "HERO" as const, displayName: "主图", promptTemplate: "hero {product}" }]
   };
 
+  it("修改所选分镜提示词后重新规划，同一版本的重复提交仍然复用", async () => {
+    const project = makeProject(saveProvider().id);
+    const created = await app.inject({ method: "POST", url: "/api/v1/suites", payload: importedSuite });
+    const suiteId = created.json<{ id: string }>().id;
+    const plan = async () => {
+      const result = await app.inject({
+        method: "POST", url: `/api/v1/projects/${project.id}/planning-jobs`,
+        payload: { planningMode: "MANUAL", requestedSuiteShots: [`${suiteId}::shot-1`], autoGenerate: true },
+      });
+      expect(result.statusCode).toBe(202);
+      return result.json<{ id: string }>().id;
+    };
+    const first = await plan();
+    expect(await plan()).toBe(first);
+    const changed = await app.inject({
+      method: "PATCH", url: `/api/v1/suites/${suiteId}`,
+      payload: { ...importedSuite, shots: [{ ...importedSuite.shots[0], promptTemplate: "暖光下的 {product}" }] },
+    });
+    expect(changed.statusCode).toBe(200);
+    const next = await plan();
+    expect(next).not.toBe(first);
+    expect(await plan()).toBe(next);
+  });
+
   it("返回 items/nextCursor/total/l1Counts，且 l1Counts 合计等于 total", async () => {
     const response = await app.inject({ method: "GET", url: "/api/v1/suites" });
     expect(response.statusCode).toBe(200);

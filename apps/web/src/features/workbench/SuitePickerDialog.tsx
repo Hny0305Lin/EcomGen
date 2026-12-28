@@ -1,6 +1,6 @@
 import { MAX_REQUESTED_SUITE_SHOTS } from "@ecomgen/contracts";
 import { App, Button, Input, Modal, Popconfirm, Segmented, Skeleton, Tag, Tooltip } from "antd";
-import { Check, FileJson, Layers, RefreshCw, Search, Sparkles, Trash2 } from "lucide-react";
+import { Check, FileJson, Layers, Pencil, RefreshCw, Search, Sparkles, Trash2 } from "lucide-react";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Virtuoso } from "react-virtuoso";
 
@@ -9,6 +9,7 @@ import { useCreateUserSuite, useDeleteUserSuite, useRefreshSuites, useSuiteCateg
 import { errorText } from "../../lib/errorText";
 import { SHOT_ROLE_LABEL, SHOT_ROLE_ORDER } from "../../lib/roles";
 import styles from "./SuitePickerDialog.module.css";
+import { SuitePromptEditor } from "./SuitePromptEditor";
 
 /** 来源选项的取值：ALL 与合同里的“省略 origin”等价，用独立字面量避免把 undefined 塞进 Segmented。 */
 type OriginFilter = "ALL" | SuiteOrigin;
@@ -49,6 +50,7 @@ interface SuiteCardProps {
   onToggleShot: (assetType: string) => void;
   onToggleAll: (suiteId: string, shotIds: readonly string[]) => void;
   onDelete: (suiteId: string) => void;
+  onEdit: (suiteId: string) => void;
   deleting: boolean;
 }
 
@@ -56,7 +58,7 @@ interface SuiteCardProps {
  * 单张套图卡片：卡片整体不承担点击，逐个分镜才是选择单位，避免误选整卷。
  * memo 只挡住无关的父级重渲染；勾选时 selected 引用变化仍会让已挂载的卡片重渲染，但虚拟化后同时挂载的卡片只有十几张。
  */
-const SuiteCard = memo(function SuiteCard({ suite, selected, atCap, onToggleShot, onToggleAll, onDelete, deleting }: SuiteCardProps) {
+const SuiteCard = memo(function SuiteCard({ suite, selected, atCap, onToggleShot, onToggleAll, onEdit, onDelete, deleting }: SuiteCardProps) {
   const assetTypes = suite.shots.map((shot) => shotAssetType(suite.id, shot.shotId));
   const selectedCount = assetTypes.filter((assetType) => selected.has(assetType)).length;
   const everySelected = selectedCount === assetTypes.length;
@@ -81,7 +83,10 @@ const SuiteCard = memo(function SuiteCard({ suite, selected, atCap, onToggleShot
 
       {suite.description ? <p className={styles.cardDesc}>{suite.description}</p> : null}
 
-      <div className={styles.cardLabel}>套图分镜</div>
+      <div className={styles.cardLabel}>
+        套图分镜
+        <Button size="small" type="link" icon={<Pencil size={13} />} onClick={() => onEdit(suite.id)}>编辑提示词</Button>
+      </div>
       <div className={styles.shotGrid}>
         {suite.shots.map((shot) => {
           const assetType = shotAssetType(suite.id, shot.shotId);
@@ -141,6 +146,7 @@ export function SuitePickerDialog({ open, value, onChange, onClose }: SuitePicke
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [importOpen, setImportOpen] = useState(false);
+  const [editing, setEditing] = useState<string>();
   const [importText, setImportText] = useState("");
 
   const filters = useMemo<SuitePageFilters>(
@@ -353,6 +359,7 @@ export function SuitePickerDialog({ open, value, onChange, onClose }: SuitePicke
                     atCap={atCap}
                     onToggleShot={toggleShot}
                     onToggleAll={toggleAll}
+                    onEdit={setEditing}
                     onDelete={deleteSuite}
                     deleting={remove.isPending && remove.variables === suite.id}
                   />
@@ -394,6 +401,19 @@ export function SuitePickerDialog({ open, value, onChange, onClose }: SuitePicke
         </footer>
       </Modal>
 
+      {editing && open && (
+        <SuitePromptEditor
+          suiteId={editing}
+          selected={value}
+          onChange={onChange}
+          onClose={() => setEditing(undefined)}
+          onCopy={(name) => {
+            changeOrigin("user");
+            setSearch(name);
+            setQuery(name);
+          }}
+        />
+      )}
       <Modal
         open={importOpen}
         title="导入套图"

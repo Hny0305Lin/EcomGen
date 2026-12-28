@@ -327,6 +327,12 @@
   background: var(--line-1);
 }
 
+.cardLabel button {
+  order: 1;
+  font-size: 12px;
+  padding-inline: 4px;
+}
+
 .shotGrid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(238px, 1fr));

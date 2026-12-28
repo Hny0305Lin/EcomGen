@@ -1,7 +1,7 @@
 import { Button, Result, Skeleton, Tooltip } from "antd";
 import { Aperture, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { useProjectEvents } from "../../api/hooks/useProjectEvents";
 import { useProject } from "../../api/hooks/useProjects";
@@ -26,7 +26,8 @@ export function WorkbenchPage() {
   const navigate = useNavigate();
   const [displayRatio,setDisplayRatio] = useState<ProjectDetail["imageAspectRatio"]>();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(loadSidebarCollapsed);
+  const location = useLocation();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => !location.state?.fromSuite && loadSidebarCollapsed());
   const [selectedFixedShotIds, setSelectedFixedShotIds] = useState<string[]>(() => projectId ? loadFixedShotIds(projectId) : []);
   const toggleSidebar = () => {
     const next = !sidebarCollapsed;
@@ -148,7 +149,7 @@ export function WorkbenchPage() {
               <span className={styles.railLabel}>配置面板</span>
             </div>
           ) : (
-            <SetupPanel detail={detail} onRatioChange={setDisplayRatio} selectedFixedShotIds={selectedFixedShotIds} onFixedShotIdsChange={setSelectedFixedShotIds} onPlanCompleted={(autoGenerate) => { if (autoGenerate) setView("results"); else setView("storyboard"); }} />
+            <SetupPanel key={detail.id} detail={detail} onRatioChange={setDisplayRatio} selectedFixedShotIds={selectedFixedShotIds} onFixedShotIdsChange={setSelectedFixedShotIds} onPlanCompleted={(autoGenerate) => { if (autoGenerate) setView("results"); else setView("storyboard"); }} />
           )}
         </aside>
         <main className={styles.preview}>
