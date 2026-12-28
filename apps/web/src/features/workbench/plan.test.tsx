@@ -143,11 +143,57 @@ describe("工作台 · 规划", () => {
     await waitFor(() => expect(captured.ecommerceSkillRecipeIds).toEqual(["fission-pattern", "item-detail"]));
   });
 
+  it("通用类只显示通用配方，切回通用类后不提交之前选中的人台", async () => {
+    const user = userEvent.setup();
+    const captured = usePlanningCapture();
+    renderSetup();
+    const category = await screen.findByLabelText("出图分类");
+    expect(screen.queryByText("服装人台多视角")).not.toBeInTheDocument();
+    await user.selectOptions(category, "APPAREL");
+    expect(screen.queryByText("庭院效果图")).not.toBeInTheDocument();
+    await user.click(screen.getByText("服装人台多视角"));
+    await user.selectOptions(category, "GENERAL");
+    expect(screen.queryByText("服装人台多视角")).not.toBeInTheDocument();
+    expect(screen.queryByText("规划图片上限")).not.toBeInTheDocument();
+    for (const name of ["户外场景图", "室内场景图", "庭院效果图"]) await user.click(screen.getByText(name));
+    await user.click(screen.getByRole("button", { name: /生成分镜/ }));
+    await waitFor(() => expect(captured.ecommerceSkillRecipeIds).toEqual(["outdoor-scene", "indoor-scene", "courtyard-scene"]));
+  });
+
+  it("看图推理可覆盖全部张数，也可为所选配方留出名额并单独调节", async () => {
+    const user = userEvent.setup();
+    const captured = usePlanningCapture();
+    renderSetup();
+    await user.click(await screen.findByRole("button", { name: "根据已上传的图片自动推理" }));
+    expect(screen.getByText("共 6 张，全部自动推理")).toBeInTheDocument();
+    await user.click(screen.getByText("庭院效果图"));
+    expect(screen.getByLabelText("增加自动推理张数")).toBeDisabled();
+    await user.click(screen.getByLabelText("减少自动推理张数"));
+    expect(screen.getByText("共 6 张，自动推理 4 张，所选配方 2 张")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /生成分镜/ }));
+    await waitFor(() => expect(captured).toMatchObject({ planningMode: "AI", targetImageCount: 6, autoInferenceCount: 4, ecommerceSkillRecipeIds: ["courtyard-scene"] }));
+    expect(captured).not.toHaveProperty("userInstruction");
+  });
+
+  it("自动推理需要产品图，切到手动选择不携带自动推理张数", async () => {
+    const user = userEvent.setup();
+    const captured = usePlanningCapture();
+    server.use(http.get(BASE + "/projects/:projectId", () => HttpResponse.json(projectDetailPayload({ assets: [] }))));
+    renderSetup();
+    await user.click(await screen.findByRole("button", { name: "根据已上传的图片自动推理" }));
+    expect(screen.getByRole("button", { name: /生成分镜/ })).toBeDisabled();
+    await user.click(screen.getByText("手动选择"));
+    await user.click(screen.getByRole("button", { name: /生成分镜/ }));
+    await waitFor(() => expect(captured.planningMode).toBe("MANUAL"));
+    expect(captured).not.toHaveProperty("autoInferenceCount");
+  });
+
   it("开启成人道具氛围图后将开关随人台规划请求提交", async () => {
     const user = userEvent.setup();
     const captured = usePlanningCapture();
 
     renderSetup();
+    await user.selectOptions(await screen.findByLabelText("出图分类"), "APPAREL");
     await user.click(await screen.findByRole("button", { name: "服装人台多视角" }));
     const increase = screen.getByRole("button", { name: "增加规划图片数" });
     for (let index = 0; index < 3; index += 1) await user.click(increase);

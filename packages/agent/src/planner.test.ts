@@ -118,6 +118,36 @@ const rearDressFormItems = dressFormItems.filter((item) => /^dress-form\/back-(l
 const extraDressFormDetails = dressFormItems.filter((item) => item.assetType.startsWith("dress-form/detail-"));
 
 describe("planStoryboard", () => {
+  it("仅推理部分场景时保留普通规划，拒绝挪用推理名额、漏传图片或只绑定参考图", async () => {
+    const source: PlannerInput = {
+      ...input, model: { ...input.model, input: ["text", "image"] }, requestedTypes: undefined,
+      targetImageCount: 3, autoInferenceCount: 2,
+      assets: [
+        { id: "product", handle: "P1", kind: "PRODUCT", role: "PRODUCT_TRUTH", name: "p.png", mimeType: "image/png" },
+        { id: "reference", handle: "R1", kind: "REFERENCE", role: "STYLE_REFERENCE", name: "r.png", mimeType: "image/png" },
+      ],
+      visionAttachments: [
+        { attachmentIndex: 1, handle: "P1", role: "PRODUCT_TRUTH", name: "p.png", mimeType: "image/png" },
+        { attachmentIndex: 2, handle: "R1", role: "STYLE_REFERENCE", name: "r.png", mimeType: "image/png" },
+      ],
+      referenceImages: ["product", "reference"].map((data) => ({ type: "image", mimeType: "image/png", data })),
+    };
+    const items = ["平板外观首图", "平板桌面阅读", "平板随身通勤"].map((displayName, index) => ({
+      assetType: index ? "lifestyle-scene" : "hero-image", displayName, shotRole: index ? "SCENE" : "HERO",
+      recipeId: index ? "image-inference" : "standard-plan", referencedAssets: ["P1", "R1"], mode: "CREATIVE", promptInstruction: displayName,
+    }));
+    captured.responseText = JSON.stringify({ campaignStyleLock: "clean", items });
+    const plan = await planStoryboard(source);
+    expect(plan.items.map((item) => item.ecommerceSkillRecipeIds)).toEqual([[], ["image-inference"], ["image-inference"]]);
+    expect(captured.images).toHaveLength(2);
+    expect(captured.prompt).toContain("listingSceneExamples");
+    await expect(planStoryboard({ ...source, referenceImages: source.referenceImages?.slice(0, 1) })).rejects.toThrow("全部产品图和参考图");
+    await expect(planStoryboard({ ...source, autoInferenceCount: 1 })).rejects.toThrow("needs exactly");
+    items[1]!.referencedAssets = ["R1"];
+    captured.responseText = JSON.stringify({ campaignStyleLock: "clean", items });
+    await expect(planStoryboard(source)).rejects.toThrow("PRODUCT_TRUTH");
+  });
+
   it("混选人台与普通配方时按选择顺序分配镜头，且人台规则只作用于人台镜头", async () => {
     const mixedItems = [
       ...dressFormItems.slice(0, 3).map((item, index) => ({ ...item, recipeId: DRESS_FORM_RECIPE_ID, sortOrder: index })),

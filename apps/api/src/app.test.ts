@@ -1678,6 +1678,29 @@ describe("POST /api/v1/projects/:projectId/planning-jobs 规划指纹", () => {
     expect(secondJob.input.planningRevision).toBe(1);
   });
 
+  it("看图推理要求商品真值，预留配方张数并按自动推理张数区分任务", async () => {
+    const provider = saveProvider(DEFAULT_MODELS.map((model) => ({ ...model, maxInputImages: 1 })));
+    const project = makeProject(provider.id);
+    const submit = (payload: Record<string, unknown>) => app.inject({ method: "POST", url: "/api/v1/projects/" + project.id + "/planning-jobs", payload });
+    await seedSourceAsset(repository, project.id, await samplePng({ r: 10, g: 20, b: 30 }), "STYLE_REFERENCE");
+    expect((await submit({ autoInferenceCount: 3 })).json().error.code).toBe("MISSING_REQUIRED_ASSET");
+    await seedSourceAsset(repository, project.id, await samplePng());
+    for (const invalid of [
+      { autoInferenceCount: 0 }, { autoInferenceCount: 1.5 }, { autoInferenceCount: 7 },
+      { autoInferenceCount: 1, planningMode: "MANUAL", requestedTypes: ["lifestyle-scene"] },
+      { autoInferenceCount: 5, ecommerceSkillRecipeIds: ["outdoor-scene", "indoor-scene"] },
+      { autoInferenceCount: 3, ecommerceSkillRecipeIds: ["dress-form-multi-view"] },
+      { ecommerceSkillRecipeIds: ["image-inference"] },
+    ]) expect((await submit(invalid)).statusCode).toBe(400);
+    const first = await submit({ autoInferenceCount: 6 });
+    expect(first.statusCode).toBe(202);
+    expect(first.json().input).toMatchObject({ targetImageCount: 6, autoInferenceCount: 6 });
+    expect((await submit({ autoInferenceCount: 6 })).json().id).toBe(first.json().id);
+    expect((await submit({ autoInferenceCount: 2 })).json().id).not.toBe(first.json().id);
+    await seedSourceAsset(repository, project.id, await samplePng({ r: 15, g: 25, b: 35 }), "STYLE_REFERENCE");
+    expect((await submit({ autoInferenceCount: 6 })).json().id).not.toBe(first.json().id);
+  });
+
   it("技能规划检查商品素材与已声明的模型能力，并将配方写入任务指纹", async () => {
     const provider = saveProvider([
       { id: "reasoner", maxInputImages: 1, supportsVision: true, supportsThinking: true, supportsTools: true, supportsStructuredOutput: true, imageApiKind: null },

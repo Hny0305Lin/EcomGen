@@ -5,7 +5,7 @@ import type { JobRecord } from "@ecomgen/core";
 import { EXTERNAL_REQUEST_STARTED } from "@ecomgen/core";
 import { DEFAULT_DRESS_FORM_COLOR_MATCH_PROP, DRESS_FORM_ASPECT_RATIO, DRESS_FORM_COLOR_MATCH_VIEW, dressFormColorMatchProp, dressFormShotFromAssetType, fixedShotFromAssetType, seriesImageInputLimit, imageModelInputLimit, isSeedream55Model, resolveOpenAiImageSize, supportsOpenAiImageOutputFormat, supportsOpenAiImageQuality, updateDressFormColorMatchTitle } from "@ecomgen/contracts";
 import type { ImageAspectRatio, ImageResolution } from "@ecomgen/contracts";
-import { dressFormGenerationDirection, dressFormShotNotes, getTemplate, updateDressFormColorMatchPrompt } from "@ecomgen/ecom-skill";
+import { dressFormGenerationDirection, dressFormShotNotes, getTemplate, isSceneRecipe, updateDressFormColorMatchPrompt } from "@ecomgen/ecom-skill";
 import { imageEditCapabilitiesFor, highInputFidelityForOpenAiImageModel } from "@ecomgen/providers";
 import { assertPixelProtectedInputs, selectGenerationAssets, withGenerationAssetRoles, assignImageHandles } from "./visual-assets.js";
 import { extensionForMime, generationKeyFor, outputDerivatives } from "./context.js";
@@ -48,7 +48,7 @@ export async function executeGeneration(ctx: WorkerContext, job: JobRecord, sign
   if (!template && !suiteShot && !dressFormShot && !skuScene) throw new Error("分镜引用的模板或套图分镜不存在或已被删除（" + item.assetType + "），无法生成；请删除该分镜或重新规划");
   const supportsImageReference = skuScene ? true : template ? template.supports_image_reference : suiteShot?.shot.supportsImageReference !== false;
   const fallbackDefaultSize = template ? template.defaultSize : "1024x1536";
-  const projectAssets = repository.listAssets(project.id);
+  const projectAssets = repository.listAssets(project.id).filter((asset) => skuScene || asset.purpose !== "SKU");
   const candidateIndex = typeof job.input.candidateIndex === "number" ? job.input.candidateIndex : 1;
   const generationKey = generationKeyFor(job.id, candidateIndex);
   // Seedream 5.5 的四图额度包含商品图；渠道声明更低容量时继续遵守该容量。
@@ -79,6 +79,9 @@ export async function executeGeneration(ctx: WorkerContext, job: JobRecord, sign
     : supportsImageReference ? selectGenerationAssets(projectAssets, item) : [];
   const galleryModel = dressFormShot || skuScene ? null : repository.resolveModelByReferenceHashes(generationInputs.filter((asset) => asset.role === "STYLE_REFERENCE").map((asset) => asset.hash));
   if (item.mode === "PIXEL_PROTECTED") assertPixelProtectedInputs(generationInputs);
+  if (isSceneRecipe(item.ecommerceSkillRecipeIds?.[0]) && !generationInputs.some((asset) => asset.role === "PRODUCT_TRUTH")) {
+    throw new Error("MISSING_REQUIRED_ASSET: 场景图需要至少一张可用的产品原图，请检查分镜绑定的素材");
+  }
   if (dressFormShot) {
     if (!generationInputs.some((asset) => asset.role === "PRODUCT_TRUTH")) throw new Error("MISSING_REQUIRED_ASSET: 人台镜头至少需要绑定一张仍可用的商品原图");
     if (generationInputs.length > (inputLimit ?? model.maxInputImages ?? 0)) throw new Error(`CAPABILITY_UNSUPPORTED: 该人台镜头需要输入 ${generationInputs.length} 张已绑定图片，请调整素材或选择支持该输入数量的模型`);

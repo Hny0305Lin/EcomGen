@@ -5,7 +5,8 @@ import { DRESS_FORM_RECIPE_VERSION, DRESS_FORM_ASPECT_RATIO, DRESS_FORM_RECIPE_I
 import type { CreatePlanningJobInput } from "@ecomgen/contracts";
 import { planStoryboard } from "@ecomgen/agent";
 import { buildReasoningModel } from "@ecomgen/providers";
-import { getEcommerceSkillRecipes, minimumAssetsForRecipes } from "@ecomgen/ecom-skill";
+import { getEcommerceSkillRecipes, IMAGE_INFERENCE_RECIPE_ID, minimumAssetsForRecipes, isSceneRecipe } from "@ecomgen/ecom-skill";
+import { packPlanningImages } from "./planning-images.js";
 import { assignImageHandles, imageHandle, selectVisionAssets, visionAttachmentMetadata } from "./visual-assets.js";
 import type { WorkerContext } from "./context.js";
 
@@ -26,10 +27,12 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
   if (!model) throw new Error("Configured reasoning model no longer exists in its provider");
   await updateJob(job, { progress: 25 });
   const input = job.input as CreatePlanningJobInput;
-  const assets = repository.listAssets(project.id);
+  const assets = repository.listAssets(project.id).filter((asset) => asset.purpose !== "SKU");
   let visualAssets = selectVisionAssets(assets);
   let dressFormMaxInputImages: number | undefined;
-  const ecommerceRecipes = input.ecommerceSkillRecipeIds?.length ? getEcommerceSkillRecipes(input.ecommerceSkillRecipeIds, "PLAN") : [];
+  let sceneMaxInputImages: number | undefined;
+  const recipeIds = input.ecommerceSkillRecipeIds ?? [];
+  const ecommerceRecipes = getEcommerceSkillRecipes(input.autoInferenceCount ? [...recipeIds, IMAGE_INFERENCE_RECIPE_ID] : recipeIds, "PLAN");
   if (ecommerceRecipes.length > 0) {
     const requiredAssets = minimumAssetsForRecipes(ecommerceRecipes);
     const requiredImageCount = requiredAssets.reduce((total, requirement) => total + requirement.minimum, 0);
@@ -42,6 +45,7 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
       throw new Error(`CAPABILITY_UNSUPPORTED: 所选生图模型需支持本次配方要求的 ${requiredImageCount} 张输入图和可执行的图像 API`);
     }
     if (ecommerceRecipes.some((recipe) => recipe.id === DRESS_FORM_RECIPE_ID)) dressFormMaxInputImages = imageModelInputLimit(imageModel);
+    if (ecommerceRecipes.some((recipe) => isSceneRecipe(recipe.id))) sceneMaxInputImages = imageModelInputLimit(imageModel);
     const selected = new Set<string>();
     for (const requirement of requiredAssets) {
       const matches = requirement.role === "PRODUCT_TRUTH"
@@ -50,8 +54,10 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
       if (matches.length < requirement.minimum) throw new Error(`MISSING_REQUIRED_ASSET: 电商视觉配方所需素材已不可用（${requirement.role}）`);
       for (const asset of matches.slice(0, requirement.minimum)) selected.add(asset.id);
     }
-    visualAssets = [...visualAssets.filter((asset) => selected.has(asset.id)), ...visualAssets.filter((asset) => !selected.has(asset.id))]
-      .slice(0, model.maxInputImages);
+    if (!input.autoInferenceCount) {
+      visualAssets = [...visualAssets.filter((asset) => selected.has(asset.id)), ...visualAssets.filter((asset) => !selected.has(asset.id))]
+        .slice(0, model.maxInputImages);
+    }
   }
   const referenceImages = model.supportsVision ? await visionImageContents(visualAssets) : undefined;
   if (input.imageResolution || input.imageAspectRatio || input.candidatesPerType) {
@@ -63,6 +69,10 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
   }
   // 模型上下文只出现 P1/R1 短指代；真实素材 ID 不进入任何提示词，映射在代码内完成。
   const imageHandles = assignImageHandles(assets);
+  const visionAttachments = visionAttachmentMetadata(visualAssets.map((asset) => ({ ...asset, name: asset.originalName })), imageHandles);
+  const vision = input.autoInferenceCount && referenceImages
+    ? await packPlanningImages(referenceImages, visionAttachments, model.maxInputImages ?? 0)
+    : { referenceImages, visionAttachments };
   const plannerAssets = visualAssets.map((asset) => ({ id: asset.id, handle: imageHandle(imageHandles, asset.id), role: asset.role, kind: userAssetKindForRole(asset.role), name: asset.originalName, mimeType: asset.mimeType }));
   const webResearch = project.webResearchEnabled ? configuredWebResearch() : undefined;
   repository.createWebResearchAudit(job.id, webResearch ? "AVAILABLE" : project.webResearchEnabled ? "UNAVAILABLE" : "DISABLED");
@@ -81,8 +91,9 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
     promptLanguage: project.promptLanguage,
     defaultMode: project.defaultMode,
     assets: plannerAssets,
-    referenceImages,
-    visionAttachments: visionAttachmentMetadata(visualAssets.map((asset) => ({ ...asset, name: asset.originalName })), imageHandles),
+    ...vision,
+    autoInferenceCount: input.autoInferenceCount,
+    sceneMaxInputImages,
     planningMode: input.planningMode ?? "AI",
     requestedTypes: input.requestedTypes,
     requestedSuiteShots: input.requestedSuiteShots,
@@ -134,6 +145,7 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
       planning: {
         planningMode: input.planningMode ?? "AI", requestedTypes: input.requestedTypes ?? [], requestedSuiteShots: input.requestedSuiteShots ?? [], requestedFixedShotIds: input.requestedFixedShotIds ?? [], ecommerceSkillRecipeIds: input.ecommerceSkillRecipeIds ?? [],
         targetImageCount: input.targetImageCount ?? null, userInstruction: input.userInstruction ?? null,
+        ...(input.autoInferenceCount ? { autoInferenceCount: input.autoInferenceCount } : {}),
         ...(input.dressFormAdultProps ? { dressFormAdultProps: true } : {}),
       },
     },

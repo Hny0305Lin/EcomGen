@@ -1,4 +1,4 @@
-import { DRESS_FORM_RECIPE_ID, DRESS_FORM_RECIPE_VERSION } from "@ecomgen/contracts";
+import { DRESS_FORM_RECIPE_ID, DRESS_FORM_RECIPE_VERSION, MIN_DRESS_FORM_SHOTS } from "@ecomgen/contracts";
 import { DRESS_FORM_TABLETOP } from "./dress-form-prompt.js";
 
 /**
@@ -27,7 +27,37 @@ export interface EcomSkillRecipe {
   promptGuidance: string;
 }
 
+/** 由 autoInferenceCount 分配的镜头单独分组，不参与普通配方的平均分配。 */
+export const IMAGE_INFERENCE_RECIPE_ID = "image-inference";
+
+function sceneRecipe(id: string, name: string, description: string, direction: string): EcomSkillRecipe {
+  return {
+    id, name, description, workflows: ["PLAN"],
+    requiredAssets: [{ role: "PRODUCT_TRUTH", minimum: 1 }], minimumInputImages: 1,
+    requiresImageGeneration: true, requiresImageEdit: false,
+    promptGuidance: direction + " Keep the exact PRODUCT_TRUTH item prominent, with credible scale, perspective, support and contact shadows. Give each shot a distinct setting, action or framing. Avoid unsupported uses, claims or bundled accessories.",
+  };
+}
+
+// EcomGen 本地场景配方。场景限定环境，具体地点、用法和尺度由商品决定。
+const sceneRecipes = [
+  sceneRecipe("outdoor-scene", "户外场景图", "根据商品用途选择街区、公园或营地，匹配自然光与落地阴影。",
+    "Choose a plausible outdoor location for this product and a real moment of use. Vary terrain, viewpoint and time of day. Match sunlight and cast shadows. Do not imply water resistance, ruggedness or weather ratings."),
+  sceneRecipe("indoor-scene", "室内场景图", "结合商品用途布置居家、办公或店内空间，表现使用细节。",
+    "Select a specific indoor room and activity suited to the item. Use window light or task lighting, realistic furniture and a restrained foreground. Show placement, reach and interaction without hiding the product."),
+  sceneRecipe("courtyard-scene", "庭院效果图", "用庭院、露台的铺装与绿植交代比例，展示整体摆放效果。",
+    "Stage the product in a residential courtyard, garden or patio. Use paving lines, planting and furniture as scale cues. Show its relationship to the whole space and closer usable viewpoints, without inventing fixtures, installation requirements or weatherproofing."),
+  sceneRecipe(IMAGE_INFERENCE_RECIPE_ID, "看图自动推理", "综合产品图和参考图，按同类商品的电商展示方式设计不同使用场景。",
+    "Identify the actual product from every PRODUCT_TRUTH image. Study all other images only for their assigned visual roles. Adapt common marketplace listing scenes for this product category to the selected platform. Focus each shot on a distinct buyer question about use, placement, scale or visible details."),
+];
+
+/** 场景配方允许同一生活场景模板承载多个不同的使用情境。 */
+export function isSceneRecipe(id: string | undefined): boolean {
+  return sceneRecipes.some((recipe) => recipe.id === id);
+}
+
 const recipes: readonly EcomSkillRecipe[] = [
+  ...sceneRecipes,
   // EcomGen 自有配方，补充上游目录中的实体人台棚拍流程。
   {
     id: DRESS_FORM_RECIPE_ID, name: "服装人台多视角",
@@ -100,7 +130,7 @@ const recipes: readonly EcomSkillRecipe[] = [
 
 export const ECOMMERCE_SKILL_RECIPES: readonly EcomSkillRecipe[] = Object.freeze(recipes);
 
-export const ECOMMERCE_SKILL_RECIPES_HASH = `ecommerce-skills@${ECOMMERCE_SKILLS_SOURCE.commit}+dress-form.${DRESS_FORM_RECIPE_VERSION}`;
+export const ECOMMERCE_SKILL_RECIPES_HASH = `ecommerce-skills@${ECOMMERCE_SKILLS_SOURCE.commit}+dress-form.${DRESS_FORM_RECIPE_VERSION}+scenes.1`;
 
 export function getEcommerceSkillRecipe(id: string): EcomSkillRecipe | undefined {
   return ECOMMERCE_SKILL_RECIPES.find((recipe) => recipe.id === id);
@@ -127,6 +157,11 @@ export function minimumAssetsForRecipes(recipesToApply: readonly EcomSkillRecipe
     }
   }
   return [...minimumByRole].map(([role, minimum]) => ({ role, minimum }));
+}
+
+/** 人台单选时保留四个基本角度，多选沿用逐轮分配规则。 */
+export function minimumRecipeShots(ids: readonly string[]): number {
+  return ids.length === 1 && ids[0] === DRESS_FORM_RECIPE_ID ? MIN_DRESS_FORM_SHOTS : ids.length;
 }
 
 /** 每轮按选择顺序给每个配方分配一镜，余数优先给先选的配方。 */

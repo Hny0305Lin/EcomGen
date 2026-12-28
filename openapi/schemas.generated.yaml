@@ -1483,6 +1483,11 @@ components:
           minimum: 1
           maximum: 12
           type: integer
+        autoInferenceCount:
+          minimum: 1
+          maximum: 12
+          description: AI 规划总张数中按全部产品图和参考图自动推理的场景分镜数。剩余张数分给所选配方，未选配方时按常规 AI 规划。
+          type: integer
         dressFormAdultProps:
           description: 确认成人情趣主题并安排人台道具氛围图，仅适用于单选人台 AI 规划且图片上限至少为 9。
           type: boolean
@@ -3597,6 +3602,11 @@ components:
         targetImageCount:
           minimum: 1
           maximum: 12
+          type: integer
+        autoInferenceCount:
+          minimum: 1
+          maximum: 12
+          description: AI 规划总张数中按全部产品图和参考图自动推理的场景分镜数。剩余张数分给所选配方，未选配方时按常规 AI 规划。
           type: integer
         dressFormAdultProps:
           description: 确认成人情趣主题并安排人台道具氛围图，仅适用于单选人台 AI 规划且图片上限至少为 9。

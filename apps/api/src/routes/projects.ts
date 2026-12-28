@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { EcomRepository, LibraryItemRecord } from "@ecomgen/core";
 import { requestFingerprint } from "@ecomgen/core";
-import { compileUserTemplate, getEcommerceSkillRecipes, minimumAssetsForRecipes, resolveTemplatesWithUser } from "@ecomgen/ecom-skill";
+import { compileUserTemplate, getEcommerceSkillRecipes, IMAGE_INFERENCE_RECIPE_ID, minimumAssetsForRecipes, minimumRecipeShots, resolveTemplatesWithUser } from "@ecomgen/ecom-skill";
 import {
   CopyLibraryAssetToProjectInput,
   CreateCopywritingJobInput,
@@ -306,6 +306,20 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
   app.post("/api/v1/projects/:projectId/planning-jobs", async (request, reply) => {
     const projectId = parameter(request, "projectId"); const project = repository.getProject(projectId); if (!project) missing("project", projectId); const body = parseBody(CreatePlanningJobInput, request.body ?? {});
     const ecommerceSkillRecipeIds = readOptionalTextArray(body.ecommerceSkillRecipeIds) ?? [];
+    const autoInferenceCount = body.autoInferenceCount;
+    if (ecommerceSkillRecipeIds.includes(IMAGE_INFERENCE_RECIPE_ID)) {
+      throw new ApiError(400, "VALIDATION_ERROR", "请通过 autoInferenceCount 设置自动推理张数");
+    }
+    if (autoInferenceCount !== undefined) {
+      if (body.planningMode === "MANUAL" || body.referenceSeries || body.dressFormAdultProps) {
+        throw new ApiError(400, "VALIDATION_ERROR", "看图自动推理仅支持 AI 智能规划，不能与参考套图或人台道具扩展同时使用");
+      }
+      const total = body.targetImageCount ?? DEFAULT_TARGET_IMAGE_COUNT;
+      const minimum = minimumRecipeShots(ecommerceSkillRecipeIds);
+      if (autoInferenceCount + minimum > total) {
+        throw new ApiError(400, "VALIDATION_ERROR", `共 ${total} 张，所选配方至少需要 ${minimum} 张，请减少自动推理张数或增加规划图片数。`);
+      }
+    }
     const dressFormSelected = ecommerceSkillRecipeIds.includes(DRESS_FORM_RECIPE_ID);
     if (body.referenceSeries && ecommerceSkillRecipeIds.length > 0) throw new ApiError(400, "VALIDATION_ERROR", "电商视觉配方暂不支持与参考套图规划同时使用");
     if (body.referenceSeries) {
@@ -314,16 +328,16 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
       if (!reused) await enqueueOrMarkFailed(job, "plan");
       return reply.code(reused && job.status !== "QUEUED" && job.status !== "RUNNING" ? 200 : 202).send(job);
     }
-    if (project.defaultMode === "PIXEL_PROTECTED" && !repository.listAssets(projectId).some((asset) => asset.role === "PRODUCT_TRUTH" && asset.mimeType.startsWith("image/"))) {
+    const imageAssets = repository.listAssets(projectId).filter((asset) => asset.purpose !== "SKU" && asset.mimeType.startsWith("image/"));
+    if (project.defaultMode === "PIXEL_PROTECTED" && !imageAssets.some((asset) => asset.role === "PRODUCT_TRUTH")) {
       throw new ApiError(400, "VALIDATION_ERROR", "PIXEL_PROTECTED planning requires at least one PRODUCT_TRUTH image");
     }
     const requestedTypes = readOptionalTextArray(body.requestedTypes ?? body.imageTypes); if (requestedTypes?.length && resolveTemplatesWithUser(requestedTypes, compiledUserTemplates(repository)).length !== requestedTypes.length) throw new ApiError(400, "VALIDATION_ERROR", "requestedTypes contains an unknown ecom-details-image template ID or alias");
     let ecommerceRecipes;
-    try { ecommerceRecipes = getEcommerceSkillRecipes(ecommerceSkillRecipeIds, "PLAN"); }
+    try { ecommerceRecipes = getEcommerceSkillRecipes(autoInferenceCount ? [...ecommerceSkillRecipeIds, IMAGE_INFERENCE_RECIPE_ID] : ecommerceSkillRecipeIds, "PLAN"); }
     catch (error) { throw new ApiError(400, "VALIDATION_ERROR", error instanceof Error ? error.message : "Invalid ecommerce recipe selection"); }
     if (body.autoGenerate && !ecommerceRecipes.length) verifyModel(repository, project.imageProviderId, project.imageModelId, "image");
     if (ecommerceRecipes.length > 0) {
-      const imageAssets = repository.listAssets(projectId).filter((asset) => asset.mimeType.startsWith("image/"));
       const productCount = imageAssets.filter((asset) => asset.role === "PRODUCT_TRUTH").length;
       const referenceCount = imageAssets.filter((asset) => asset.role === "STYLE_REFERENCE" || asset.role === "LAYOUT_REFERENCE").length;
       const requiredAssets = minimumAssetsForRecipes(ecommerceRecipes);
@@ -381,6 +395,7 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
       requestedSuiteShots: requestedSuiteShots.length ? requestedSuiteShots : undefined,
       requestedFixedShotIds: requestedFixedShotIds?.length ? requestedFixedShotIds : undefined,
       ecommerceSkillRecipeIds: ecommerceSkillRecipeIds.length ? ecommerceSkillRecipeIds : undefined,
+      ...(autoInferenceCount ? { autoInferenceCount } : {}),
       ...(body.dressFormAdultProps ? { dressFormAdultProps: true } : {}),
       userInstruction: readOptionalText(body.userInstruction),
       candidatesPerType: body.candidatesPerType === undefined ? undefined : candidatesPerType(body.candidatesPerType),
@@ -396,6 +411,8 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
     });
     const fingerprint = requestFingerprint({
       type: "PLAN", projectId, input, idempotencyKey: request.headers["idempotency-key"] ?? null,
+      // 上传、删除或变更图片角色不递增项目修订号，看图推理不能复用旧素材的分镜。
+      ...(autoInferenceCount ? { images: imageAssets.map(({ id, role, hash }) => ({ id, role, hash })) } : {}),
       ...(suitePrompts.length ? { suitePrompts } : {}),
     });
     const existing = repository.findJobByFingerprint(projectId, fingerprint);

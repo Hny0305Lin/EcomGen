@@ -75,6 +75,22 @@ try {
     if (request.url === "/v1/chat/completions") {
       const requestBody = JSON.parse(body.toString("utf8"));
       const requestText = body.toString("utf8");
+      if (requestText.includes("image-inference")) {
+        const content = requestBody.messages.find((message) => message.role === "user").content;
+        observed.sceneImages = content.filter((part) => part.type === "image_url").length;
+        observed.sceneInput = JSON.parse(content.find((part) => part.type === "text").text.split("\n").at(-1));
+        const items = ["露台早餐随行杯", "通勤背包侧袋", "办公桌饮水区"].map((displayName, sortOrder) => ({
+          ...plan.items[0], assetType: "lifestyle-scene", templateVariant: null, shotRole: "SCENE", displayName, sortOrder,
+          recipeId: sortOrder === 0 ? "courtyard-scene" : "image-inference",
+          mode: "CREATIVE", referencedAssets: ["P1"], promptInstruction: "保留原图杯身的形状、颜色和标识，呈现" + displayName,
+        }));
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        for (const [delta, finish_reason] of [[{ content: JSON.stringify({ ...plan, items }) }, null], [{}, "stop"]]) {
+          response.write("data: " + JSON.stringify({ id: "scene-plan", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }] }) + "\n\n");
+        }
+        response.end("data: [DONE]\n\n");
+        return;
+      }
       const series = mockSeriesPlan(requestBody);
       if (series) {
         await delay(800);
@@ -1191,6 +1207,34 @@ try {
   assert.equal(layerizeBody.generationConfig.imageConfig.background, undefined);
   const geminiPsd = readPsd(Buffer.from(await (await fetch(`${base}${geminiResult.psdDownloadUrl}`)).arrayBuffer()), { skipLayerImageData: true, skipCompositeImageData: true });
   assert.deepEqual(geminiPsd.children.map((l) => l.name), ["背景", "01 保温杯瓶身"]);
+  // 超过推理模型的四图上限时，全部图片仍需送入规划，单镜生图只绑定所需原图。
+  const sceneProject = await requestJson(base + "/projects", "POST", {
+    name: "随行杯", reasoningProviderId: provider.id, reasoningModelId: "mock-reasoner",
+    imageProviderId: provider.id, imageModelId: "mock-image", defaultMode: "CREATIVE",
+  });
+  const sceneUrl = base + "/projects/" + sceneProject.id;
+  for (let i = 0; i < 5; i++) {
+    const upload = new FormData();
+    upload.append("role", i < 2 ? "PRODUCT_TRUTH" : "STYLE_REFERENCE");
+    upload.append("file", new Blob([solidPng(40 * i, 65, 128)], { type: "image/png" }), "scene-" + i + ".png");
+    assert.equal((await fetch(sceneUrl + "/assets", { method: "POST", body: upload })).status, 200);
+  }
+  const sceneJob = await requestJson(sceneUrl + "/planning-jobs", "POST", {
+    planningMode: "AI", targetImageCount: 3, autoInferenceCount: 2, ecommerceSkillRecipeIds: ["courtyard-scene"], autoGenerate: true,
+  });
+  const sceneDone = await waitJob(base, sceneJob.id);
+  assert.equal(sceneDone.status, "SUCCEEDED", JSON.stringify(sceneDone.error));
+  assert.equal(observed.sceneImages, 4);
+  assert.deepEqual(observed.sceneInput.visionAttachments.map((a) => a.handle), ["P1", "P2", "R1", "R2", "R3"]);
+  assert.deepEqual(observed.sceneInput.visionAttachments.map((a) => a.attachmentIndex), [1, 1, 2, 3, 4]);
+  assert.deepEqual(observed.sceneInput.recipeAllocations, [{ recipeId: "courtyard-scene", count: 1 }, { recipeId: "image-inference", count: 2 }]);
+  const sceneBoard = await requestJson(sceneUrl + "/storyboard", "GET");
+  assert.deepEqual(sceneBoard.items.map((item) => item.ecommerceSkillRecipeIds[0]), ["courtyard-scene", "image-inference", "image-inference"]);
+  assert.equal((await requestJson(sceneUrl + "/planning-config-snapshots", "GET"))[0].payload.planning.autoInferenceCount, 2);
+  const sceneChildren = (await requestJson(sceneUrl, "GET")).jobs.filter((entry) => entry.type === "GENERATE");
+  assert.equal(sceneChildren.length, 3);
+  for (const child of sceneChildren) assert.equal((await waitJob(base, child.id)).status, "SUCCEEDED");
+  console.log("Mock E2E passed: all uploaded images -> inferred and selected scenes -> generation");
   await testReferenceSeries({
     base, providerId: provider.id, fixtures: seriesFixtures, requestJson, waitFor, waitJob, seriesCalls,
     interruptedRequests: () => seriesInterruptedRequests,

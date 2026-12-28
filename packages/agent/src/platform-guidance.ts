@@ -111,6 +111,12 @@ const PLATFORM_PLAYBOOKS: Record<PlatformTarget, PlatformPlaybook> = {
   }
 };
 
+/** 看图推理时只对照各平台的辅图策略，主图限制仍由当前目标平台决定。 */
+export function listingSceneExamples(targets: readonly PlatformTarget[]) {
+  const platforms = new Set<PlatformTarget>([...targets, "TAOBAO", "JD", "AMAZON", "DOUYIN", "SHOPIFY"]);
+  return Array.from(platforms, (id) => ({ platform: PLATFORM_PLAYBOOKS[id].name, support: PLATFORM_PLAYBOOKS[id].support }));
+}
+
 /** 只注入当前平台与品类，供 Pi 改写成自然语言；市场不决定场景。 */
 export function readPlatformGuidance(context: MarketGuidanceContext) {
   const market = context.targetMarket ? MARKET_GUIDANCE[context.targetMarket] : null;

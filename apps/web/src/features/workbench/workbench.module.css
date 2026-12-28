@@ -295,6 +295,67 @@
   margin: 0;
 }
 
+.recipePicker {
+  display: grid;
+  gap: 10px;
+}
+
+.recipeHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.inferenceButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 9px;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-s);
+  color: var(--text-1);
+  background: var(--bg-1);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.inferenceButton svg {
+  color: var(--accent);
+}
+
+.inferenceButton:hover,
+.inferenceButton[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-subtle);
+}
+
+.inferencePanel {
+  padding: 10px;
+  background: var(--bg-1);
+  border-radius: var(--radius-s);
+}
+
+.inferencePanel .stepper {
+  margin: 0 0 6px;
+}
+
+.inferencePanel .stepper span {
+  margin-right: auto;
+}
+
+.allocationSummary {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-1);
+}
+
+.recipePicker .chipRow {
+  max-height: none;
+}
+
 .paramGrid {
   display: grid;
   grid-template-columns: 1fr 1fr;
