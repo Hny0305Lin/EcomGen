@@ -45,6 +45,8 @@ import {
   type SuiteForgeResult,
 } from "../../api/hooks/useSuiteForge";
 import { useSuite, useSuiteCategories } from "../../api/hooks/useSuites";
+import { isApiError } from "../../api/errors";
+import { API_BASE_URL } from "../../config/env";
 import { AppTopbar } from "../../components/AppTopbar";
 import { fadeUp, staggerContainer } from "../../design/motion";
 import { errorText } from "../../lib/errorText";
@@ -96,6 +98,9 @@ interface ForgeFailure {
  * 键串取自 apps/worker/src/worker.ts 的实际抛错文案，改文案时需同步这里。
  */
 function describeForgeFailure(message: string | null): ForgeFailure {
+  if (message?.includes("结果待核实") || message?.includes("结果未知")) {
+    return { title: "反推结果待核实", hint: "请先核对模型服务商的处理记录，重新反推可能产生额外费用。" };
+  }
   if (!message) {
     return { title: "反推失败", hint: "可以直接重试；若反复失败，请检查设置里的 Provider 配置。" };
   }
@@ -132,7 +137,7 @@ interface RejectedFile {
  * 旧实现遇到超量直接 break、遇到重名直接 continue，用户看到的是「选了 13 张只进去 12 张」
  * 却不知道哪张被丢。这里返回明细，由调用方一次性说明。
  */
-function collectAccepted(incoming: FileList | File[], existing: File[]): { accepted: File[]; rejected: RejectedFile[] } {
+function collectAccepted(incoming: FileList | File[], existing: ForgeSource[]): { accepted: File[]; rejected: RejectedFile[] } {
   const accepted: File[] = [];
   const rejected: RejectedFile[] = [];
   for (const file of Array.from(incoming)) {
@@ -163,6 +168,18 @@ interface Preview {
   name: string;
 }
 
+interface StoredForgeSource { sourceJobId: string; index: number; name: string; size?: number; }
+type ForgeSource = File | StoredForgeSource;
+
+/** 失败、刷新或返回页面时从持久化任务恢复源图引用，不需要把图片重新下载成 File。 */
+function restoreSources(job: SuiteForgeJob): StoredForgeSource[] {
+  const sources = job.input?.sources;
+  return Array.isArray(sources) ? sources.map((source, index) => ({
+    sourceJobId: job.id, index,
+    name: typeof source?.originalName === "string" ? source.originalName : `源图 ${index + 1}`,
+  })) : [];
+}
+
 /**
  * 步骤标题。解释性文字收进 tooltip 按需展开，不再每块摊开一行说明——
  * 三行说明叠加后会把面板顶出视口，参数全貌反而看不全。
@@ -187,7 +204,7 @@ export function SuiteForgePage() {
   const { notification, modal } = App.useApp();
   const navigate = useNavigate();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState<ForgeSource[]>([]);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [name, setName] = useState("");
@@ -201,7 +218,8 @@ export function SuiteForgePage() {
   const [justCommitted, setJustCommitted] = useState<SuiteForgeResult | null>(null);
   const [showTemplate, setShowTemplate] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  const filesRef = useRef<File[]>([]);
+  const filesRef = useRef<ForgeSource[]>([]);
+  const restoredJobRef = useRef<string | undefined>(undefined);
 
   const providers = useProviders();
   const categories = useSuiteCategories();
@@ -214,6 +232,7 @@ export function SuiteForgePage() {
   const jobQuery = useSuiteForgeJob(jobId);
   const job = jobQuery.data;
   const jobStatus = job?.status;
+  const restoring = Boolean(jobId && !job);
   const resultQuery = useSuiteForgeResult(jobId, jobStatus === "SUCCEEDED");
   // 回查期间也要展示入库时最终保存的版本，避免下载到编辑前的旧草稿。
   const result = justCommitted && justCommitted.jobId === jobId ? justCommitted : resultQuery.data;
@@ -234,21 +253,41 @@ export function SuiteForgePage() {
 
   // 缩略图 object URL 随文件集合重建，卸载或替换时统一回收，避免内存泄漏。
   const previews = useMemo<Preview[]>(
-    () => files.map((file, index) => ({ id: `${file.name}-${file.size}-${index}`, url: URL.createObjectURL(file), name: file.name })),
+    () => files.map((file, index) => ({
+      id: `${file.name}-${file.size}-${index}`,
+      url: "sourceJobId" in file ? `${API_BASE_URL}/files/suite-forge/${encodeURIComponent(file.sourceJobId)}/${file.index}` : URL.createObjectURL(file),
+      name: file.name,
+    })),
     [files],
   );
-  useEffect(() => () => previews.forEach((preview) => URL.revokeObjectURL(preview.url)), [previews]);
+  useEffect(() => () => previews.forEach((preview) => { if (preview.url.startsWith("blob:")) URL.revokeObjectURL(preview.url); }), [previews]);
 
   useEffect(() => {
     filesRef.current = files;
   }, [files]);
 
-  // 恢复出的 jobId 已被服务端清理时不再反复请求，回到空白反推态。
   useEffect(() => {
-    if (!jobQuery.isError || !jobId) return;
+    if (!job || job.id !== jobId || restoredJobRef.current === job.id) return;
+    restoredJobRef.current = job.id;
+    const hints = job.input?.hints as Record<string, unknown> | undefined;
+    setFiles(restoreSources(job));
+    setName(typeof hints?.name === "string" ? hints.name : "");
+    setL1(typeof hints?.l1 === "string" ? hints.l1 : undefined);
+    setL2(typeof hints?.l2 === "string" ? hints.l2 : undefined);
+    setLeaf(typeof hints?.leaf === "string" ? hints.leaf : "");
+    setInstruction(typeof hints?.userInstruction === "string" ? hints.userInstruction : "");
+    setTargetShotCount(typeof hints?.targetShotCount === "number" ? hints.targetShotCount : undefined);
+    const providerId = job.input?.providerId ?? job.providerId;
+    const modelId = job.input?.modelId ?? job.modelId;
+    if (typeof providerId === "string" && typeof modelId === "string") setModelKey(providerId + "::" + modelId);
+  }, [job, jobId]);
+
+  // 只有明确的 404 才清理任务标识，临时网络故障仍保留恢复入口。
+  useEffect(() => {
+    if (!isApiError(jobQuery.error) || jobQuery.error.status !== 404 || !jobId) return;
     clearForgeJobId();
     setJobId(undefined);
-  }, [jobQuery.isError, jobId]);
+  }, [jobQuery.error, jobId]);
 
   const visionModels = useMemo(
     () => modelOptions(providers.data?.items ?? [], "reasoning").filter((option) => option.vision),
@@ -297,7 +336,7 @@ export function SuiteForgePage() {
 
   // 只接管含图片的粘贴；纯文本粘贴不受影响。
   useEffect(() => {
-    if (phase !== "compose") return;
+    if (phase === "running" || restoring) return;
     const onPaste = (event: ClipboardEvent) => {
       const pasted = event.clipboardData?.files;
       if (!pasted || pasted.length === 0) return;
@@ -306,9 +345,10 @@ export function SuiteForgePage() {
     };
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);
-  }, [phase, addFiles]);
+  }, [phase, restoring, addFiles]);
 
   const reset = () => {
+    restoredJobRef.current = undefined;
     setFiles([]);
     filesRef.current = [];
     setJobId(undefined);
@@ -324,7 +364,8 @@ export function SuiteForgePage() {
     setL2(undefined);
   };
 
-  const run = async () => {
+  const run = async (confirmed = false) => {
+    if (create.isPending || jobStatus === "QUEUED" || jobStatus === "RUNNING" || restoring) return;
     if (files.length === 0) {
       notification.warning({ title: "至少上传一张源图", description: "建议上传一整组 5–12 张爆款套图以获得稳定模板。" });
       return;
@@ -335,9 +376,32 @@ export function SuiteForgePage() {
     }
     const [providerId, modelId] = modelKey.split("::");
     if (!providerId || !modelId) return;
+    const message = jobErrorMessage(job);
+    if (!confirmed && jobStatus === "FAILED" && (job?.retryable === false || message?.includes("结果待核实") || message?.includes("结果未知"))) {
+      modal.confirm({
+        title: "确认重新反推？",
+        content: "上一次请求的执行结果尚未核实。请先检查模型服务商的记录，继续会重新发送模型请求，可能产生额外费用。原来的源图和参数会保留。",
+        okText: "确认重新反推",
+        cancelText: "暂不重试",
+        onOk: () => run(true),
+      });
+      return;
+    }
     try {
+      const uploads: File[] = [];
+      let sourceJobId: string | undefined;
+      const sourceOrder = files.map((file) => {
+        if ("sourceJobId" in file) {
+          sourceJobId = file.sourceJobId;
+          return "source:" + file.index;
+        }
+        uploads.push(file);
+        return "upload:" + (uploads.length - 1);
+      });
       const created = await create.mutateAsync({
-        files,
+        files: uploads,
+        sourceJobId,
+        sourceOrder,
         providerId,
         modelId,
         name: name.trim() || undefined,
@@ -347,6 +411,14 @@ export function SuiteForgePage() {
         targetShotCount,
         userInstruction: instruction.trim() || undefined,
       });
+      // 当前表单可以在等待时编辑，任务轮询不能用旧快照覆盖这些修改。
+      restoredJobRef.current = created.id;
+      if (created.input?.sources && filesRef.current === files) {
+        const sources = restoreSources(created);
+        filesRef.current = sources;
+        setFiles(sources);
+      }
+      setJustCommitted(null);
       setJobId(created.id);
       saveForgeJobId(created.id);
     } catch (error: unknown) {
@@ -458,7 +530,7 @@ export function SuiteForgePage() {
         </motion.section>
 
         <div className={styles.workspace}>
-          <motion.section className={styles.composer} variants={fadeUp} aria-label="反推参数">
+          <motion.section className={styles.composer} variants={fadeUp} aria-label="反推参数" inert={restoring}>
             <div className={styles.block}>
               <BlockHead
                 index="01"
@@ -667,6 +739,7 @@ export function SuiteForgePage() {
                   size="large"
                   icon={<Wand2 size={16} strokeWidth={1.75} />}
                   loading={phase === "running"}
+                  disabled={restoring}
                   onClick={() => void run()}
                 >
                   {phase === "compose" ? "开始反推" : "重新反推"}
@@ -682,7 +755,18 @@ export function SuiteForgePage() {
 
           <motion.section className={styles.stage} variants={fadeUp} aria-label="反推结果">
             <p className="sr-only" aria-live="polite">{liveMessage}</p>
-            {phase === "compose" ? (
+            {restoring ? (
+              <div className={styles.stageEmpty} role="status">
+                {jobQuery.isError ? (
+                  <>
+                    <p className={styles.stageEmptyTitle}>暂时无法读取上次反推</p>
+                    <p className={styles.stageEmptyHint}>任务记录已保留，可重新加载源图和参数。</p>
+                    <Button onClick={() => void jobQuery.refetch()}>重新加载原任务</Button>
+                    <Button type="text" onClick={reset}>开始新的反推</Button>
+                  </>
+                ) : <p className={styles.stageEmptyTitle}>正在恢复源图和参数…</p>}
+              </div>
+            ) : phase === "compose" ? (
               <>
                 <div className={styles.stageIntro}>
                   <Sparkles size={26} strokeWidth={1.25} aria-hidden className={styles.stageEmptyIcon} />
@@ -744,6 +828,7 @@ export function SuiteForgePage() {
                 <AlertTriangle size={28} strokeWidth={1.5} aria-hidden className={styles.failureIcon} />
                 <p className={styles.stageEmptyTitle}>{failure.title}</p>
                 <p className={styles.stageEmptyHint}>{failure.hint}</p>
+                {files.length > 0 ? <p className={styles.stageEmptyHint}>已保留 {files.length} 张源图及填写的参数，可修改后重新反推。</p> : null}
                 {rawFailure ? (
                   <details className={styles.failureDetail}>
                     <summary>技术详情</summary>

@@ -302,8 +302,33 @@ paths:
                 $ref: "#/components/schemas/Job"
         "400":
           $ref: "#/components/responses/ValidationError"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/CapabilityUnsupported"
+  /files/suite-forge/{jobId}/{index}:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+      - name: index
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 0
+    get:
+      operationId: getSuiteForgeSource
+      responses:
+        "200":
+          description: Saved source image for a suite forge job.
+          content:
+            image/*:
+              schema:
+                type: string
+                format: binary
+        "404":
+          $ref: "#/components/responses/NotFound"
   /suite-forge-jobs/{jobId}/result:
     parameters:
       - $ref: "#/components/parameters/JobId"

@@ -186,6 +186,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/files/suite-forge/{jobId}/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+                index: number;
+            };
+            cookie?: never;
+        };
+        get: operations["getSuiteForgeSource"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/suite-forge-jobs/{jobId}/result": {
         parameters: {
             query?: never;
@@ -3288,8 +3307,15 @@ export interface components {
             /** Format: uuid */
             providerId: string;
             modelId: string;
-            /** @description 爆款套图源图，5–12 张为佳。 */
-            files: string[];
+            /** @description 新上传的源图。没有复用任务时至少上传一张。 */
+            files?: string[];
+            /**
+             * Format: uuid
+             * @description 复用此套图反推任务已保存的源图，无需重新上传。
+             */
+            sourceJobId?: string;
+            /** @description 最终源图顺序。source:N 引用 sourceJobId 的第 N 张源图，upload:N 引用本次上传的第 N 张图片，索引从 0 开始。multipart 中传 JSON 数组。省略时按原任务源图、本次上传顺序组合。 */
+            sourceOrder?: string[];
             name?: string;
             l1?: string;
             l2?: string;
@@ -4652,7 +4678,33 @@ export interface operations {
                 };
             };
             400: components["responses"]["ValidationError"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["CapabilityUnsupported"];
+        };
+    };
+    getSuiteForgeSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saved source image for a suite forge job. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": string;
+                };
+            };
+            404: components["responses"]["NotFound"];
         };
     };
     getSuiteForgeResult: {

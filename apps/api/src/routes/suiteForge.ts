@@ -13,14 +13,23 @@ import {
 } from "@ecomgen/contracts";
 import type { ApiContext } from "../context.js";
 import { ApiError } from "../errors.js";
-import { contentHash, imageDimensions, missing } from "../helpers.js";
+import { contentHash, imageDimensions, missing, sendStored } from "../helpers.js";
 import { parseBody } from "../http-input.js";
-import { parameter, readOptionalText, readText } from "../input-normalizers.js";
+import { parameter, readJsonTextArray, readOptionalText, readText } from "../input-normalizers.js";
 import { suiteIdForImport } from "./suites.js";
 
 /** 「最近反推」列表规模：默认 20 条，上限 50 条，与 paths.yaml 的 limit 声明保持一致。 */
 const SUITE_FORGE_LIST_DEFAULT = 20;
 const SUITE_FORGE_LIST_MAX = 50;
+
+interface ForgeSource { storagePath: string; hash: string; originalName: string; mimeType: string; width: number | null; height: number | null; }
+
+/** 源图引用只从任务快照解析，客户端不能指定存储路径。 */
+function savedForgeSources(repository: EcomRepository, jobId: string): ForgeSource[] {
+  const job = repository.getJob(jobId);
+  if (!job || job.type !== "SUITE_FORGE") missing("suite forge job", jobId);
+  return Array.isArray(job.input.sources) ? job.input.sources as ForgeSource[] : [];
+}
 
 function publicSuiteForgeResult(record: SuiteForgeResultRecord): object { return { jobId: record.jobId, status: record.status, suite: record.payload, suiteId: record.suiteId ?? null, createdAt: record.createdAt, updatedAt: record.updatedAt }; }
 
@@ -79,18 +88,41 @@ export function registerSuiteForgeRoutes(app: FastifyInstance, ctx: ApiContext):
       }
       fields[part.fieldname] = typeof part.value === "string" ? part.value : String(part.value ?? "");
     }
-    if (uploads.length === 0) throw new ApiError(400, "VALIDATION_ERROR", "At least one source image is required");
-    if (uploads.length > MAX_SUITE_FORGE_SOURCES) throw new ApiError(400, "VALIDATION_ERROR", `A suite forge run supports at most ${MAX_SUITE_FORGE_SOURCES} source images`);
+    const sourceJobId = readOptionalText(fields.sourceJobId);
+    const saved = sourceJobId ? savedForgeSources(repository, sourceJobId) : [];
+    const sourceOrder = fields.sourceOrder === undefined
+      ? [...saved.map((_, index) => `source:${index}`), ...uploads.map((_, index) => `upload:${index}`)]
+      : readJsonTextArray(fields.sourceOrder, "sourceOrder");
+    if (sourceOrder.length === 0) throw new ApiError(400, "VALIDATION_ERROR", "At least one source image is required");
+    if (uploads.length > MAX_SUITE_FORGE_SOURCES || sourceOrder.length > MAX_SUITE_FORGE_SOURCES) throw new ApiError(400, "VALIDATION_ERROR", `A suite forge run supports at most ${MAX_SUITE_FORGE_SOURCES} source images`);
+    const selected = sourceOrder.map((key) => {
+      const match = /^(source|upload):([0-9]+)$/.exec(key);
+      const index = match ? Number(match[2]) : -1;
+      const source = match?.[1] === "source" ? saved[index] : match?.[1] === "upload" ? uploads[index] : undefined;
+      if (!source) throw new ApiError(400, "VALIDATION_ERROR", "sourceOrder contains an invalid source reference");
+      return source;
+    });
+    if (new Set(selected).size !== selected.length) throw new ApiError(400, "VALIDATION_ERROR", "sourceOrder must not contain duplicates");
     const providerId = readText(fields.providerId, "providerId");
     const modelId = readText(fields.modelId, "modelId");
     const hints = suiteForgeHints(fields);
     const idempotencyKey = readOptionalText(fields.idempotencyKey) ?? (request.headers["idempotency-key"] as string | undefined) ?? null;
-    const fingerprint = requestFingerprint({ type: "SUITE_FORGE", providerId, modelId, sourceHashes: uploads.map((upload) => upload.hash), hints, idempotencyKey });
+    const fingerprint = requestFingerprint({ type: "SUITE_FORGE", providerId, modelId, sourceHashes: selected.map((source) => source.hash), hints, idempotencyKey });
     const existing = repository.findJobByFingerprint(null, fingerprint); if (existing) return reply.code(existing.status === "SUCCEEDED" ? 200 : 202).send(existing);
     verifyVisionModel(repository, providerId, modelId);
     const jobId = randomUUID();
-    const sources: Array<{ storagePath: string; hash: string; originalName: string; mimeType: string; width: number | null; height: number | null }> = [];
-    for (const upload of uploads) {
+    const sources: ForgeSource[] = [];
+    // 先核对全部旧图，避免缺图时已写入部分本次上传的文件。
+    for (const source of selected) {
+      if ("storagePath" in source && !(await storage.exists(source.storagePath))) {
+        throw new ApiError(409, "CONFLICT", "找不到已保存的源图「" + source.originalName + "」，请移除或重新上传该图片。");
+      }
+    }
+    for (const upload of selected) {
+      if ("storagePath" in upload) {
+        sources.push(upload);
+        continue;
+      }
       const stored = await storage.putSuiteForgeSource(jobId, upload.filename, upload.buffer);
       const dimensions = await imageDimensions(upload.buffer);
       sources.push({ storagePath: stored.path, hash: stored.hash, originalName: upload.filename, mimeType: upload.mimeType, width: dimensions.width, height: dimensions.height });
@@ -98,6 +130,13 @@ export function registerSuiteForgeRoutes(app: FastifyInstance, ctx: ApiContext):
     const job = repository.createJob({ id: jobId, projectId: null, storyboardItemId: null, type: "SUITE_FORGE", input: { providerId, modelId, sources, hints }, requestFingerprint: fingerprint, providerId, modelId, estimatedCost: { status: "UNKNOWN", unit: "provider-defined" } });
     await enqueueOrMarkFailed(job, "suite_forge");
     return reply.code(202).send(job);
+  });
+  app.get("/api/v1/files/suite-forge/:jobId/:index", async (request, reply) => {
+    const jobId = parameter(request, "jobId");
+    const index = Number(parameter(request, "index"));
+    const source = Number.isInteger(index) && index >= 0 ? savedForgeSources(repository, jobId)[index] : undefined;
+    if (!source || !(await storage.exists(source.storagePath))) missing("suite forge source", jobId + "/" + index);
+    return sendStored(request, reply, storage, source, "suite forge source", jobId + "/" + index);
   });
   // 最近反推：草稿只落在 suite_forge_results，没有这个列表前端就无法回到历史反推结果 ——
   // 刷新页面即等于丢失 jobId，而已入库或待入库的产出其实一直都在。列表含运行中与失败的任务，

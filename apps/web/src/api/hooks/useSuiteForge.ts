@@ -12,6 +12,8 @@ export type CommitSuiteBody = components["schemas"]["EcomSuiteFile"];
 
 export interface CreateSuiteForgeInput {
   files: File[];
+  sourceJobId?: string;
+  sourceOrder?: string[];
   providerId: string;
   modelId: string;
   name?: string;
@@ -31,6 +33,8 @@ export interface CreateSuiteForgeInput {
 function buildForm(input: CreateSuiteForgeInput): FormData {
   const form = new FormData();
   for (const file of input.files) form.append("files", file, file.name);
+  if (input.sourceJobId) form.append("sourceJobId", input.sourceJobId);
+  if (input.sourceOrder) form.append("sourceOrder", JSON.stringify(input.sourceOrder));
   form.append("providerId", input.providerId);
   form.append("modelId", input.modelId);
   if (input.name) form.append("name", input.name);
@@ -45,12 +49,15 @@ function buildForm(input: CreateSuiteForgeInput): FormData {
 }
 
 export function useCreateSuiteForge() {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: CreateSuiteForgeInput) =>
       unwrap(
         api.POST("/suite-forge-jobs", {
           body: {
             files: input.files as unknown as string[],
+            sourceJobId: input.sourceJobId,
+            sourceOrder: input.sourceOrder,
             providerId: input.providerId,
             modelId: input.modelId,
             name: input.name,
@@ -67,6 +74,10 @@ export function useCreateSuiteForge() {
           },
         }),
       ),
+    onSuccess: (job) => {
+      queryClient.setQueryData(qk.suiteForgeJob(job.id), job);
+      void queryClient.invalidateQueries({ queryKey: qk.suiteForgeJobList });
+    },
   });
 }
 

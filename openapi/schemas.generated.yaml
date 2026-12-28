@@ -3799,7 +3799,6 @@ components:
       required:
         - providerId
         - modelId
-        - files
       properties:
         providerId:
           format: uuid
@@ -3808,12 +3807,23 @@ components:
           minLength: 1
           type: string
         files:
-          minItems: 1
           maxItems: 12
-          description: 爆款套图源图，5–12 张为佳。
+          description: 新上传的源图。没有复用任务时至少上传一张。
           type: array
           items:
             format: binary
+            type: string
+        sourceJobId:
+          format: uuid
+          description: 复用此套图反推任务已保存的源图，无需重新上传。
+          type: string
+        sourceOrder:
+          minItems: 1
+          maxItems: 12
+          description: 最终源图顺序。source:N 引用 sourceJobId 的第 N 张源图，upload:N 引用本次上传的第 N 张图片，索引从 0 开始。multipart 中传 JSON 数组。省略时按原任务源图、本次上传顺序组合。
+          type: array
+          items:
+            pattern: ^(source|upload):[0-9]+$
             type: string
         name:
           minLength: 1

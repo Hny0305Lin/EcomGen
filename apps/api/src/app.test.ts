@@ -2095,6 +2095,67 @@ function multipartBody(boundary: string, file: { field: string; filename: string
   return Buffer.concat(parts);
 }
 
+describe("套图工坊失败后恢复输入", () => {
+  it("复用失败任务源图、保留参数并按调整后的顺序重新提交，连续提交复用在途任务", async () => {
+    const provider = saveProvider();
+    const storage = new LocalAssetStore(dataDir);
+    const image = await sharp({ create: { width: 4, height: 4, channels: 4, background: "red" } }).png().toBuffer();
+    const source = await storage.putSuiteForgeSource("original", "首图.png", image);
+    const snapshot = { storagePath: source.path, hash: source.hash, originalName: "首图.png", mimeType: "image/png", width: 4, height: 4 };
+    const failed = repository.createJob({
+      id: randomUUID(), projectId: null, storyboardItemId: null, type: "SUITE_FORGE", status: "FAILED",
+      input: { providerId: provider.id, modelId: "reasoner", sources: [snapshot], hints: { name: "原套图", leaf: "洁面乳" } },
+      providerId: provider.id, modelId: "reasoner",
+    });
+    const restored = await app.inject({ method: "GET", url: "/api/v1/jobs/" + failed.id });
+    expect(restored.json().input).toEqual(failed.input);
+    const preview = await app.inject({ method: "GET", url: "/api/v1/files/suite-forge/" + failed.id + "/0" });
+    expect(preview.statusCode).toBe(200);
+    expect(preview.rawPayload).toEqual(image);
+    const submit = () => app.inject({
+      method: "POST", url: "/api/v1/suite-forge-jobs",
+      headers: { "content-type": "multipart/form-data; boundary=forge-retry" },
+      payload: multipartBody("forge-retry", { field: "files", filename: "新增.png", mimeType: "image/png", content: image }, {
+        sourceJobId: failed.id, sourceOrder: '["upload:0","source:0"]', providerId: provider.id, modelId: "reasoner",
+        name: "新的套图名称", l1: "护肤个护", l2: "面部护理", leaf: "洁面乳", targetShotCount: "6", userInstruction: "保留对比结构",
+      }),
+    });
+    const accepted = await submit();
+    expect(accepted.statusCode).toBe(202);
+    const next = repository.getJob(accepted.json().id)!;
+    expect(next.id).not.toBe(failed.id);
+    expect(next.input).toMatchObject({
+      providerId: provider.id, modelId: "reasoner",
+      sources: [{ originalName: "新增.png" }, snapshot],
+      hints: { name: "新的套图名称", l1: "护肤个护", l2: "面部护理", leaf: "洁面乳", targetShotCount: 6, userInstruction: "保留对比结构" },
+    });
+    expect((await submit()).json().id).toBe(next.id);
+    expect(repository.getJob(failed.id)?.input).toEqual(failed.input);
+  });
+
+  it("没有本地 File 时能直接使用保存的源图，并拒绝空输入和越界引用", async () => {
+    const provider = saveProvider();
+    const storage = new LocalAssetStore(dataDir);
+    const source = await storage.putSuiteForgeSource("retry", "source.png", Buffer.from("source"));
+    const failed = repository.createJob({ id: randomUUID(), projectId: null, storyboardItemId: null, type: "SUITE_FORGE", status: "FAILED", input: { sources: [{ storagePath: source.path, hash: source.hash, originalName: "source.png", mimeType: "image/png", width: null, height: null }] } });
+    const submit = (extra: Record<string, string>) => {
+      const fields = { providerId: provider.id, modelId: "reasoner", name: "恢复套图", ...extra };
+      const payload = Object.entries(fields).map(([key, value]) => '--no-files\r\nContent-Disposition: form-data; name="' + key + '"\r\n\r\n' + value + '\r\n').join("") + '--no-files--\r\n';
+      return app.inject({ method: "POST", url: "/api/v1/suite-forge-jobs", headers: { "content-type": "multipart/form-data; boundary=no-files" }, payload });
+    };
+    expect((await submit({ sourceJobId: failed.id })).statusCode).toBe(202);
+    expect((await submit({})).statusCode).toBe(400);
+    expect((await submit({ sourceJobId: failed.id, sourceOrder: '["source:9"]' })).statusCode).toBe(400);
+    expect((await submit({ sourceJobId: failed.id, sourceOrder: '["source:0","source:0"]' })).statusCode).toBe(400);
+    expect((await app.inject({ method: "GET", url: "/api/v1/files/suite-forge/" + failed.id + "/1" })).statusCode).toBe(404);
+    await storage.delete(source.path);
+    const missingSource = await submit({ sourceJobId: failed.id, name: "调整后的套图" });
+    expect(missingSource.statusCode).toBe(409);
+    expect(missingSource.json().error.message).toContain("source.png");
+    expect((await app.inject({ method: "GET", url: "/api/v1/files/suite-forge/" + failed.id + "/0" })).statusCode).toBe(404);
+  });
+});
+
 describe("源入口接「接着成包」", () => {
   async function pngBuffer(): Promise<Buffer> {
     return sharp({ create: { width: 12, height: 12, channels: 4, background: { r: 20, g: 40, b: 60, alpha: 1 } } }).png().toBuffer();

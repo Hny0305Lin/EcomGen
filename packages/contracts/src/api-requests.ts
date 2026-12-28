@@ -100,7 +100,9 @@ export type UploadModelReferenceFaceInput = Static<typeof UploadModelReferenceFa
 export const CreateSuiteForgeJobInput = Type.Object({
   providerId: Type.String({ format: "uuid" }),
   modelId: Type.String({ minLength: 1 }),
-  files: Type.Array(Type.String({ format: "binary" }), { minItems: 1, maxItems: MAX_SUITE_FORGE_SOURCES, description: "爆款套图源图，5–12 张为佳。" }),
+  files: Type.Optional(Type.Array(Type.String({ format: "binary" }), { maxItems: MAX_SUITE_FORGE_SOURCES, description: "新上传的源图。没有复用任务时至少上传一张。" })),
+  sourceJobId: Type.Optional(Type.String({ format: "uuid", description: "复用此套图反推任务已保存的源图，无需重新上传。" })),
+  sourceOrder: Type.Optional(Type.Array(Type.String({ pattern: "^(source|upload):[0-9]+$" }), { minItems: 1, maxItems: MAX_SUITE_FORGE_SOURCES, description: "最终源图顺序。source:N 引用 sourceJobId 的第 N 张源图，upload:N 引用本次上传的第 N 张图片，索引从 0 开始。multipart 中传 JSON 数组。省略时按原任务源图、本次上传顺序组合。" })),
   name: Type.Optional(Type.String({ minLength: 1, maxLength: MAX_SUITE_FORGE_NAME_LENGTH })),
   l1: Type.Optional(Type.String({ minLength: 1 })),
   l2: Type.Optional(Type.String({ minLength: 1 })),
