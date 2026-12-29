@@ -142,6 +142,6 @@ export function visionAttachmentMetadata<T extends VisualAssetRecord>(assets: T[
 function generationRoleInstruction(role: string): string {
   if (role === "PRODUCT_TRUTH") return "PRODUCT TRUTH. This is the actual product; preserve its visible shape, proportions, colors, materials, labels, logos, and details.";
   if (role === "PACKAGING") return "PACKAGING REFERENCE ONLY. Use only visible packaging and label details when requested; do not replace the product.";
-  if (role === "LAYOUT_REFERENCE") return "LAYOUT REFERENCE ONLY. Use only composition, hierarchy, and placement; do not copy its product, branding, or text.";
-  return "STYLE REFERENCE ONLY. Use only palette, lighting, composition, texture, and atmosphere; do not copy its product, branding, or text.";
+  if (role === "LAYOUT_REFERENCE") return "LAYOUT REFERENCE ONLY. Adapt composition, placement, panel structure and visual hierarchy as directed. Do not copy products, branding, claims, or text.";
+  return "STYLE REFERENCE ONLY. Adapt palette, lighting, composition, texture, atmosphere and the requested typography or callout style. Do not copy products, branding, claims, or text.";
 }

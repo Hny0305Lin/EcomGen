@@ -3,7 +3,7 @@ import type { AssetRole, UserAssetKind } from "../api/adapters/projectDetail";
 
 export const USER_ASSET_KIND_META: Record<UserAssetKind, { label: string; hint: string }> = {
   PRODUCT: { label: "产品图", hint: "商品外观与可见细节，像素保护必须使用这些图" },
-  REFERENCE: { label: "参考图", hint: "只参考风格、构图或氛围，不会当成商品事实" },
+  REFERENCE: { label: "参考图", hint: "参考构图、标题层级、图形标注和氛围，不照搬文案或商品参数" },
 };
 
 export const USER_ASSET_KIND_ORDER: UserAssetKind[] = ["PRODUCT", "REFERENCE"];

@@ -2410,7 +2410,7 @@ export interface components {
             userInstruction?: string;
             candidatesPerType?: number;
             targetImageCount?: number;
-            /** @description AI 规划总张数中按全部产品图和参考图自动推理的场景分镜数。剩余张数分给所选配方，未选配方时按常规 AI 规划。 */
+            /** @description AI 规划总张数中根据全部产品图和参考图自动设计的电商分镜数，可包含主图、卖点图、细节、款式和使用场景。剩余张数分给所选配方，未选配方时按常规 AI 规划。 */
             autoInferenceCount?: number;
             /** @description 确认成人情趣主题并安排人台道具氛围图，仅适用于单选人台 AI 规划且图片上限至少为 9。 */
             dressFormAdultProps?: boolean;
@@ -3221,7 +3221,7 @@ export interface components {
             userInstruction?: string;
             candidatesPerType?: number;
             targetImageCount?: number;
-            /** @description AI 规划总张数中按全部产品图和参考图自动推理的场景分镜数。剩余张数分给所选配方，未选配方时按常规 AI 规划。 */
+            /** @description AI 规划总张数中根据全部产品图和参考图自动设计的电商分镜数，可包含主图、卖点图、细节、款式和使用场景。剩余张数分给所选配方，未选配方时按常规 AI 规划。 */
             autoInferenceCount?: number;
             /** @description 确认成人情趣主题并安排人台道具氛围图，仅适用于单选人台 AI 规划且图片上限至少为 9。 */
             dressFormAdultProps?: boolean;

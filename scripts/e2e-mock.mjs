@@ -79,10 +79,12 @@ try {
         const content = requestBody.messages.find((message) => message.role === "user").content;
         observed.sceneImages = content.filter((part) => part.type === "image_url").length;
         observed.sceneInput = JSON.parse(content.find((part) => part.type === "text").text.split("\n").at(-1));
-        const items = ["露台早餐随行杯", "通勤背包侧袋", "办公桌饮水区"].map((displayName, sortOrder) => ({
-          ...plan.items[0], assetType: "lifestyle-scene", templateVariant: null, shotRole: "SCENE", displayName, sortOrder,
+        const items = ["露台早餐随行杯", "随行杯白底全貌", "杯身与杯盖细节"].map((displayName, sortOrder) => ({
+          ...plan.items[0], assetType: ["lifestyle-scene", "hero-image", "infographic"][sortOrder], templateVariant: null,
+          shotRole: ["SCENE", "HERO", "DETAIL"][sortOrder], displayName, sortOrder,
           recipeId: sortOrder === 0 ? "courtyard-scene" : "image-inference",
-          mode: "CREATIVE", referencedAssets: ["P1"], promptInstruction: "保留原图杯身的形状、颜色和标识，呈现" + displayName,
+          mode: "CREATIVE", referencedAssets: [sortOrder === 2 ? "P2" : "P1"], promptInstruction: "保留原图杯身的形状、颜色和标识，呈现" + displayName,
+          listingDesign: sortOrder === 2 ? { layout: "左侧大图展示杯身，右上圆形放大窗展示杯盖。", headline: "A Closer Look", labels: ["Lid"] } : null,
         }));
         response.writeHead(200, { "content-type": "text/event-stream" });
         for (const [delta, finish_reason] of [[{ content: JSON.stringify({ ...plan, items }) }, null], [{}, "stop"]]) {
@@ -279,6 +281,7 @@ try {
         return;
       }
       observed.imagePrompt = seriesPrompt;
+      if (seriesPrompt.includes("杯身与杯盖细节")) observed.listingPromptSent = seriesPrompt;
       if (observed.imagePrompt.includes("color-match-fixture:rejected")) {
         response.writeHead(400).end('{"error":{"message":"mock rejected prop shot"}}');
         return;
@@ -1211,7 +1214,7 @@ try {
   assert.deepEqual(geminiPsd.children.map((l) => l.name), ["背景", "01 保温杯瓶身"]);
   // 超过推理模型的四图上限时，全部图片仍需送入规划，单镜生图只绑定所需原图。
   const sceneProject = await requestJson(base + "/projects", "POST", {
-    name: "随行杯", reasoningProviderId: provider.id, reasoningModelId: "mock-reasoner",
+    name: "随行杯", targetMarket: "UNITED_STATES", platformTargets: ["ALIEXPRESS"], reasoningProviderId: provider.id, reasoningModelId: "mock-reasoner",
     imageProviderId: provider.id, imageModelId: "mock-image", defaultMode: "CREATIVE",
   });
   const sceneUrl = base + "/projects/" + sceneProject.id;
@@ -1232,11 +1235,14 @@ try {
   assert.deepEqual(observed.sceneInput.recipeAllocations, [{ recipeId: "courtyard-scene", count: 1 }, { recipeId: "image-inference", count: 2 }]);
   const sceneBoard = await requestJson(sceneUrl + "/storyboard", "GET");
   assert.deepEqual(sceneBoard.items.map((item) => item.ecommerceSkillRecipeIds[0]), ["courtyard-scene", "image-inference", "image-inference"]);
+  assert.deepEqual(sceneBoard.items.map((item) => item.shotRole), ["SCENE", "HERO", "DETAIL"]);
   assert.equal((await requestJson(sceneUrl + "/planning-config-snapshots", "GET"))[0].payload.planning.autoInferenceCount, 2);
   const sceneChildren = (await requestJson(sceneUrl, "GET")).jobs.filter((entry) => entry.type === "GENERATE");
   assert.equal(sceneChildren.length, 3);
   for (const child of sceneChildren) assert.equal((await waitJob(base, child.id)).status, "SUCCEEDED");
-  console.log("Mock E2E passed: all uploaded images -> inferred and selected scenes -> generation");
+  assert.match(observed.listingPromptSent, /Image 1 [(]P2[)]: PRODUCT TRUTH/);
+  assert.match(observed.listingPromptSent, /右上圆形放大窗.*A Closer Look.*Lid/s);
+  console.log("Mock E2E passed: all uploaded images -> selected scene and inferred listing designs -> generation");
   await testReferenceSeries({
     base, providerId: provider.id, fixtures: seriesFixtures, requestJson, waitFor, waitJob, seriesCalls,
     interruptedRequests: () => seriesInterruptedRequests,

@@ -56,7 +56,7 @@ const MARKET_OPTIONS = TARGET_MARKETS.map((value) => ({ value, label: MARKET_GUI
 type ProductType = "GENERAL" | "APPAREL";
 
 const PRODUCT_TYPE_OPTIONS: Array<{ value: ProductType; label: string; hint: string }> = [
-  { value: "GENERAL", label: "通用类", hint: "商品主图、细节特写、室内外与庭院场景" },
+  { value: "GENERAL", label: "通用类", hint: "商品主图、卖点信息图、细节特写、款式与使用场景" },
   { value: "APPAREL", label: "服饰类", hint: "平铺上身、模特展示、鞋包真人穿戴" },
 ];
 
@@ -451,7 +451,12 @@ export function SetupPanel({
       return;
     }
     try {
-      const created = await createCopywriting.mutateAsync({ target, regenerationKey: randomUuid() });
+      const created = await createCopywriting.mutateAsync({
+        target, regenerationKey: randomUuid(),
+        ...(target === "PLANNING_INSTRUCTION" && inferFromImages ? {
+          userInstruction: "为看图自动推理的电商套图写补充说明。参考版式、标题层级和图形标注，按商品特点搭配不同用途的图片。避免把每张都写成相似的生活场景。",
+        } : {}),
+      });
       setActiveCopywritingJob({ id: created.id, target });
     } catch (error) {
       notification.error({ title: "AI 帮写提交失败", description: errorText(error) });
@@ -851,7 +856,7 @@ export function SetupPanel({
                   <button type="button" aria-label="增加自动推理张数" disabled={inferenceCount >= inferenceLimit} onClick={() => setInferenceChoice(inferenceCount + 1)}>+</button>
                 </div>
                 <p className={styles.researchHint}>
-                  {productCount ? `分析 ${productCount} 张产品图和 ${referenceCount} 张参考图，识别商品并参考同类商品在各平台的常见场景。${detail.webResearchEnabled && webResearchAvailable ? "可联网研究构图。" : "本次不联网。"}` : "请先上传至少一张产品图。参考图可选。"}
+                  {productCount ? `分析 ${productCount} 张产品图${referenceCount ? `，借鉴 ${referenceCount} 张参考图的版式和标注` : ""}，按平台要求搭配主图、卖点图、款式和场景。功能参数请填入「已核验事实」。${detail.webResearchEnabled && webResearchAvailable ? "可联网研究构图。" : "本次不联网。"}` : "请先上传至少一张产品图。参考图可选。"}
                 </p>
               </div>
             ) : null}

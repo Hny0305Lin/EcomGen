@@ -73,7 +73,7 @@ const PLATFORM_PLAYBOOKS: Record<PlatformTarget, PlatformPlaybook> = {
     name: "速卖通",
     trafficJob: "SEARCH_THUMBNAIL",
     hero: { background: "白底或干净浅底，突出商品轮廓", occupancy: "商品居中完整，缩略图可辨认款式", textBudget: "none", contrast: "high" },
-    support: "辅图用多角度、细节和尺度展示商品，区分可选款式与实际随附配件。",
+    support: "辅图用大幅商品、局部放大窗和简短标注讲清可见卖点。按需搭配使用示意、细节、尺度和可选款式排列。每张聚焦一个问题，文案用目标语种，避免把不同款式表现成整套随附。",
     feedAsset: null,
     forbidden: ["水印", "促销贴纸", "未包含的配件", "未核验规格"]
   },

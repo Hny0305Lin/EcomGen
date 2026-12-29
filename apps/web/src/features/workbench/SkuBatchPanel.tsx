@@ -836,7 +836,7 @@ function Review({ detail, batch, ratio, copy }: { detail: ProjectDetail; batch: 
       <Result
         key={out.id}
         output={out}
-        code={row.skuCode}
+        code={recolor ? row.name + "_" + rowLabel(row) : row.skuCode}
         version={version}
         sourceLabel={ref ? describe(ref) : undefined}
         actions={

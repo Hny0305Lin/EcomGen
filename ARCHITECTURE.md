@@ -69,7 +69,7 @@ flowchart LR
 
 - `StoryboardItem.promptInstruction` 即为最终生图 Prompt，用户在确认前可直接修改。
 - `assetType` 为不可变的模板 ID 或套图分镜标识（`<suiteId>::<shotId>`），用于查找默认尺寸和参考图支持能力，不写入 Prompt。
-- `shotRole` 标识单图在转化漏斗中的角色（`HERO` / `PAIN_POINT` / `COMPARISON` / `SCENE` / `DETAIL` / `TRUST` / `VARIANT` / `CTA`），规划后不可变，且同一套分镜内 `shotRole × assetType` 组合必须唯一。
+- `shotRole` 标识单图在转化漏斗中的角色（`HERO` / `PAIN_POINT` / `COMPARISON` / `SCENE` / `DETAIL` / `TRUST` / `VARIANT` / `CTA`），规划后不可变。常规分镜的 `shotRole × assetType` 组合必须唯一。场景配方及用户明确要求的纯场景推理可以复用场景模板，提示词仍需有区别。看图自动推理默认按电商套图组织分镜，设计型辅图的版式和上图文字在保存前合入 `promptInstruction`。
 
 ### 3. 生图执行阶段（Worker）
 

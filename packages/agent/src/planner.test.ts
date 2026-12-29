@@ -135,13 +135,15 @@ describe("planStoryboard", () => {
     const items = ["平板外观首图", "平板桌面阅读", "平板边框特写"].map((displayName, index) => ({
       assetType: ["hero-image", "lifestyle-scene", "detail-macro"][index], displayName, shotRole: ["HERO", "SCENE", "DETAIL"][index],
       recipeId: index ? "image-inference" : "standard-plan", referencedAssets: ["P1", "R1"], mode: "CREATIVE", promptInstruction: displayName,
+      listingDesign: index === 2 ? { layout: "把圆形边框特写放在左侧，右侧用引线指向对应位置。", headline: "", labels: [] } : null,
     }));
     captured.responseText = JSON.stringify({ campaignStyleLock: "clean", items });
     const plan = await planStoryboard(source);
     expect(plan.items.map((item) => item.ecommerceSkillRecipeIds)).toEqual([[], ["image-inference"], ["image-inference"]]);
     expect(captured.images).toHaveLength(2);
     expect(captured.prompt).toContain("listingSceneExamples");
-    expect(captured.prompt).not.toContain("Use shotRole SCENE for each assigned scene");
+    expect(JSON.parse(captured.prompt.split("\n").at(-1)!)).not.toHaveProperty("sceneDirections");
+    expect(plan.items[2]?.promptInstruction).toContain("不额外添加文字");
     await expect(planStoryboard({ ...source, referenceImages: source.referenceImages?.slice(0, 1) })).rejects.toThrow("全部产品图和参考图");
     await expect(planStoryboard({ ...source, sceneMaxInputImages: 1 })).rejects.toThrow("sceneMaxInputImages");
     await expect(planStoryboard({ ...source, autoInferenceCount: 1 })).rejects.toThrow("needs exactly");
@@ -177,7 +179,7 @@ describe("planStoryboard", () => {
         listingDesign: { layout: "右下斜放粉球，左上排大标题。", headline: "Feather & Bell", labels: [] } },
     ].map((item) => ({ ...item, promptInstruction: "保留原图商品形状和颜色，" + item.displayName }));
     captured.responseText = JSON.stringify({ campaignStyleLock: "暖白", items });
-    const plan = await planStoryboard(source);
+    const plan = await planStoryboard({ ...source, userInstruction: "主图无字，不要全部做成场景图" });
     expect(captured.promptCount).toBe(2);
     expect(captured.prompt).toContain("image-inference");
     expect(plan.items[0]?.promptInstruction).toBe(items[0]?.promptInstruction);
@@ -187,8 +189,23 @@ describe("planStoryboard", () => {
     expect(plan.items[1]?.referencedAssets).toEqual(["blue", "parts"]);
     expect(plan.items[4]?.referencedAssets).toEqual(["red", "blue", "yellow", "grey", "green", "pink"]);
     expect(plan.items.every((item) => item.ecommerceSkillRecipeIds?.[0] === "image-inference")).toBe(true);
+    await expect(planStoryboard({ ...source, userInstruction: "全套无字" })).rejects.toThrow("free of added text");
+    captured.responseText = JSON.stringify({ campaignStyleLock: "暖白", items: items.map((item) => ({ ...item,
+      listingDesign: item.listingDesign && { ...item.listingDesign, headline: "", labels: [] },
+    })) });
+    await expect(planStoryboard(source)).rejects.toThrow("original headline");
+    const visual = await planStoryboard({ ...source, userInstruction: "全套无字" });
+    expect(visual.items[1]?.promptInstruction).toContain("不额外添加文字");
+    captured.responseText = JSON.stringify({ campaignStyleLock: "暖白", items: items.map((item) => ({ ...item,
+      referencedAssets: item.referencedAssets.filter((handle) => handle.startsWith("P")),
+    })) });
+    await expect(planStoryboard(source)).rejects.toThrow("bind a matching reference");
     captured.responseText = JSON.stringify({ campaignStyleLock: "暖白", items: items.map((item) => ({ ...item, listingDesign: null })) });
     await expect(planStoryboard(source)).rejects.toThrow("listingDesign");
+    captured.responseText = JSON.stringify({ campaignStyleLock: "暖白", items: repeated });
+    await expect(planStoryboard(source)).rejects.toThrow("vary shotRole");
+    const photos = await planStoryboard({ ...source, userInstruction: "只要场景图，展示不同互动方式" });
+    expect(photos.items.every((item) => item.shotRole === "SCENE")).toBe(true);
   });
 
   it("混选人台与普通配方时按选择顺序分配镜头，且人台规则只作用于人台镜头", async () => {

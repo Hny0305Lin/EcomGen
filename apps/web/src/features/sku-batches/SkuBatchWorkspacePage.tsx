@@ -11,7 +11,7 @@ import { useProviders } from "../../api/hooks/useProviders";
 import { useProjectEvents } from "../../api/hooks/useProjectEvents";
 import { AppTopbar } from "../../components/AppTopbar";
 import { errorText } from "../../lib/errorText";
-import { modelOptions } from "../../lib/modelOptions";
+import { modelOptions, parseModelKey } from "../../lib/modelOptions";
 import { RESOLUTION_LABEL } from "../../lib/roles";
 import { SkuBatchPanel } from "../workbench/SkuBatchPanel";
 import { ASPECT_SELECT_OPTIONS, renderAspectOption } from "../workbench/aspectOptions";
@@ -19,11 +19,6 @@ import styles from "./SkuBatchesPage.module.css";
 
 function modelKey(providerId: string | null, modelId: string | null): string {
   return providerId && modelId ? providerId + "::" + modelId : "";
-}
-
-function splitModelKey(value: string): { providerId: string; modelId: string } {
-  const [providerId, modelId] = value.split("::");
-  return { providerId: providerId ?? "", modelId: modelId ?? "" };
 }
 
 type GenerationSettings = Pick<ProjectDetail, "imageProviderId" | "imageModelId" | "imageResolution" | "imageAspectRatio">;
@@ -57,7 +52,10 @@ function BatchGenerationSettings({
             placeholder="选择生图模型"
             loading={providers.isPending}
             status={providers.isError ? "error" : undefined}
-            onChange={(next) => onChange({ ...value, ...splitModelKey(next) }, { imageModel: splitModelKey(next) })}
+            onChange={(next) => {
+              const imageModel = parseModelKey(next);
+              onChange({ ...value, imageProviderId: imageModel.providerId, imageModelId: imageModel.modelId }, { imageModel });
+            }}
           />
         </label>
         <label>

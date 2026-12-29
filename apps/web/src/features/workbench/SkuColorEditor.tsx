@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { App, Button, Image, Input, Modal, Select } from "antd";
 import { Check, ImagePlus, Plus, RotateCcw, WandSparkles } from "lucide-react";
@@ -30,9 +30,9 @@ function colorPrompt(batch: SkuBatch, row: SkuBatch["skus"][number]) {
   return [
     "以第一张商品原图为底图，生成一张「" + row.name + "」的换色商品图。" +
       (row.assetIds.length > 1 ? "其余图片仅用于核对商品细节。" : ""),
-    "将" + (lighting ? "商品发出的光从" : "商品主体的主色从") + "「" + batch.preflight.originalColor + "」改成「" + color + "」。" +
-      (lighting ? "同步调整光晕和局部反光的色相，保留亮度层次、灯体、线材和未发光部件原色。"
-        : "保留原有材质、纹理、明暗层次、印花、标识和其他配件的颜色。"),
+    "将商品主色从「" + batch.preflight.originalColor + "」改成「" + color + "」。" +
+      (lighting ? "若原图中灯光已点亮，只调整发光部位、光晕和相应局部反光的色相，保留亮度层次、灯体和线材原色。若未点亮，只替换主体表面原色。"
+        : "只替换主体表面的主色，保留原有材质、纹理、明暗层次、印花、标识和其他配件的颜色。"),
     "保持商品的造型、数量、尺寸比例、位置和拍摄角度不变。保持原图背景、道具、光影与构图一致，避免全图偏色。不要拼图或添加文字、水印、新物体。",
     "仅使用授权素材，如有人物仅限衣着完整的成年人。",
   ].join("\n");
@@ -98,7 +98,7 @@ function ColorDialog({ batch, detail, open, close, onBatch }: {
               maxLength={4000}
               disabled={generate.isPending}
               value={prompts[index]!.prompt}
-              autoSize={{ minRows: 4, maxRows: 9 }}
+              rows={6}
               onChange={(event) => setEdits({ ...edits, [row.id]: event.target.value })}
             />
           </div>
@@ -127,6 +127,7 @@ export function SkuColorEditor({ detail, initial, copy, onBatch }: {
   const [colors, setColors] = useState(() => initial?.skus.map((s) => s.variant!) ?? []);
   const [custom, setCustom] = useState(() => colors.filter((color) => !presets.has(color)));
   const [input, setInput] = useState("");
+  const submitButton = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(Boolean(initial && !copy));
   const [jobId, setJobId] = useState<string>();
   const upload = useUploadAsset();
@@ -154,6 +155,7 @@ export function SkuColorEditor({ detail, initial, copy, onBatch }: {
   function changeImages(next: string[]) {
     if (ids.join() === next.join()) return;
     setIds(next);
+    if (ids[0] === next[0]) return;
     setName("");
     setOriginal("");
     setKind("GENERAL");
@@ -211,7 +213,7 @@ export function SkuColorEditor({ detail, initial, copy, onBatch }: {
       params: { path: { projectId: detail.id } },
       body: {
         category: kind, composition: "RECOLOR", originalColor: original.trim(), sceneDescription: "",
-        imageAspectRatio: detail.imageAspectRatio,
+        imageAspectRatio: detail.imageAspectRatio, imageResolution: detail.imageResolution,
         skus: selected.map((variant) => ({ name: name.trim(), variant, assetIds: ids })),
       },
     })),
@@ -229,7 +231,7 @@ export function SkuColorEditor({ detail, initial, copy, onBatch }: {
       <div className={styles.skuCard}>
         <div className={css.row}>
           <strong>1　识别商品与原色</strong>
-          <span>第一张为主图，其余图片用于核对细节</span>
+          <span>第一张为主图，其余用于核对细节，最多 6 张</span>
         </div>
         <div className={css.product}>
           <label className={css.drop} onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
@@ -279,13 +281,17 @@ export function SkuColorEditor({ detail, initial, copy, onBatch }: {
         <div className={styles.skuActions}>
           <Input value={input} aria-label="自定义颜色" maxLength={100} disabled={precheck.isPending} className={css.custom}
             placeholder="自定义颜色，如雾霾蓝、香槟金" onChange={(event) => setInput(event.target.value)}
-            onPressEnter={(event) => { if (!event.nativeEvent.isComposing) addColors(); }} onBlur={addColors} />
+            onPressEnter={(event) => { if (!event.nativeEvent.isComposing) addColors(); }}
+            onBlur={(event) => {
+              // 随点击预检一起提交，避免新增色块挤动按钮而丢失这次点击。
+              if (event.relatedTarget !== submitButton.current) addColors();
+            }} />
           <Button icon={<Plus size={14} />} onClick={addColors} disabled={!input.trim() || precheck.isPending}>添加颜色</Button>
           <span>回车或移开焦点自动选中</span>
         </div>
         <div className={css.footer}>
           <div aria-live="polite">{reason || <>已选 <b>{selected.length}</b> 种颜色，预计生成 <b>{selected.length}</b> 张图</>}</div>
-          <Button type="primary" loading={precheck.isPending} disabled={!!reason || busy} onClick={() => {
+          <Button ref={submitButton} type="primary" loading={precheck.isPending} disabled={!!reason || busy} onClick={() => {
             addColors();
             if (unchanged) setOpen(true);
             else precheck.mutate();
