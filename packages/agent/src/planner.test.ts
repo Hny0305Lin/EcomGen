@@ -118,7 +118,7 @@ const rearDressFormItems = dressFormItems.filter((item) => /^dress-form\/back-(l
 const extraDressFormDetails = dressFormItems.filter((item) => item.assetType.startsWith("dress-form/detail-"));
 
 describe("planStoryboard", () => {
-  it("仅推理部分场景时保留普通规划，拒绝挪用推理名额、漏传图片或只绑定参考图", async () => {
+  it("仅推理部分图片时保留普通规划，拒绝挪用推理名额、漏传图片或只绑定参考图", async () => {
     const source: PlannerInput = {
       ...input, model: { ...input.model, input: ["text", "image"] }, requestedTypes: undefined,
       targetImageCount: 3, autoInferenceCount: 2,
@@ -132,8 +132,8 @@ describe("planStoryboard", () => {
       ],
       referenceImages: ["product", "reference"].map((data) => ({ type: "image", mimeType: "image/png", data })),
     };
-    const items = ["平板外观首图", "平板桌面阅读", "平板随身通勤"].map((displayName, index) => ({
-      assetType: index ? "lifestyle-scene" : "hero-image", displayName, shotRole: index ? "SCENE" : "HERO",
+    const items = ["平板外观首图", "平板桌面阅读", "平板边框特写"].map((displayName, index) => ({
+      assetType: ["hero-image", "lifestyle-scene", "detail-macro"][index], displayName, shotRole: ["HERO", "SCENE", "DETAIL"][index],
       recipeId: index ? "image-inference" : "standard-plan", referencedAssets: ["P1", "R1"], mode: "CREATIVE", promptInstruction: displayName,
     }));
     captured.responseText = JSON.stringify({ campaignStyleLock: "clean", items });
@@ -141,11 +141,54 @@ describe("planStoryboard", () => {
     expect(plan.items.map((item) => item.ecommerceSkillRecipeIds)).toEqual([[], ["image-inference"], ["image-inference"]]);
     expect(captured.images).toHaveLength(2);
     expect(captured.prompt).toContain("listingSceneExamples");
+    expect(captured.prompt).not.toContain("Use shotRole SCENE for each assigned scene");
     await expect(planStoryboard({ ...source, referenceImages: source.referenceImages?.slice(0, 1) })).rejects.toThrow("全部产品图和参考图");
+    await expect(planStoryboard({ ...source, sceneMaxInputImages: 1 })).rejects.toThrow("sceneMaxInputImages");
     await expect(planStoryboard({ ...source, autoInferenceCount: 1 })).rejects.toThrow("needs exactly");
     items[1]!.referencedAssets = ["R1"];
     captured.responseText = JSON.stringify({ campaignStyleLock: "clean", items });
     await expect(planStoryboard(source)).rejects.toThrow("PRODUCT_TRUTH");
+  });
+
+  it("六色球的同质生活照会触发修复，卖点排版、英文短标签和各款原图进入对应分镜", async () => {
+    const assets = ["red", "blue", "yellow", "grey", "green", "pink", "poster", "parts", "play", "lineup"].map((id, i) => ({
+      id, handle: i < 6 ? "P" + (i + 1) : "R" + (i - 5), role: i < 6 ? "PRODUCT_TRUTH" : "STYLE_REFERENCE",
+      kind: i < 6 ? "PRODUCT" as const : "REFERENCE" as const, name: id, mimeType: "image/png",
+    }));
+    const source: PlannerInput = {
+      ...input, model: { ...input.model, input: ["text", "image"] }, requestedTypes: undefined,
+      projectName: "Feather & Bell Pet Play Ball", platformTargets: ["ALIEXPRESS"], targetMarket: "UNITED_STATES",
+      targetImageCount: 6, autoInferenceCount: 6, sceneMaxInputImages: 6, assets,
+      visionAttachments: assets.map(({ handle, role, name, mimeType }, i) => ({ handle, role, name, mimeType, attachmentIndex: i + 1 })),
+      referenceImages: assets.map(({ id }) => ({ type: "image", mimeType: "image/png", data: id })),
+    };
+    const photo = { assetType: "lifestyle-scene", shotRole: "SCENE", referencedAssets: ["P1"], mode: "CREATIVE", listingDesign: null };
+    const repeated = Array.from({ length: 6 }, (_, i) => ({ ...photo, displayName: "猫与红球" + i, promptInstruction: "猫在地毯上看红球，角度" + i }));
+    captured.firstResponseText = JSON.stringify({ campaignStyleLock: "暖白", items: repeated });
+    const items = [
+      { ...photo, assetType: "hero-image", shotRole: "HERO", displayName: "白底红球全貌" },
+      { ...photo, assetType: "infographic", shotRole: "DETAIL", displayName: "羽毛和铃铛", referencedAssets: ["P2", "R2"],
+        listingDesign: { layout: "左侧放大蓝球，右侧两个圆窗用引线对应羽毛和铃铛。", headline: "A Closer Look", labels: ["Feather", "Bell"] } },
+      { ...photo, displayName: "轻拍黄球", referencedAssets: ["P3", "R3"] },
+      { ...photo, assetType: "detail-macro", shotRole: "TRUST", displayName: "灰球纹理", referencedAssets: ["P4"] },
+      { ...photo, assetType: "multi-product", shotRole: "VARIANT", displayName: "可选配色", referencedAssets: assets.slice(0, 6).map((a) => a.handle),
+        listingDesign: { layout: "六种配色分两排等距对齐，各款独立成格。", headline: "Color Options", labels: [] } },
+      { ...photo, assetType: "poster-banner", shotRole: "CTA", displayName: "粉色羽毛球海报", referencedAssets: ["P6", "R1"],
+        listingDesign: { layout: "右下斜放粉球，左上排大标题。", headline: "Feather & Bell", labels: [] } },
+    ].map((item) => ({ ...item, promptInstruction: "保留原图商品形状和颜色，" + item.displayName }));
+    captured.responseText = JSON.stringify({ campaignStyleLock: "暖白", items });
+    const plan = await planStoryboard(source);
+    expect(captured.promptCount).toBe(2);
+    expect(captured.prompt).toContain("image-inference");
+    expect(plan.items[0]?.promptInstruction).toBe(items[0]?.promptInstruction);
+    expect(plan.items[1]?.promptInstruction).toMatch(/左侧放大蓝球.*两个圆窗/s);
+    expect(plan.items[1]?.promptInstruction).toContain('"A Closer Look"');
+    expect(plan.items[1]?.promptInstruction).toContain('"Bell"');
+    expect(plan.items[1]?.referencedAssets).toEqual(["blue", "parts"]);
+    expect(plan.items[4]?.referencedAssets).toEqual(["red", "blue", "yellow", "grey", "green", "pink"]);
+    expect(plan.items.every((item) => item.ecommerceSkillRecipeIds?.[0] === "image-inference")).toBe(true);
+    captured.responseText = JSON.stringify({ campaignStyleLock: "暖白", items: items.map((item) => ({ ...item, listingDesign: null })) });
+    await expect(planStoryboard(source)).rejects.toThrow("listingDesign");
   });
 
   it("混选人台与普通配方时按选择顺序分配镜头，且人台规则只作用于人台镜头", async () => {

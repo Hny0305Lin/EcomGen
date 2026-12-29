@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { EcomRepository, LibraryItemRecord } from "@ecomgen/core";
 import { requestFingerprint } from "@ecomgen/core";
-import { compileUserTemplate, getEcommerceSkillRecipes, IMAGE_INFERENCE_RECIPE_ID, minimumAssetsForRecipes, minimumRecipeShots, resolveTemplatesWithUser } from "@ecomgen/ecom-skill";
+import { compileUserTemplate, getEcommerceSkillRecipes, IMAGE_INFERENCE_RECIPE_ID, IMAGE_INFERENCE_RECIPE_VERSION, minimumAssetsForRecipes, minimumRecipeShots, resolveTemplatesWithUser } from "@ecomgen/ecom-skill";
 import {
   CopyLibraryAssetToProjectInput,
   CreateCopywritingJobInput,
@@ -412,7 +412,7 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
     const fingerprint = requestFingerprint({
       type: "PLAN", projectId, input, idempotencyKey: request.headers["idempotency-key"] ?? null,
       // 上传、删除或变更图片角色不递增项目修订号，看图推理不能复用旧素材的分镜。
-      ...(autoInferenceCount ? { images: imageAssets.map(({ id, role, hash }) => ({ id, role, hash })) } : {}),
+      ...(autoInferenceCount ? { inferenceVersion: IMAGE_INFERENCE_RECIPE_VERSION, images: imageAssets.map(({ id, role, hash }) => ({ id, role, hash })) } : {}),
       ...(suitePrompts.length ? { suitePrompts } : {}),
     });
     const existing = repository.findJobByFingerprint(projectId, fingerprint);

@@ -29,6 +29,8 @@ export interface EcomSkillRecipe {
 
 /** 由 autoInferenceCount 分配的镜头单独分组，不参与普通配方的平均分配。 */
 export const IMAGE_INFERENCE_RECIPE_ID = "image-inference";
+/** 自动推理的分镜策略参与规划去重，避免升级后命中旧的纯场景任务。 */
+export const IMAGE_INFERENCE_RECIPE_VERSION = 2;
 
 function sceneRecipe(id: string, name: string, description: string, direction: string): EcomSkillRecipe {
   return {
@@ -47,8 +49,6 @@ const sceneRecipes = [
     "Select a specific indoor room and activity suited to the item. Use window light or task lighting, realistic furniture and a restrained foreground. Show placement, reach and interaction without hiding the product."),
   sceneRecipe("courtyard-scene", "庭院效果图", "用庭院、露台的铺装与绿植交代比例，展示整体摆放效果。",
     "Stage the product in a residential courtyard, garden or patio. Use paving lines, planting and furniture as scale cues. Show its relationship to the whole space and closer usable viewpoints, without inventing fixtures, installation requirements or weatherproofing."),
-  sceneRecipe(IMAGE_INFERENCE_RECIPE_ID, "看图自动推理", "综合产品图和参考图，按同类商品的电商展示方式设计不同使用场景。",
-    "Identify the actual product from every PRODUCT_TRUTH image. Study all other images only for their assigned visual roles. Adapt common marketplace listing scenes for this product category to the selected platform. Focus each shot on a distinct buyer question about use, placement, scale or visible details."),
 ];
 
 /** 场景配方允许同一生活场景模板承载多个不同的使用情境。 */
@@ -58,6 +58,13 @@ export function isSceneRecipe(id: string | undefined): boolean {
 
 const recipes: readonly EcomSkillRecipe[] = [
   ...sceneRecipes,
+  {
+    id: IMAGE_INFERENCE_RECIPE_ID, name: "看图自动推理",
+    description: "根据产品图和参考图的版式，按平台要求搭配主图、卖点信息图、细节、款式和使用场景。",
+    workflows: ["PLAN"], requiredAssets: [{ role: "PRODUCT_TRUTH", minimum: 1 }], minimumInputImages: 1,
+    requiresImageGeneration: true, requiresImageEdit: false,
+    promptGuidance: "Design a coordinated marketplace listing. Identify the product and distinct variants from all product images. Translate reference layouts into original product-led selling visuals, each answering a different buyer question. Use a mix of shot roles and templates. A change of location, prop, pose or camera angle alone is not a new selling point.",
+  },
   // EcomGen 自有配方，补充上游目录中的实体人台棚拍流程。
   {
     id: DRESS_FORM_RECIPE_ID, name: "服装人台多视角",
@@ -130,7 +137,7 @@ const recipes: readonly EcomSkillRecipe[] = [
 
 export const ECOMMERCE_SKILL_RECIPES: readonly EcomSkillRecipe[] = Object.freeze(recipes);
 
-export const ECOMMERCE_SKILL_RECIPES_HASH = `ecommerce-skills@${ECOMMERCE_SKILLS_SOURCE.commit}+dress-form.${DRESS_FORM_RECIPE_VERSION}+scenes.1`;
+export const ECOMMERCE_SKILL_RECIPES_HASH = `ecommerce-skills@${ECOMMERCE_SKILLS_SOURCE.commit}+dress-form.${DRESS_FORM_RECIPE_VERSION}+scenes.1+inference.${IMAGE_INFERENCE_RECIPE_VERSION}`;
 
 export function getEcommerceSkillRecipe(id: string): EcomSkillRecipe | undefined {
   return ECOMMERCE_SKILL_RECIPES.find((recipe) => recipe.id === id);

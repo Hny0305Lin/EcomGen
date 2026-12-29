@@ -45,7 +45,7 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
       throw new Error(`CAPABILITY_UNSUPPORTED: 所选生图模型需支持本次配方要求的 ${requiredImageCount} 张输入图和可执行的图像 API`);
     }
     if (ecommerceRecipes.some((recipe) => recipe.id === DRESS_FORM_RECIPE_ID)) dressFormMaxInputImages = imageModelInputLimit(imageModel);
-    if (ecommerceRecipes.some((recipe) => isSceneRecipe(recipe.id))) sceneMaxInputImages = imageModelInputLimit(imageModel);
+    if (input.autoInferenceCount || ecommerceRecipes.some((recipe) => isSceneRecipe(recipe.id))) sceneMaxInputImages = imageModelInputLimit(imageModel);
     const selected = new Set<string>();
     for (const requirement of requiredAssets) {
       const matches = requirement.role === "PRODUCT_TRUTH"

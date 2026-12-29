@@ -1,4 +1,5 @@
 import { SkuLocalEdit, availableSegment, ratioNotice, canSubmitSku, type EditSource } from "./SkuLocalEdit";
+import { SkuColorEditor } from "./SkuColorEditor";
 import { App, Button, Image, Input, Select, Tag } from "antd";
 import { ArrowDownToLine, Clock3, Plus, Trash2, WandSparkles } from "lucide-react";
 import { skuRatioUnits, resolveSkuCodes, skuSubjectInstruction } from "@ecomgen/contracts";
@@ -122,7 +123,7 @@ function Editor({
     if (/手机|配件|数码|电子|通讯/.test(projectCategory)) return "PHONE";
     return "GENERAL";
   });
-  const [mode, setMode] = useState<SkuBatch["composition"]>(initial?.composition ?? "PRESERVE_COMPOSITION");
+  const [mode, setMode] = useState<keyof typeof composition>(initial?.composition === "RECOMPOSE_SCENE" ? initial.composition : "PRESERVE_COMPOSITION");
   const [scene, setScene] = useState(initial?.sceneDescription ?? "");
   const [skuAiJobId, setSkuAiJobId] = useState<string>();
   const handledSkuAiJobs = useRef(new Set<string>());
@@ -687,7 +688,9 @@ function Review({ detail, batch, ratio, copy }: { detail: ProjectDetail; batch: 
   const client = useQueryClient();
   const { modal, notification } = App.useApp();
   const [editing, setEditing] = useState<EditSource>();
-  const local = !batch.sceneDescription && !batch.sceneReferenceAssetIds.length;
+  const recolor = batch.composition === "RECOLOR";
+  const local = !recolor && !batch.sceneDescription && !batch.sceneReferenceAssetIds.length;
+  const rowLabel = (row: Sku) => recolor ? row.variant! : row.skuCode;
   const path = { batchId: batch.id };
   const history = new Map<string, Output[]>();
   for (const out of detail.outputs) {
@@ -731,7 +734,7 @@ function Review({ detail, batch, ratio, copy }: { detail: ProjectDetail; batch: 
   function authorize(row?: Sku) {
     const n = row ? 1 : count;
     modal.confirm({
-      title: (row ? "重做 " + row.skuCode : action) + " · " + n + " 张",
+      title: (row ? "重做 " + rowLabel(row) : action) + " · " + n + " 张",
       content: (
         <div>
           <p>
@@ -828,7 +831,7 @@ function Review({ detail, batch, ratio, copy }: { detail: ProjectDetail; batch: 
   }
   function versionCard(row: Sku, out: Output, version: number) {
     const ref = out.generationSnapshot?.skuSource;
-    const label = row.skuCode + " · 版本 " + version;
+    const label = rowLabel(row) + " · 版本 " + version;
     return (
       <Result
         key={out.id}
@@ -847,7 +850,7 @@ function Review({ detail, batch, ratio, copy }: { detail: ProjectDetail; batch: 
             >
               局部编辑
             </Button>
-            {batch.skus.length > 1 && (
+            {!recolor && batch.skus.length > 1 && (
               <Button
                 size="small"
                 disabled={changed || mutate.isPending || batch.skus.some((s) => s.id !== row.id && !canSubmitSku(s))}
@@ -876,15 +879,16 @@ function Review({ detail, batch, ratio, copy }: { detail: ProjectDetail; batch: 
         <div className={styles.skuActions}>
           <Tag color={blocked ? "red" : "blue"}>{status[batch.status]}</Tag>
           <strong>
-            {category[batch.category]} · {batch.skus.length} 款 × 1 张
+            {recolor ? batch.skus[0]!.name + " · " + batch.skus.length + " 色 × 1 张" : category[batch.category] + " · " + batch.skus.length + " 款 × 1 张"}
           </strong>
           <Button onClick={copy}>复制修改并重检</Button>
         </div>
         <p>
-          {composition[batch.composition]} · {batch.preflight.modelId ?? "未设置模型"} · 输入上限{" "}
+          {batch.composition === "RECOLOR" ? "保留场景和商品结构，仅换色" : composition[batch.composition]} · {batch.preflight.modelId ?? "未设置模型"} · 输入上限{" "}
           {batch.preflight.limit} 张 · {batch.imageResolution} · {ratio === "AUTO" ? "自动" : ratio}
         </p>
-        <div>{local ? "SKU统一场景与本体，裂变颜色" : batch.sceneDescription || "仅使用场景参考"}</div>
+        <div>{recolor ? "原色 " + batch.preflight.originalColor + " → " + batch.skus.map(rowLabel).join("、")
+          : local ? "商品局部编辑" : batch.sceneDescription || "仅使用场景参考"}</div>
         {[...new Set(batch.skus.map((row) => row.source?.runId))].map((run) => {
           if (!run) return null;
           const group = batch.skus.filter((row) => row.source?.runId === run);
@@ -949,9 +953,9 @@ function Review({ detail, batch, ratio, copy }: { detail: ProjectDetail; batch: 
           <article className={styles.skuCard} key={row.id}>
             <div className={styles.skuActions}>
               <strong>
-                {row.skuCode} · {row.name}
+                {rowLabel(row)} · {row.name}
               </strong>
-              {row.variant}
+              {!recolor && row.variant}
               {preview?.id === row.id && <Tag>样图</Tag>}
               <Tag color={row.status === "SUCCEEDED" ? "green" : row.error ? "red" : "blue"}>
                 {status[row.status]}
@@ -959,7 +963,7 @@ function Review({ detail, batch, ratio, copy }: { detail: ProjectDetail; batch: 
               </Tag>
               {redo && (
                 <Button size="small" disabled={unavailable || mutate.isPending} onClick={() => authorize(row)}>
-                  重做该 SKU
+                  {recolor ? "重做该颜色" : "重做该 SKU"}
                 </Button>
               )}
             </div>
@@ -990,7 +994,7 @@ function Review({ detail, batch, ratio, copy }: { detail: ProjectDetail; batch: 
                         setEditing({
                           row,
                           kind: "ASSET",
-                          label: row.skuCode + " · 原图 " + (i + 1),
+                          label: rowLabel(row) + " · 原图 " + (i + 1),
                           image: { id, url: assetPreviewUrl(asset) },
                         })
                       }
@@ -1043,6 +1047,13 @@ export function SkuBatchPanel({
     if (selected === "latest" && query.isSuccess) onSelect(batch?.id ?? "new");
   }, [selected, query.isSuccess, onSelect, batch?.id]);
   const source = batches.find((b) => "copy-" + b.id === selected);
+  const recolor = selected === "local" || (source ?? batch)?.composition === "RECOLOR";
+  function onBatch(updated: SkuBatch) {
+    client.setQueryData<SkuBatch[]>(key, (prev) => [updated, ...(prev ?? []).filter((b) => b.id !== updated.id)]);
+    void client.invalidateQueries({ queryKey: qk.skuBatchHistory });
+    if (updated.id !== selected) onSelect(updated.id);
+    else void client.invalidateQueries({ queryKey: qk.project(detail.id) });
+  }
   const pendingOutput = batch?.skus.some(
     (s) => s.status === "SUCCEEDED" && !detail.outputs.some((out) => out.jobId === s.jobId),
   );
@@ -1052,16 +1063,16 @@ export function SkuBatchPanel({
   return (
     <div className={styles.skuPanel}>
       <div className={styles.skuHeading}>
-        <h2>{selected === "local" ? "SKU统一场景与本体，裂变颜色" : "多 SKU 裂变场景"}</h2>
+        <h2>{recolor ? "SKU统一场景与本体，裂变颜色" : "多 SKU 裂变场景"}</h2>
         <Tag color="blue">
           当前比例 {ratio === "AUTO" ? "自动" : ratio}
           {ratio !== detail.imageAspectRatio ? " · 正在保存" : ""}
         </Tag>
         <div className={styles.skuActions}>
           <Button icon={<Clock3 size={15} />} onClick={() => void navigate("/sku-batches")}>所有批次</Button>
-          {selected !== "local" && <Button onClick={() => onSelect("local")}>SKU统一场景与本体，裂变颜色</Button>}
+          {selected !== "local" && <Button onClick={() => onSelect("local")}>{recolor ? "新建换色批次" : "SKU统一场景与本体，裂变颜色"}</Button>}
           <Button onClick={() => onSelect("new")} icon={<Plus size={15} />}>
-            {selected === "local" ? "新建多 SKU 裂变场景" : "新批次"}
+            {recolor ? "新建多 SKU 裂变场景" : "新批次"}
           </Button>
         </div>
       </div>
@@ -1073,21 +1084,17 @@ export function SkuBatchPanel({
       <div inert={ratio !== detail.imageAspectRatio}>
         {query.isPending ? (
           "正在读取批次…"
+        ) : recolor && (!batch || batch.status === "PRECHECKED" || batch.status === "DRAFT") ? (
+          <SkuColorEditor key={selected} detail={detail} initial={source ?? batch} copy={!!source} onBatch={onBatch} />
         ) : batch ? (
           <Review key={batch.id} detail={detail} batch={batch} ratio={ratio} copy={() => onSelect("copy-" + batch.id)} />
-        ) : source || selected === "local" || selected === "new" || selected === "latest" ? (
+        ) : source || selected === "new" || selected === "latest" ? (
           <Editor
             key={source?.id ?? selected}
-            local={
-              selected === "local" ||
-              Boolean(source && !source.sceneDescription && !source.sceneReferenceAssetIds.length)
-            }
+            local={Boolean(source && !source.sceneDescription && !source.sceneReferenceAssetIds.length)}
             detail={detail}
             initial={source}
-            onCreated={(created) => {
-              client.setQueryData<SkuBatch[]>(key, (prev) => [created, ...(prev ?? [])]);
-              onSelect(created.id);
-            }}
+            onCreated={onBatch}
           />
         ) : (
           "当前项目中没有此批次"

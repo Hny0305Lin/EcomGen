@@ -294,6 +294,32 @@ describe("多 SKU 裂变场景", () => {
     expect(repository.listSkuBatches(project.id)).toHaveLength(0);
   });
 
+  it("换色只接受同一组原图和不同目标色，全部提示词逐行确认前不会入队", async () => {
+    const { project, create, post, first, second } = await setup();
+    const skus = ["蓝色", "雾霾灰"].map((variant) => ({ name: "支架", variant, assetIds: [first.id] }));
+    const draft = { composition: "RECOLOR", originalColor: "白色", sceneReferenceAssetIds: [], skus };
+    for (const change of [
+      { originalColor: " " }, { sceneDescription: "改变背景" }, { previewSkuCode: "SKU-01" },
+      { skus: [skus[0], { ...skus[1], variant: " 蓝色 " }] },
+      { skus: [skus[0], { ...skus[1], assetIds: [second.id] }] },
+    ]) expect((await create({ ...draft, ...change })).statusCode).toBe(400);
+    const { batch } = (await create(draft)).json();
+    expect(batch.preflight.originalColor).toBe("白色");
+    const path = "sku-batches/" + batch.id + "/confirm";
+    const direct = { action: "DIRECT", authorizeCharges: true, imageCount: 2 };
+    const blue = { skuId: batch.skus[0].id, prompt: "把白色支架改成蓝色，保留底座。" };
+    const gray = { skuId: batch.skus[1].id, prompt: "雾霾灰支架" };
+    for (const colorPrompts of [undefined, [blue], [blue, blue], [blue, { ...gray, prompt: "  " }]])
+      expect((await post(path, { ...direct, colorPrompts })).statusCode).toBe(400);
+    expect(repository.listJobs(project.id)).toHaveLength(0);
+    const run = await post(path, { ...direct, colorPrompts: [gray, blue] });
+    expect(run.statusCode).toBe(202);
+    expect(repository.getStoryboardItem(blue.skuId)?.promptInstruction).toBe(blue.prompt);
+    expect(repository.getStoryboardItem(gray.skuId)?.promptInstruction).toBe(gray.prompt);
+    expect((await post(path, { ...direct, colorPrompts: [gray, { ...blue, prompt: "另一条指令" }] })).statusCode).toBe(409);
+    expect(repository.listJobs(project.id)).toHaveLength(2);
+  });
+
   it("全局历史可跨项目查看、删除单个批次，且运行批次不能删除", async () => {
     const first = await setup();
     const secondProject = seedProject("second project");

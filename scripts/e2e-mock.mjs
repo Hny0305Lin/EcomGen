@@ -112,9 +112,11 @@ try {
         response.end();
         return;
       }
-      if (requestText.includes("Write copy for this project.")) {
+      if (requestText.includes("Write copy for this project.") || requestText.includes("SKU_CLASSIFY")) {
         observed.copywritingPrompt = requestText;
-        const copy = { productName: "Green travel cup", coreSellingPoints: ["Everyday portable design"], suitableAudience: "Daily commuters", expectedScenarios: "Commuting and desk use" };
+        const copy = requestText.includes("SKU_CLASSIFY")
+          ? { rows: [{ rowIndex: 0, category: "PHONE", productType: "手机", originalColor: "蓝色", confidence: 0.98, summary: "蓝色机身" }] }
+          : { productName: "Green travel cup", coreSellingPoints: ["Everyday portable design"], suitableAudience: "Daily commuters", expectedScenarios: "Commuting and desk use" };
         response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
         response.write(`data: ${JSON.stringify({ id: "mock-copywriting", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: JSON.stringify(copy) }, finish_reason: null }] })}\n\n`);
         response.write(`data: ${JSON.stringify({ id: "mock-copywriting", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);

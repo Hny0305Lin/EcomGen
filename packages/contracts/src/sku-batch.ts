@@ -12,7 +12,7 @@ export const SkuBatchCategory = Type.Union([
   $id: "#/components/schemas/SkuBatchCategory",
 });
 export type SkuBatchCategory = Static<typeof SkuBatchCategory>;
-export const SkuBatchComposition = Type.Union([Type.Literal("PRESERVE_COMPOSITION"), Type.Literal("RECOMPOSE_SCENE")], {
+export const SkuBatchComposition = Type.Union([Type.Literal("PRESERVE_COMPOSITION"), Type.Literal("RECOMPOSE_SCENE"), Type.Literal("RECOLOR")], {
   $id: "#/components/schemas/SkuBatchComposition",
 });
 export type SkuBatchComposition = Static<typeof SkuBatchComposition>;
@@ -37,6 +37,7 @@ export const SkuBatchStatus = Type.Union(
 );
 export type SkuBatchStatus = Static<typeof SkuBatchStatus>;
 const uuid = Type.String({ format: "uuid" });
+const originalColor = Type.String({ minLength: 1, maxLength: 100, description: "换色批次主图中的商品原色，目标色由各行 variant 指定" });
 const nullableText = Type.Union([Type.String(), Type.Null()]);
 /** 来源随每次授权和成品保存，同一张历史图可以产生多轮裂变。 */
 export const SkuSource = Type.Object(
@@ -109,6 +110,7 @@ export const SkuBatch = Type.Object(
     imageResolution: schemaRef(ImageResolution),
     imageAspectRatio: schemaRef(ImageAspectRatio),
     preflight: Type.Object({
+      originalColor: Type.Optional(originalColor),
       modelId: nullableText,
       providerId: nullableText,
       imageApiKind: nullableText,
@@ -139,9 +141,10 @@ export const CreateSkuBatchInput = Type.Object(
   {
     category: schemaRef(SkuBatchCategory),
     composition: Type.Optional(schemaRef(SkuBatchComposition)),
+    originalColor: Type.Optional(originalColor),
     sceneDescription: Type.String({
       maxLength: 4000,
-      description: "仅局部编辑时可留空，常规场景生成与 sceneReferenceAssetIds 至少提供一种共同场景来源",
+      description: "换色与局部编辑时留空，常规场景生成与 sceneReferenceAssetIds 至少提供一种共同场景来源",
     }),
     sceneReferenceAssetIds: Type.Optional(
       Type.Array(Type.String({ format: "uuid" }), { maxItems: 6, uniqueItems: true }),
@@ -192,6 +195,10 @@ export const ConfirmSkuBatchInput = Type.Object(
       Type.Literal("TEMPLATE"),
     ]),
     templateOutputId: Type.Optional(uuid),
+    colorPrompts: Type.Optional(Type.Array(
+      Type.Object({ skuId: uuid, prompt: Type.String({ minLength: 1, maxLength: 4000 }) }, { additionalProperties: false }),
+      { minItems: 1, maxItems: 100, description: "换色批次首次授权时，按行 ID 提交逐色确认的完整提示词" },
+    )),
     requestId: Type.Optional(uuid),
     segmentationModelId: Type.Optional(Type.String()),
     expectedAspectRatio: Type.Optional(schemaRef(ImageAspectRatio)),

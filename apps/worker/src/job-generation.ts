@@ -112,7 +112,9 @@ export async function executeGeneration(ctx: WorkerContext, job: JobRecord, sign
   const shotPrompt = dressFormShot
     ? [dressFormShotNotes(prompt), dressFormGenerationDirection(dressFormShot, project.promptLanguage, colorMatchProp)].join("\n\n")
     : prompt;
-  const standardPrompt = withGenerationAssetRoles(shotPrompt, generationInputs, skuScene ? undefined : assignImageHandles(projectAssets), !skuScene && isSeedream55Model(model.id));
+  // 换色已逐张确认完整提示词，通用商品图角色说明中的保留原色要求会抵消换色指令。
+  const recolor = skuBatch?.composition === "RECOLOR" && !derivation;
+  const standardPrompt = recolor ? shotPrompt : withGenerationAssetRoles(shotPrompt, generationInputs, skuScene ? undefined : assignImageHandles(projectAssets), !skuScene && isSeedream55Model(model.id));
   const existingOutput = repository.getOutputByGenerationKey(generationKey);
   if (existingOutput) {
     repository.updateStoryboardItem(item.id, { status: "GENERATED" });
@@ -133,7 +135,7 @@ export async function executeGeneration(ctx: WorkerContext, job: JobRecord, sign
   const plan = skuBatch && sku && derivation ? await prepareSkuPlan(ctx,job,skuBatch,sku,derivation,originals,
     model.imageApiKind === "openai_images" && Boolean(imageEditCapabilitiesFor(model)?.supportsMaskEdit),signal) : undefined;
   const images=plan?.images ?? originals;
-  const compiledPrompt=(plan?.prompt ?? standardPrompt)+(skuScene && effectiveAspectRatio!=="AUTO" ? "\nOutput canvas aspect ratio: "+effectiveAspectRatio+". Preserve product proportions." : "");
+  const compiledPrompt=(plan?.prompt ?? standardPrompt)+(skuScene && !recolor && effectiveAspectRatio!=="AUTO" ? "\nOutput canvas aspect ratio: "+effectiveAspectRatio+". Preserve product proportions." : "");
   repository.updateStoryboardItem(item.id,{compiledPrompt});
   throwIfCancelled(job);
   const generator = imageGeneratorFor(provider, model);

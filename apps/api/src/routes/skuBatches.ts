@@ -72,9 +72,15 @@ function prepare(ctx: ApiContext, projectId: string, body: CreateSkuBatchInput) 
     conflict("左侧比例已变化，请刷新后重新预检");
   const sceneDescription = body.sceneDescription.trim();
   const references = body.sceneReferenceAssetIds ?? [];
+  const recolor = body.composition === "RECOLOR";
+  const originalColor = body.originalColor?.trim();
+  if (recolor) {
+    if (!originalColor || body.localOnly || body.previewSkuCode || references.length || sceneDescription)
+      invalid("请填写商品原色，换色批次仅使用原图并逐色生成");
+  } else if (body.originalColor !== undefined) invalid("仅换色批次可设置商品原色");
   if (body.localOnly && (body.previewSkuCode || references.length || sceneDescription))
     invalid("局部编辑批次请直接选择商品原图");
-  if (!body.localOnly && !sceneDescription && !references.length) invalid("请填写共同场景或选择参考图");
+  if (!recolor && !body.localOnly && !sceneDescription && !references.length) invalid("请填写共同场景或选择参考图");
   const resolved = resolveSkuCodes(body.skus);
   const codes = new Set<string>();
   const rows = body.skus.map((row, index) => {
@@ -84,9 +90,21 @@ function prepare(ctx: ApiContext, projectId: string, body: CreateSkuBatchInput) 
     codes.add(skuCode);
     return { ...row, skuCode, name: row.name.trim(), variant: row.variant?.trim() || null };
   });
+  if (recolor) {
+    const first = rows[0]!;
+    const colors = new Set<string>();
+    for (const row of rows) {
+      if (row.name !== first.name || row.assetIds.join() !== first.assetIds.join())
+        invalid("每种颜色必须使用同一商品和相同顺序的原图");
+      const color = row.variant?.normalize("NFKC").toLowerCase();
+      if (!color || colors.has(color)) invalid("请选择不同的目标颜色，每色生成一张");
+      colors.add(color);
+    }
+  }
   const preview = body.previewSkuCode?.trim();
   if (preview !== undefined && !codes.has(preview)) invalid("请选择本批次中的样图 SKU");
   const preflight = inspect(ctx, projectId, rows, references);
+  if (originalColor) preflight.originalColor = originalColor;
   const warnings: string[] = [];
   const skus = rows.map((row) => {
     const count = body.localOnly ? 1 : row.assetIds.length + references.length;
@@ -189,6 +207,7 @@ function submit(
   action: ConfirmSkuBatchInput["action"] | "RETRY" | "LOCAL",
   expectedRatio?: SkuBatch["imageAspectRatio"],
   derivation?: SkuDerivation,
+  colorPrompts?: Map<string, string>,
 ) {
   const { repository } = ctx;
   const { source } = derivation ?? {};
@@ -257,14 +276,14 @@ function submit(
       "CONFIRMED",
       unbound.map((sku, sortOrder) => ({
         assetType: "sku-scene",
-        displayName: sku.skuCode + " · " + sku.name,
+        displayName: batch.composition === "RECOLOR" ? sku.name + " · " + sku.variant : sku.skuCode + " · " + sku.name,
         shotRole: "SCENE",
         templateVariant: batch.composition,
         candidateCount: 1,
         referencedAssets: references(sku),
         mode: "CREATIVE",
         status: "CONFIRMED",
-        promptInstruction: prompt(batch, sku),
+        promptInstruction: colorPrompts?.get(sku.id) ?? prompt(batch, sku),
         compiledPrompt: null,
         factClaims: [],
         riskFlags: [],
@@ -282,7 +301,7 @@ function submit(
       repository.updateStoryboardItem(sku.id, {
         imageAspectRatio,
         referencedAssets: references(sku),
-        ...(action === "RETRY" ? {} : { promptInstruction: prompt(batch, sku) }),
+        ...(action === "RETRY" || batch.composition === "RECOLOR" ? {} : { promptInstruction: prompt(batch, sku) }),
         compiledPrompt: null,
       });
     const input = {
@@ -290,6 +309,7 @@ function submit(
         ? { skuDerivation: derivation, ...(action !== "RETRY" ? { runId: derivation.source.runId } : {}) }
         : {}),
       generationBatchId: batch.id,
+      ...(colorPrompts ? { colorPromptHash: requestFingerprint({ prompt: colorPrompts.get(sku.id) }) } : {}),
       skuBatchId: batch.id,
       skuId: sku.id,
       action,
@@ -322,6 +342,16 @@ function submit(
 
 function confirm(ctx: ApiContext, batch: SkuBatch, body: ConfirmSkuBatchInput) {
   if (batch.status === "DRAFT") conflict("预检未通过，请修正后重新预检");
+  const recolor = batch.composition === "RECOLOR";
+  let colorPrompts: Map<string, string> | undefined;
+  if (recolor) {
+    if (body.action !== "DIRECT" || body.colorPrompts?.length !== batch.skus.length)
+      invalid("请逐色确认所有换色提示词");
+    colorPrompts = new Map(body.colorPrompts.map(({ skuId, prompt }) => [skuId, prompt.trim()]));
+    for (const row of batch.skus) {
+      if (!colorPrompts.get(row.id)) invalid("每种颜色需要一条对应的非空提示词");
+    }
+  } else if (body.colorPrompts) invalid("仅换色批次可提交逐色提示词");
   if (body.action === "TEMPLATE") {
     if (!body.templateOutputId || !body.requestId || !body.expectedAspectRatio) invalid("请选择模板版本并确认比例");
     const ref = sourceOutput(ctx, batch, body.templateOutputId);
@@ -332,7 +362,7 @@ function confirm(ctx: ApiContext, batch: SkuBatch, body: ConfirmSkuBatchInput) {
       segmentation: segmentation(ctx, batch, body.segmentationModelId),
     });
   }
-  if (!batch.sceneDescription && !batch.sceneReferenceAssetIds.length) conflict("请从商品图或历史版本开始编辑");
+  if (!recolor && !batch.sceneDescription && !batch.sceneReferenceAssetIds.length) conflict("请从商品图或历史版本开始编辑");
   const preview = batch.skus.find((sku) => sku.id === batch.previewSkuId);
   if (body.action === "DIRECT" ? !!preview : !preview) conflict("请按预检时选择的方式授权");
   if (
@@ -348,15 +378,21 @@ function confirm(ctx: ApiContext, batch: SkuBatch, body: ConfirmSkuBatchInput) {
         ? [preview!]
         : batch.skus.filter((row) => row.id !== batch.previewSkuId);
   // 已经单独编辑过的行不再参加首次整批出图，保留独立授权和历史版本。
-  const rows = candidates.filter((row) => !row.source);
+  const rows = recolor ? candidates : candidates.filter((row) => !row.source);
   if (body.imageCount !== rows.length) conflict("授权张数与预检不符");
   if (rows.every((row) => row.jobId)) {
     const previous = ctx.repository.listJobsByIds(rows.map((row) => row.jobId!));
     if (previous.size !== rows.length) conflict("原任务缺失，禁止重复提交");
+    if (colorPrompts) {
+      for (const row of rows) {
+        if (previous.get(row.jobId!)?.input.colorPromptHash !== requestFingerprint({ prompt: colorPrompts.get(row.id) }))
+          conflict("该换色批次已提交，请刷新查看结果或复制修改后重新预检");
+      }
+    }
     return { created: false, jobs: rows.map((row) => previous.get(row.jobId!)!) };
   }
   if (!rows.every((row) => row.status === "READY" && !row.jobId)) conflict("请按行重做已提交的商品");
-  return submit(ctx, batch, rows, body.action, body.expectedAspectRatio);
+  return submit(ctx, batch, rows, body.action, body.expectedAspectRatio, undefined, colorPrompts);
 }
 
 function retry(
@@ -442,6 +478,7 @@ export function registerSkuBatchRoutes(app: FastifyInstance, ctx: ApiContext): v
       const source = batch.skus.find((s) => s.id === body.sourceSkuId);
       const target = batch.skus.find((s) => s.id === skuId);
       if (!source || !target) invalid("请选择本批次商品");
+      if (batch.composition === "RECOLOR" && !target.jobId) conflict("请先确认换色提示词并生成，再进行局部编辑");
       const asset = batch.preflight.assets.find((a) => a.id === body.sourceId && source.assetIds.includes(a.id));
       const ref =
         body.sourceKind === "OUTPUT"

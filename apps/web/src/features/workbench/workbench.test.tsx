@@ -31,6 +31,72 @@ function renderWorkbench(view = "setup") {
 }
 
 describe("工作台 · 配置", () => {
+  it("换色识别主图与原色，多选和自定义颜色去重，预检只在确认后发送逐色修改的提示词", async () => {
+    const user = userEvent.setup();
+    let submitted: unknown;
+    let precheck: unknown;
+    const batch = {
+      id: "recolor-batch", projectId: PROJECT_ID, category: "GENERAL", composition: "RECOLOR", status: "PRECHECKED",
+      sceneDescription: "", sceneReferenceAssetIds: [], imageResolution: "1K", imageAspectRatio: "AUTO", estimatedCost: { imageCount: 3 },
+      preflight: { originalColor: "白色", modelId: PROJECT_FIXTURE.imageModelId, providerId: PROVIDER_ID, limit: 3, assets: [{ ...ASSET_FIXTURE, name: "商品.png" }] },
+      skus: ["暖色", "蓝色", "雾霾灰"].map((variant, i) => ({ id: "color-" + i, variant, name: "桌面支架", status: "READY", assetIds: [ASSET_ID], jobId: null })),
+    };
+    server.use(
+      http.post(BASE + "/projects/:id/assets", () => HttpResponse.json(ASSET_FIXTURE)),
+      http.post(BASE + "/projects/:id/copywriting-jobs", async ({ request }) => {
+        expect(await request.json()).toMatchObject({ target: "SKU_CLASSIFY", skuImages: [{ rowIndex: 0, assetIds: [ASSET_ID] }] });
+        return HttpResponse.json(COPYWRITING_JOB_FIXTURE);
+      }),
+      http.get(BASE + "/jobs/:jobId", () => HttpResponse.json({ ...COPYWRITING_JOB_FIXTURE, status: "SUCCEEDED" })),
+      http.get(BASE + "/copywriting-jobs/:jobId/result", () => HttpResponse.json({
+        target: "SKU_CLASSIFY", content: JSON.stringify({ rows: [{ rowIndex: 0, productType: "桌面支架", category: "GENERAL", originalColor: "白色" }] }),
+      })),
+      http.post(BASE + "/projects/:id/sku-batches", async ({ request }) => {
+        precheck = await request.json();
+        return HttpResponse.json({ batch, warnings: [] });
+      }),
+      http.get(BASE + "/projects/:id/sku-batches", () => HttpResponse.json({ items: precheck ? [batch] : [] })),
+      http.post(BASE + "/sku-batches/:id/confirm", async ({ request }) => {
+        submitted = await request.json();
+        return HttpResponse.json({ batch: { ...batch, status: "QUEUED" }, jobs: [] });
+      }),
+    );
+    renderWorkbench("setup&sku=local");
+    const recognize = await screen.findByRole("button", { name: "AI 识别并填写" });
+    expect(recognize).toBeDisabled();
+    expect(screen.queryByLabelText("类目预设")).toBeNull();
+    expect(screen.queryByLabelText(/SKU 编号/)).toBeNull();
+    await user.upload(screen.getByLabelText("上传商品图"), new File(["sample"], "sample.png", { type: "image/png" }));
+    await waitFor(() => expect(recognize).toBeEnabled());
+    await user.click(recognize);
+    await waitFor(() => expect(screen.getByLabelText("商品名称")).toHaveValue("桌面支架"));
+    expect(screen.getByLabelText("商品原色")).toHaveValue("白色");
+    await user.click(screen.getByRole("button", { name: "暖色" }));
+    await user.click(screen.getByRole("button", { name: "蓝色" }));
+    await user.type(screen.getByLabelText("自定义颜色"), "蓝色、雾霾灰{Enter}");
+    expect(screen.getByRole("button", { name: "雾霾灰" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "预检素材与费用" }));
+    const editor = await screen.findByLabelText("蓝色提示词");
+    expect(precheck).toMatchObject({
+      category: "GENERAL", composition: "RECOLOR", originalColor: "白色",
+      skus: batch.skus.map(({ name, variant, assetIds }) => ({ name, variant, assetIds })),
+    });
+    expect((editor as HTMLTextAreaElement).value).toContain("「白色」改成「蓝色」");
+    fireEvent.change(editor, { target: { value: "只改成浅蓝色，保留底座" } });
+    await user.click(screen.getByRole("button", { name: "返回修改" }));
+    await user.click(screen.getByRole("button", { name: "预检素材与费用" }));
+    expect(await screen.findByLabelText("蓝色提示词")).toHaveValue("只改成浅蓝色，保留底座");
+    expect(submitted).toBeUndefined();
+    await user.click(await screen.findByRole("button", { name: "生成 3 张" }));
+    await waitFor(() => expect(submitted).toMatchObject({
+      action: "DIRECT", imageCount: 3, authorizeCharges: true, colorPrompts: [
+        { skuId: "color-0", prompt: expect.stringContaining("暖色") },
+        { skuId: "color-1", prompt: "只改成浅蓝色，保留底座" },
+        { skuId: "color-2", prompt: expect.stringContaining("雾霾灰") },
+      ],
+    }));
+  });
+
   it("SKU 批次支持 AI 一键填写空白 SKU 与共同场景", async () => {
     const user = userEvent.setup();
     server.use(

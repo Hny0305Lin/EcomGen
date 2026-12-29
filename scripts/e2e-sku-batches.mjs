@@ -12,7 +12,7 @@ export async function respondToSku(body, contentType, response) {
   const form = await new Response(body, { headers: { "content-type": contentType } }).formData();
   // FormData 编码将文本字段中的换行规范化为 CRLF。
   const prompt = form.get("prompt").replaceAll("\r\n", "\n");
-  const code = /SKU code: ([^.]+)/.exec(prompt)[1];
+  const code = prompt.includes("sku-fixture: recolor") ? "RECOLOR" : /SKU code: ([^.]+)/.exec(prompt)[1];
   const bytes = await Promise.all(form.getAll("image").map(async (image) => Buffer.from(await image.arrayBuffer())));
   calls.push({ code, prompt, hashes: bytes.map(hash), size: form.get("size"), mask: form.has("mask") });
   if (prompt.includes("Edit only the selected part")) {
@@ -351,6 +351,35 @@ export async function testSkuBatches({ base, providerId, requestJson, waitJob, f
       assert.equal(editedVersion.generationSnapshot.skuSource.outputId, anchor.id);
       assert.equal(editedVersion.generationSnapshot.skuId, mixed.skus[1].id);
       console.log("SKU mixed submissions, multiple targets and edit from version verified");
+      const classify = await api(path + "/copywriting-jobs", {
+        target: "SKU_CLASSIFY", regenerationKey: randomUUID(),
+        skuRows: [{ name: "", variant: "" }], skuImages: [{ rowIndex: 0, assetIds: [assets[0].id] }],
+      });
+      assert.equal((await waitJob(base, classify.id)).status, "SUCCEEDED");
+      const [identified] = JSON.parse((await api("/copywriting-jobs/" + classify.id + "/result")).content).rows;
+      assert.equal(identified.originalColor, "蓝色");
+      const { batch: colors } = await api(path + "/sku-batches", {
+        category: identified.category, composition: "RECOLOR", originalColor: identified.originalColor, sceneDescription: "",
+        skus: ["白色", "雾霾蓝"].map((variant) => ({ name: identified.productType, variant, assetIds: [assets[0].id] })),
+      });
+      assert.equal(colors.estimatedCost.imageCount, 2);
+      assert.equal(calls.filter((c) => c.code === "RECOLOR").length, 0);
+      const colorPrompts = colors.skus.map((row) => ({ skuId: row.id, prompt: "sku-fixture: recolor\n只将机身改为" + row.variant + "，保留镜头原色。" }));
+      const confirmColors = () => api("/sku-batches/" + colors.id + "/confirm", {
+        action: "DIRECT", imageCount: 2, authorizeCharges: true, colorPrompts: [...colorPrompts].reverse(),
+      });
+      const colorRun = await confirmColors();
+      assert.deepEqual((await confirmColors()).jobs.map((j) => j.id), colorRun.jobs.map((j) => j.id));
+      for (const job of colorRun.jobs) assert.equal((await waitJob(base, job.id)).status, "SUCCEEDED");
+      const results = (await api(path)).outputs.filter((out) => out.generationSnapshot.skuBatchId === colors.id);
+      assert.equal(results.length, 2);
+      const sent = calls.filter((c) => c.code === "RECOLOR");
+      assert.equal(sent.length, 2);
+      for (const { skuId, prompt } of colorPrompts) {
+        assert.equal(results.find((out) => out.generationSnapshot.skuId === skuId).generationSnapshot.compiledPrompt, prompt);
+        assert.deepEqual(sent.find((call) => call.prompt === prompt).hashes, [hash(sources[0])]);
+      }
+      console.log("SKU recolor verified: original color, two edited prompts, same source, no duplicate requests");
       const uncertain = await api(path + "/sku-batches", {
         category,
         sceneDescription: "sku-fixture: timeout",

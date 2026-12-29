@@ -53,7 +53,7 @@ export async function writeCopywriting(input: CopywritingInput): Promise<Copywri
   const schema = input.target === "PRODUCT_DESCRIPTION"
     ? '{"productName":string,"coreSellingPoints":string[],"suitableAudience":string,"expectedScenarios":string}'
     : input.target === "SKU_BATCH" ? '{"rows":[{"name":string,"variant":string}],"sceneDescription":string}'
-      : input.target === "SKU_CLASSIFY" ? '{"rows":[{"rowIndex":number,"category":"GENERAL"|"PHONE"|"APPAREL"|"COMPUTER"|"PET","productType":string,"confidence":number,"summary":string}]}'
+      : input.target === "SKU_CLASSIFY" ? '{"rows":[{"rowIndex":number,"category":"GENERAL"|"PHONE"|"APPAREL"|"COMPUTER"|"PET","productType":string,"originalColor":string,"confidence":number,"summary":string}]}'
       : input.target === "XIAOHONGSHU" ? '{"title":string,"body":string,"tags":string[]}' : '{"content":string}';
   const payload = {
     target: input.target,
@@ -74,7 +74,12 @@ export async function writeCopywriting(input: CopywritingInput): Promise<Copywri
   const task = input.target === "XIAOHONGSHU"
     ? "Write original Chinese Xiaohongshu editorial copy using only verified SKU facts. Avoid body-shape claims, invented reviews, copied phrases, identities and brands. Return a 4-20 character editable title, practical 20-900 character body and 3-8 relevant editable hashtags. Mention AI illustration for synthetic models. Never describe reference clothing as the SKU."
     : input.target === "SKU_CLASSIFY"
-      ? "Classify the product shown in each SKU row's PRODUCT TRUTH images. The skuImages mapping gives rowIndex and image handles, which exactly identify each row's pictures. Classify each row independently. Use PHONE for phones and phone accessories, APPAREL for clothing, COMPUTER for computers and office equipment including keyboards and mice, PET for pet supplies, and GENERAL for all other products. Describe only visible evidence, do not infer unseen specifications. Return one result for every mapped row, preserving rowIndex. Give confidence from 0 to 1 and a concise visible-evidence summary."
+      ? [
+          "Classify each SKU row independently using only its mapped skuImages. The first handle is the main view. Other views only clarify details. Ignore conflicting project descriptions, filenames, backgrounds, props and text in the images.",
+          "Use PHONE for phones and phone accessories, APPAREL for clothing, COMPUTER for computers and office equipment including keyboards and mice, PET for pet supplies, and GENERAL for all other products.",
+          "Write productType as a short product name without a color, and originalColor as the product's visible main color in the first image. For illuminated lights identify the emitted light color instead of the wire or housing. For multicolor items describe the visible color distribution briefly. If the color cannot be determined, return an empty string. Use Simplified Chinese for these fields and summary.",
+          "Describe only visible evidence, do not infer unseen specifications. Return one result for every mapped row, preserving rowIndex. Give confidence from 0 to 1 and a concise visible-evidence summary.",
+        ].join(" ")
       : input.target === "SKU_BATCH"
       ? "Fill the current multi-SKU form. Return exactly the same number of rows and keep their order. For each row, provide a concise product name and a visible variant such as color, style or size when supported by the supplied product evidence. Leave variant empty when no visible distinction is supported. Also write a concise shared scene description covering background, lighting, props, placement, camera and exclusions. Adapt the scene to the current SKU category and composition mode. Never invent product specifications."
     : input.target === "PLANNING_INSTRUCTION"
@@ -122,7 +127,13 @@ export function validateCopywriting(target: CopywritingTarget, value: unknown): 
       if (typeof item.category !== "string" || !allowed.has(item.category)) throw new Error("Copywriting model returned an invalid SKU category");
       if (typeof item.confidence !== "number" || item.confidence < 0 || item.confidence > 1) throw new Error("Copywriting model returned an invalid classification confidence");
       indices.add(item.rowIndex as number);
-      return { rowIndex: item.rowIndex, category: item.category, productType: requiredText(item.productType, "productType", "Copywriting"), confidence: item.confidence, summary: checkedLength(requiredText(item.summary, "summary", "Copywriting"), 500) };
+      if (typeof item.originalColor !== "string") throw new Error("Copywriting model returned an invalid originalColor");
+      return {
+        rowIndex: item.rowIndex, category: item.category,
+        productType: checkedLength(requiredText(item.productType, "productType", "Copywriting"), 160),
+        originalColor: checkedLength(item.originalColor.trim(), 100),
+        confidence: item.confidence, summary: checkedLength(requiredText(item.summary, "summary", "Copywriting"), 500),
+      };
     });
     return { target, content: JSON.stringify({ rows }) };
   }

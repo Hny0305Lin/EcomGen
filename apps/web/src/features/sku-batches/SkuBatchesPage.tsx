@@ -54,7 +54,9 @@ export function SkuBatchesPage() {
       render: (_, batch) => (
         <button type="button" className={styles.batchLink} onClick={() => openBatch(batch)}>
           <strong>{batch.skus[0]?.name || "未命名商品"}</strong>
-          <span>{batch.skus[0]?.skuCode || ""}{batch.skus.length > 1 ? ` 等 ${batch.skus.length} 款` : ""}</span>
+          <span>{batch.composition === "RECOLOR"
+            ? "换色 · " + batch.preflight.originalColor + " → " + batch.skus.map((row) => row.variant).join("、")
+            : (batch.skus[0]?.skuCode || "") + (batch.skus.length > 1 ? " 等 " + batch.skus.length + " 款" : "")}</span>
         </button>
       ),
     },
@@ -101,10 +103,10 @@ export function SkuBatchesPage() {
     });
   }
 
-  function startBatch() {
+  function startBatch(recolor = false) {
     if (!projectId) return;
     setNewOpen(false);
-    void navigate(`/sku-batches/new?projectId=${encodeURIComponent(projectId)}`);
+    void navigate("/sku-batches/new?projectId=" + encodeURIComponent(projectId) + (recolor ? "&mode=local" : ""));
   }
 
   return (
@@ -157,9 +159,10 @@ export function SkuBatchesPage() {
         title="新建 SKU 批次"
         open={newOpen}
         onCancel={() => setNewOpen(false)}
-        onOk={startBatch}
-        okText="进入批次编辑"
-        okButtonProps={{ disabled: !projectId }}
+        footer={[
+          <Button key="scene" disabled={!projectId} onClick={() => startBatch()}>多 SKU 裂变场景</Button>,
+          <Button key="color" type="primary" disabled={!projectId} onClick={() => startBatch(true)}>统一场景与本体，裂变颜色</Button>,
+        ]}
         destroyOnHidden
       >
         <p className={styles.modalHint}>选择项目作为本批次的模型与输出归属。</p>

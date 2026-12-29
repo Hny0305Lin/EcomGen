@@ -1948,6 +1948,8 @@ export interface components {
             imageResolution: components["schemas"]["ImageResolution"];
             imageAspectRatio: components["schemas"]["ImageAspectRatio"];
             preflight: {
+                /** @description 换色批次主图中的商品原色，目标色由各行 variant 指定 */
+                originalColor?: string;
                 modelId: string | null;
                 providerId: string | null;
                 imageApiKind: string | null;
@@ -1999,13 +2001,15 @@ export interface components {
         /** @enum {string} */
         SkuBatchCategory: "GENERAL" | "PHONE" | "APPAREL" | "COMPUTER" | "PET";
         /** @enum {string} */
-        SkuBatchComposition: "PRESERVE_COMPOSITION" | "RECOMPOSE_SCENE";
+        SkuBatchComposition: "PRESERVE_COMPOSITION" | "RECOMPOSE_SCENE" | "RECOLOR";
         /** @enum {string} */
         SkuBatchStatus: "DRAFT" | "PRECHECKED" | "QUEUED" | "RUNNING" | "AWAITING_CONFIRMATION" | "PARTIAL" | "SUCCEEDED" | "FAILED";
         CreateSkuBatchInput: {
             category: components["schemas"]["SkuBatchCategory"];
             composition?: components["schemas"]["SkuBatchComposition"];
-            /** @description 仅局部编辑时可留空，常规场景生成与 sceneReferenceAssetIds 至少提供一种共同场景来源 */
+            /** @description 换色批次主图中的商品原色，目标色由各行 variant 指定 */
+            originalColor?: string;
+            /** @description 换色与局部编辑时留空，常规场景生成与 sceneReferenceAssetIds 至少提供一种共同场景来源 */
             sceneDescription: string;
             sceneReferenceAssetIds?: string[];
             localOnly?: boolean;
@@ -2025,6 +2029,12 @@ export interface components {
             action: "PREVIEW" | "DIRECT" | "REMAINING" | "TEMPLATE";
             /** Format: uuid */
             templateOutputId?: string;
+            /** @description 换色批次首次授权时，按行 ID 提交逐色确认的完整提示词 */
+            colorPrompts?: {
+                /** Format: uuid */
+                skuId: string;
+                prompt: string;
+            }[];
             /** Format: uuid */
             requestId?: string;
             segmentationModelId?: string;

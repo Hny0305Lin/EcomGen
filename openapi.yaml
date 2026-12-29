@@ -2785,6 +2785,11 @@ components:
             - limit
             - assets
           properties:
+            originalColor:
+              minLength: 1
+              maxLength: 100
+              description: 换色批次主图中的商品原色，目标色由各行 variant 指定
+              type: string
             modelId:
               anyOf:
                 - type: string
@@ -2945,6 +2950,7 @@ components:
       enum:
         - PRESERVE_COMPOSITION
         - RECOMPOSE_SCENE
+        - RECOLOR
     SkuBatchStatus:
       type: string
       enum:
@@ -2968,9 +2974,14 @@ components:
           $ref: "#/components/schemas/SkuBatchCategory"
         composition:
           $ref: "#/components/schemas/SkuBatchComposition"
+        originalColor:
+          minLength: 1
+          maxLength: 100
+          description: 换色批次主图中的商品原色，目标色由各行 variant 指定
+          type: string
         sceneDescription:
           maxLength: 4000
-          description: 仅局部编辑时可留空，常规场景生成与 sceneReferenceAssetIds 至少提供一种共同场景来源
+          description: 换色与局部编辑时留空，常规场景生成与 sceneReferenceAssetIds 至少提供一种共同场景来源
           type: string
         sceneReferenceAssetIds:
           maxItems: 6
@@ -3036,6 +3047,25 @@ components:
         templateOutputId:
           format: uuid
           type: string
+        colorPrompts:
+          minItems: 1
+          maxItems: 100
+          description: 换色批次首次授权时，按行 ID 提交逐色确认的完整提示词
+          type: array
+          items:
+            additionalProperties: false
+            type: object
+            required:
+              - skuId
+              - prompt
+            properties:
+              skuId:
+                format: uuid
+                type: string
+              prompt:
+                minLength: 1
+                maxLength: 4000
+                type: string
         requestId:
           format: uuid
           type: string
