@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch
 import { useSuiteSummaries } from "../../api/hooks/useSuites";
 import { loadSuiteShots, saveSuiteShots } from "../../lib/suiteSelection";
 
-import type { ProjectDetail, PromptLanguage, TargetMarket, UpdateProjectInput } from "../../api/adapters/projectDetail";
+import type { Job, ProjectDetail, PromptLanguage, TargetMarket, UpdateProjectInput } from "../../api/adapters/projectDetail";
 import { useApplyPlanningConfigSnapshot, usePlanningConfigSnapshots } from "../../api/hooks/usePlanningConfigSnapshots";
 import { useCreatePlanningJob } from "../../api/hooks/usePlanning";
 import { useCopywritingResult, useCreateCopywritingJob, type CopywritingTarget } from "../../api/hooks/useCopywriting";
@@ -22,7 +22,7 @@ import { loadImageTypes, saveImageTypes } from "../../lib/imageTypes";
 import { jobErrorText } from "../../lib/jobError";
 import { modelOptions } from "../../lib/modelOptions";
 import { randomUuid } from "../../lib/randomUuid";
-import { canResubmitPlan, isActiveJob, latestPlanJob } from "../../lib/planJob";
+import { isActiveJob } from "../../lib/planJob";
 import { PLATFORM_LABEL, RESOLUTION_LABEL } from "../../lib/roles";
 import { ASPECT_SELECT_OPTIONS, renderAspectOption } from "./aspectOptions";
 import { SuitePickerDialog } from "./SuitePickerDialog";
@@ -31,9 +31,6 @@ import { UserTemplateManager } from "./UserTemplateManager";
 import { DEFAULT_TARGET_IMAGE_COUNT, DRESS_FORM_RECIPE_ID, MARKET_GUIDANCE, MAX_TARGET_IMAGE_COUNT, MIN_DRESS_FORM_EXTENDED_LIMIT, MIN_DRESS_FORM_SHOTS, MIN_TARGET_IMAGE_COUNT, TARGET_MARKETS } from "@ecomgen/contracts";
 import { ECOMMERCE_SKILL_RECIPES, IMAGE_INFERENCE_RECIPE_ID, minimumRecipeShots } from "@ecomgen/ecom-skill";
 import styles from "./workbench.module.css";
-
-// 规划成功后自动出图的总开关。关闭后恢复生成分镜与手动确认生图的两步流程。
-export const AUTO_GENERATE_AFTER_PLAN = true;
 
 function toLines(value: string[] | null | undefined): string {
   return (value ?? []).join("\n");
@@ -139,13 +136,15 @@ export function SetupPanel({
   detail,
   selectedFixedShotIds,
   onFixedShotIdsChange,
-  onPlanCompleted,
+  planJob: job,
+  onPlanSubmitted,
 }: {
   detail: ProjectDetail;
   onRatioChange?: (value: ProjectDetail["imageAspectRatio"]) => void;
   selectedFixedShotIds?: string[];
   onFixedShotIdsChange?: Dispatch<SetStateAction<string[]>>;
-  onPlanCompleted?: (autoGenerate: boolean) => void;
+  planJob: Job | undefined;
+  onPlanSubmitted: (job: Job) => void;
 }) {
   const fixedShotIds = selectedFixedShotIds ?? [];
   const setFixedShotIds = onFixedShotIdsChange ?? (() => undefined);
@@ -209,8 +208,6 @@ export function SetupPanel({
   const [editingSuite, setEditingSuite] = useState<string>();
   const [instruction, setInstruction] = useState("");
   const [managerOpen, setManagerOpen] = useState(false);
-  const [activeJobId, setActiveJobId] = useState<string | undefined>(undefined);
-  const autoNavigateAfterPlan = useRef(false);
   const [activeCopywritingJob, setActiveCopywritingJob] = useState<{ id: string; target: CopywritingTarget } | undefined>(undefined);
   const effectiveLanguage = detail.copyLanguage ?? marketLanguage(detail.targetMarket);
   const [copyLanguage, setCopyLanguage] = useState(copyLanguageLabel(effectiveLanguage));
@@ -364,15 +361,11 @@ export function SetupPanel({
     }, savedCopyLanguage, { copyLanguage: next || null }, "保存文案语种失败");
   };
 
-  const seedJob = latestPlanJob(detail.jobs);
-  const liveJob = useJob(detail.id, activeJobId ?? seedJob?.id);
-  const job = liveJob.data ?? seedJob;
-  useEffect(() => {
-    if (!autoNavigateAfterPlan.current || !job || job.id !== activeJobId || job.status !== "SUCCEEDED") return;
-    autoNavigateAfterPlan.current = false;
-    onPlanCompleted?.(true);
-  }, [activeJobId, job, onPlanCompleted]);
   const planning = isActiveJob(job);
+  // 重试会原样重放任务输入，旧的自动出图任务只能按当前配置重新规划。
+  const canRetryPlan = job?.status === "FAILED" && job.retryable && !job.referenceSeries && !job.input?.autoGenerate
+    && selectionMode !== "SUITE" && !inferFromImages && !activeSelectedSkillRecipes.length
+    && !job.input?.autoInferenceCount && !job.input?.ecommerceSkillRecipeIds;
   const productCount = detail.assets.filter((asset) => asset.role === "PRODUCT_TRUTH" && asset.mimeType.startsWith("image/")).length;
   const referenceCount = detail.assets.filter((asset) => asset.role !== "PRODUCT_TRUTH" && asset.mimeType.startsWith("image/")).length;
   const pixelProtectionUnavailable = defaultMode === "PIXEL_PROTECTED" && productCount === 0;
@@ -500,7 +493,7 @@ export function SetupPanel({
     }
     try {
       const created = await createPlan.mutateAsync({
-        autoGenerate: AUTO_GENERATE_AFTER_PLAN,
+        autoGenerate: false,
         planningMode: aiMode ? "AI" : "MANUAL",
         requestedTypes: manualMode && selectedForProductType.length > 0
           ? selectedForProductType
@@ -515,15 +508,13 @@ export function SetupPanel({
         ...(aiMode && inferenceCount ? { autoInferenceCount: inferenceCount } : {}),
         imageResolution,
         imageAspectRatio,
-        regenerationKey: seedJob?.status === "SUCCEEDED" ? randomUuid() : undefined,
+        regenerationKey: job?.status === "SUCCEEDED" ? randomUuid() : undefined,
       });
       if (manualMode && (selectedForProductType.length > 0 || dressFormSelected)) {
         saveImageTypes(detail.id, selectedForProductType);
       }
       saveFixedShotIds(detail.id, fixedShotIds);
-      setActiveJobId(created.id);
-      if (AUTO_GENERATE_AFTER_PLAN) autoNavigateAfterPlan.current = true;
-      else onPlanCompleted?.(false);
+      onPlanSubmitted(created);
       if (created.reused) {
         notification.info({
           title: "已使用已有规划",
@@ -1037,14 +1028,20 @@ export function SetupPanel({
       {job?.status === "QUEUED" || job?.status === "RUNNING" ? (
         <p className={styles.jobStatus}>{job.status === "QUEUED" ? "排队中" : "规划中"}</p>
       ) : null}
-      {/* 重新选择配方或自动推理张数后，直接提交当前配置，避免重放旧任务。 */}
-      {selectionMode !== "SUITE" && !inferFromImages && !activeSelectedSkillRecipes.length && !job?.input?.autoInferenceCount && !job?.input?.ecommerceSkillRecipeIds && canResubmitPlan(job) && job?.status === "FAILED" ? (
-        <Button disabled={pixelProtectionUnavailable} loading={retryJob.isPending} onClick={() => job && void retryJob.mutateAsync(job.id).then((next) => setActiveJobId(next.id))}>
+      {canRetryPlan ? (
+        <Button
+          disabled={pixelProtectionUnavailable}
+          loading={retryJob.isPending}
+          onClick={() => retryJob.mutate(job.id, {
+            onSuccess: onPlanSubmitted,
+            onError: (error) => notification.error({ title: "重试规划失败", description: errorText(error) }),
+          })}
+        >
           重试规划
         </Button>
       ) : (
         <Button type="primary" disabled={planningUnavailable} loading={createPlan.isPending || planning} onClick={() => void submitPlan()}>
-          {AUTO_GENERATE_AFTER_PLAN ? "生成分镜并出图" : "生成分镜"}
+          生成分镜
         </Button>
       )}
 

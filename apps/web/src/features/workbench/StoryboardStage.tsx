@@ -41,9 +41,10 @@ export function StoryboardStage({
   const storyboard = board.data?.storyboard ?? detail.storyboard;
   const allItems = board.data?.items ?? detail.items;
   const latestVersion = storyboardVersion(allItems, storyboard?.version);
-  const [activeVersion, setActiveVersion] = useState<number | null>(latestVersion);
-  useEffect(() => { setActiveVersion((current) => current && allItems.some((item) => (item.storyboardVersion ?? latestVersion) === current) ? current : latestVersion); }, [allItems, latestVersion]);
-  const items = allItems.filter((item) => (item.storyboardVersion ?? latestVersion) === (activeVersion ?? latestVersion));
+  const versions = versionOptions(allItems);
+  const [historyVersion, setHistoryVersion] = useState<number | null>(null);
+  const activeVersion = historyVersion !== null && versions.includes(historyVersion) ? historyVersion : latestVersion;
+  const items = allItems.filter((item) => (item.storyboardVersion ?? latestVersion) === activeVersion);
   const outputsByItem = new Map<string, typeof detail.outputs[number]>();
   for (const output of detail.outputs) {
     if (output.editSessionId) continue;
@@ -53,7 +54,11 @@ export function StoryboardStage({
   const locked = storyboard?.status === "CONFIRMED";
   const [editingId, setEditingId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const editing = allItems.find((item) => item.id === editingId);
+  const editing = items.find((item) => item.id === editingId);
+  useEffect(() => {
+    setHistoryVersion(null);
+    setEditingId(null);
+  }, [latestVersion]);
   const expected = items.reduce((sum, item) => sum + item.candidateCount, 0);
   const selectedItems = items.filter((item) => selectedIds.includes(item.id));
   const selectedExpected = selectedItems.reduce((sum, item) => sum + item.candidateCount, 0);
@@ -119,7 +124,7 @@ export function StoryboardStage({
           <h2>固定分镜范围</h2>
           <span>常驻选项</span>
         </div>
-        <p className={styles.fixedShotRangeHint}>选择固定镜头后，点击左侧规划按钮将它加入本次规划，之后按当前自动出图开关处理。</p>
+        <p className={styles.fixedShotRangeHint}>选择固定镜头后，点击左侧「生成分镜」将它加入本次规划。点击分镜卡片可查看和修改，勾选后点击「确认并生成」出图。</p>
         <div className={styles.fixedShotRangeChoices} role="group" aria-label="固定分镜选项">
           {FIXED_STORYBOARD_SHOTS.map((shot) => (
             <button
@@ -136,17 +141,17 @@ export function StoryboardStage({
           ))}
         </div>
       </section>
-      {versionOptions(allItems).length > 1 ? (
+      {versions.length > 1 ? (
         <div className={styles.storyboardHistory} aria-label="分镜批次">
           <span>查看分镜批次</span>
-          <Select size="small" value={activeVersion ?? latestVersion} options={versionOptions(allItems).map((version) => ({ value: version, label: version === latestVersion ? `第 ${version} 批 · 最新` : `第 ${version} 批` }))} onChange={setActiveVersion} />
+          <Select size="small" value={activeVersion} options={versions.map((version) => ({ value: version, label: version === latestVersion ? `第 ${version} 批 · 最新` : `第 ${version} 批` }))} onChange={setHistoryVersion} />
         </div>
       ) : null}
 
       {items.length === 0 ? (
         <div className={styles.placeholder}>
           <h2>还没有分镜</h2>
-          <p>先在左侧完成配置并生成分镜。开启自动出图后，规划完成会直接生成本批图片。</p>
+          <p>在左侧完成配置并点击「生成分镜」。分镜生成后会显示在这里，等你确认后再出图。</p>
         </div>
       ) : (
         <div className={styles.boardWrap}>

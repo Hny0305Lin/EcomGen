@@ -125,7 +125,7 @@ it("重新打开已保存的反推任务时能查看和备份分镜，不再误�
   expect(screen.getByRole("button", { name: "下载模板备份" })).toBeEnabled();
 });
 
-it("从已保存的套图直接创建项目，带入当前套图全部分镜并按顺序提交生成", async () => {
+it("从已保存的套图直接创建项目，带入当前套图全部分镜并按顺序提交规划", async () => {
   const jobId = "job-from-suite";
   const sample = { ...suiteFixtures(3)[2]!, id: "custom-suite-lights" };
   suiteStore.push(sample);
@@ -160,9 +160,9 @@ it("从已保存的套图直接创建项目，带入当前套图全部分镜并�
   expect(await screen.findByText(sample.shots[1]!.displayName)).toBeVisible();
   expect(project).toMatchObject({ name: sample.name, defaultMode: "CREATIVE", imageModelId: expect.any(String) });
   expect(plan).toEqual({});
-  fireEvent.click(screen.getByRole("button", { name: "生成分镜并出图" }));
+  fireEvent.click(screen.getByRole("button", { name: "生成分镜" }));
   await waitFor(() => expect(plan).toMatchObject({
-    planningMode: "MANUAL", autoGenerate: true, requestedSuiteShots: sample.shots.map((shot) => sample.id + "::" + shot.shotId),
+    planningMode: "MANUAL", autoGenerate: false, requestedSuiteShots: sample.shots.map((shot) => sample.id + "::" + shot.shotId),
   }));
   expect(plan).not.toHaveProperty("requestedTypes");
 });

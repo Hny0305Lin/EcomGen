@@ -459,7 +459,7 @@ export function SuiteForgePage() {
       });
       saveSuiteShots(project.id, shots);
       void navigate(`/projects/${project.id}?view=setup`, { state: { fromSuite: true } });
-      notification.success({ title: `已选中 ${shots.length} 个套图分镜`, description: "上传商品图后，点击「生成分镜并出图」。" });
+      notification.success({ title: `已选中 ${shots.length} 个套图分镜`, description: "上传商品图后，点击「生成分镜」，再到分镜页确认出图。" });
     } catch (error) {
       notification.error({ title: "创建项目失败", description: errorText(error) });
     }
@@ -854,7 +854,7 @@ export function SuiteForgePage() {
                     无法读取套图库中的模板，可下载入库时的备份。
                     <Button size="small" type="link" onClick={() => void saved.refetch()}>重新加载</Button>
                   </p>
-                ) : <p className={styles.doneHint}>反推源图不会带入项目。上传商品图后，点击「生成分镜并出图」即可。</p>}
+                ) : <p className={styles.doneHint}>反推源图不会带入项目。上传商品图后，点击「生成分镜」，再到分镜页确认出图。</p>}
                 <div className={styles.doneActions}>
                   <Button
                     type="primary"

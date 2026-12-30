@@ -1,8 +1,9 @@
 import { Button, Result, Skeleton, Tooltip } from "antd";
 import { Aperture, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
+import { useJob } from "../../api/hooks/useJobs";
 import { useProjectEvents } from "../../api/hooks/useProjectEvents";
 import { useProject } from "../../api/hooks/useProjects";
 import { AppTopbar } from "../../components/AppTopbar";
@@ -11,9 +12,10 @@ import { completedViews, deriveView, parseView, type WorkbenchView } from "../..
 import { errorText } from "../../lib/errorText";
 import { loadFixedShotIds } from "../../lib/fixedShotSelection";
 import { loadSidebarCollapsed, saveSidebarCollapsed } from "../../lib/panelState";
+import { latestPlanJob } from "../../lib/planJob";
 import { ResultsWorkspace } from "./ResultsWorkspace";
 import { SocialStudio } from "./SocialStudio";
-import type { ProjectDetail } from "../../api/adapters/projectDetail";
+import type { Job, ProjectDetail } from "../../api/adapters/projectDetail";
 import { SkuBatchPanel } from "./SkuBatchPanel";
 import { AssetsStage } from "./AssetsStage";
 import { SetupPanel } from "./SetupPanel";
@@ -49,6 +51,11 @@ export function WorkbenchPage() {
     outputs: project.data.outputs.filter((output) => !output.generationSnapshot?.skuBatchId),
     jobs: project.data.jobs.filter((job) => !job.skuBatchId),
   }), [project.data]);
+  // 在工作台跟踪本次提交，收起配置面板后仍能收到完成状态。历史任务只用于显示进度。
+  const [submittedPlan, setSubmittedPlan] = useState<{ projectId: string; job: Job }>();
+  const pendingPlan = submittedPlan?.projectId === projectId ? submittedPlan?.job : undefined;
+  const trackedPlan = pendingPlan ?? (regular && latestPlanJob(regular.jobs));
+  const planJob = useJob(projectId ?? "", trackedPlan?.id).data ?? trackedPlan;
   const derived = regular ? deriveView(regular) : "setup";
   const view = parseView(searchParams.get("view") ?? searchParams.get("stage"), derived);
   const done = useMemo(
@@ -56,7 +63,7 @@ export function WorkbenchPage() {
     [regular],
   );
 
-  const setView = (next: WorkbenchView) => {
+  const setView = useCallback((next: WorkbenchView) => {
     if (!projectId) return;
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set("view", next);
@@ -69,7 +76,13 @@ export function WorkbenchPage() {
     nextParams.delete("autofill");
     nextParams.delete("case");
     void navigate(`/projects/${projectId}?${nextParams.toString()}`, { replace: true });
-  };
+  }, [navigate, projectId, searchParams]);
+
+  useEffect(() => {
+    if (!pendingPlan || planJob?.id !== pendingPlan.id || planJob.status !== "SUCCEEDED") return;
+    setSubmittedPlan(undefined);
+    setView("storyboard");
+  }, [pendingPlan, planJob, setView]);
 
   if (project.isPending) {
     return (
@@ -149,7 +162,15 @@ export function WorkbenchPage() {
               <span className={styles.railLabel}>配置面板</span>
             </div>
           ) : (
-            <SetupPanel key={detail.id} detail={detail} onRatioChange={setDisplayRatio} selectedFixedShotIds={selectedFixedShotIds} onFixedShotIdsChange={setSelectedFixedShotIds} onPlanCompleted={(autoGenerate) => { if (autoGenerate) setView("results"); else setView("storyboard"); }} />
+            <SetupPanel
+              key={detail.id}
+              detail={detail}
+              onRatioChange={setDisplayRatio}
+              selectedFixedShotIds={selectedFixedShotIds}
+              onFixedShotIdsChange={setSelectedFixedShotIds}
+              planJob={planJob}
+              onPlanSubmitted={(job) => setSubmittedPlan({ projectId: detail.id, job })}
+            />
           )}
         </aside>
         <main className={styles.preview}>

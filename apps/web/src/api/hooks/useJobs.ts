@@ -29,8 +29,8 @@ export function useJob(projectId: string, jobId: string | undefined) {
 
   useEffect(() => {
     if (job?.type !== "PLAN" || job.status !== "SUCCEEDED") return;
-    void queryClient.refetchQueries({ queryKey: qk.storyboard(projectId), type: "active" });
-    void queryClient.refetchQueries({ queryKey: qk.project(projectId), type: "active" });
+    // 项目键包含分镜子查询，尚未打开的分镜页也要在下次挂载时刷新旧批次。
+    void queryClient.invalidateQueries({ queryKey: qk.project(projectId) });
   }, [job, projectId, queryClient]);
 
   return query;

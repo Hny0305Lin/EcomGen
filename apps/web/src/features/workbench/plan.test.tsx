@@ -4,7 +4,18 @@ import { http, HttpResponse } from "msw";
 import { Route, Routes } from "react-router";
 import { describe, expect, it } from "vitest";
 
-import { PLAN_JOB_FIXTURE, PROJECT_ID, USER_TEMPLATE_FIXTURE, projectDetailPayload } from "../../test/msw/fixtures";
+import {
+  GENERATE_JOB_FIXTURE,
+  ITEM_ID,
+  PLAN_JOB_FIXTURE,
+  PROJECT_ID,
+  STORYBOARD_FIXTURE,
+  STORYBOARD_ITEM_B_FIXTURE,
+  STORYBOARD_ITEM_FIXTURE,
+  USER_TEMPLATE_FIXTURE,
+  projectDetailPayload,
+  storyboardPayload,
+} from "../../test/msw/fixtures";
 import { saveSuiteShots } from "../../lib/suiteSelection";
 import { BASE, userTemplateStore } from "../../test/msw/handlers";
 import { server } from "../../test/msw/server";
@@ -36,13 +47,76 @@ function usePlanningCapture() {
     http.get(`${BASE}/projects/:projectId`, () => HttpResponse.json(projectDetailPayload())),
     http.post(`${BASE}/projects/:projectId/planning-jobs`, async ({ request }) => {
       Object.assign(captured, await request.json());
-      return HttpResponse.json({ ...PLAN_JOB_FIXTURE, status: "QUEUED", progress: 8 });
+      return HttpResponse.json({ ...PLAN_JOB_FIXTURE, status: "QUEUED", progress: 8 }, { status: 202 });
     }),
   );
   return captured;
 }
 
 describe("工作台 · 规划", () => {
+  it("提交后等待规划成功再打开分镜，只有手动确认才为选中的分镜出图", async () => {
+    const captured = usePlanningCapture();
+    let finishPlan!: () => void;
+    const pending = new Promise<void>((resolve) => { finishPlan = resolve; });
+    const requests: unknown[] = [];
+    server.use(
+      http.get(BASE + "/jobs/:jobId", async () => {
+        await pending;
+        return HttpResponse.json({ ...PLAN_JOB_FIXTURE, status: "SUCCEEDED", progress: 100 });
+      }),
+      http.post(BASE + "/projects/:projectId/storyboard/confirm", async ({ request }) => {
+        requests.push(await request.json());
+        return HttpResponse.json({ ...STORYBOARD_FIXTURE, status: "CONFIRMED" });
+      }),
+      http.post(BASE + "/projects/:projectId/generation-jobs", async ({ request }) => {
+        requests.push(await request.json());
+        return HttpResponse.json({ jobs: [GENERATE_JOB_FIXTURE] }, { status: 202 });
+      }),
+    );
+
+    renderSetup();
+    fireEvent.click(await screen.findByRole("button", { name: "生成分镜" }));
+    await screen.findByText("排队中");
+    expect(captured).toMatchObject({ planningMode: "AI", autoGenerate: false });
+    expect(screen.getByRole("button", { name: "1 配置" })).toHaveAttribute("aria-current", "step");
+    fireEvent.click(screen.getByRole("button", { name: "收起配置面板" }));
+    finishPlan();
+
+    const shot = await screen.findByRole("checkbox", { name: "选择白底/纯色底产品主图" });
+    expect(screen.getByRole("button", { name: "2 分镜" })).toHaveAttribute("aria-current", "step");
+    const confirm = screen.getByRole("button", { name: "确认并生成" });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(shot);
+    expect(requests).toEqual([]);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.getByRole("button", { name: "3 结果" })).toHaveAttribute("aria-current", "step"));
+    expect(requests).toEqual([{ version: STORYBOARD_FIXTURE.version }, { storyboardItemIds: [ITEM_ID] }]);
+  });
+
+  it("在分镜页重新规划后显示最新批次，清空旧批次的勾选", async () => {
+    usePlanningCapture();
+    let completed = false;
+    const nextBoard = { ...STORYBOARD_FIXTURE, version: 2 };
+    const nextShot = { ...STORYBOARD_ITEM_B_FIXTURE, storyboardVersion: 2 };
+    server.use(
+      http.get(BASE + "/projects/:projectId/storyboard", () => HttpResponse.json(completed
+        ? storyboardPayload(nextBoard, [STORYBOARD_ITEM_FIXTURE, nextShot])
+        : storyboardPayload(STORYBOARD_FIXTURE, [STORYBOARD_ITEM_FIXTURE]))),
+      http.get(BASE + "/jobs/:jobId", () => {
+        completed = true;
+        return HttpResponse.json({ ...PLAN_JOB_FIXTURE, status: "SUCCEEDED", progress: 100 });
+      }),
+    );
+
+    renderStoryboard();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "选择白底/纯色底产品主图" }));
+    expect(screen.getByRole("button", { name: "确认并生成" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "生成分镜" }));
+    expect(await screen.findByRole("checkbox", { name: "选择场景化生活图" })).not.toBeChecked();
+    expect(screen.queryByRole("checkbox", { name: "选择白底/纯色底产品主图" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "确认并生成" })).toBeDisabled();
+  });
+
   it("切换出图分类时只显示对应的手动模板", async () => {
     const user = userEvent.setup();
 
@@ -294,7 +368,20 @@ describe("工作台 · 规划", () => {
     });
   });
 
-  it("上次规划失败后，按最新的套图选择提交生成，不重放旧任务", async () => {
+  it("旧的自动出图任务失败后重新规划，不能重试并自动出图", async () => {
+    const captured = usePlanningCapture();
+    const failed = { ...PLAN_JOB_FIXTURE, status: "FAILED", retryable: true, input: { autoGenerate: true } };
+    server.use(
+      http.get(BASE + "/projects/:projectId", () => HttpResponse.json(projectDetailPayload({ jobs: [failed] }))),
+      http.get(BASE + "/jobs/:jobId", () => HttpResponse.json(failed)),
+    );
+
+    renderSetup();
+    fireEvent.click(await screen.findByRole("button", { name: "生成分镜" }));
+    await waitFor(() => expect(captured.autoGenerate).toBe(false));
+  });
+
+  it("上次规划失败后，按最新的套图选择提交分镜，不重放旧任务", async () => {
     const captured = usePlanningCapture();
     const failed = { ...PLAN_JOB_FIXTURE, status: "FAILED", retryable: true, error: { message: "规划失败" } };
     server.use(
@@ -304,8 +391,8 @@ describe("工作台 · 规划", () => {
     const shots = ["custom-suite-new::shot-02"];
     saveSuiteShots(PROJECT_ID, shots);
     renderSetup();
-    fireEvent.click(await screen.findByRole("button", { name: "生成分镜并出图" }));
-    await waitFor(() => expect(captured).toMatchObject({ planningMode: "MANUAL", requestedSuiteShots: shots, autoGenerate: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "生成分镜" }));
+    await waitFor(() => expect(captured).toMatchObject({ planningMode: "MANUAL", requestedSuiteShots: shots, autoGenerate: false }));
   });
 
   it("像素保护且无产品图时给出失败提示", async () => {
