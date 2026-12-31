@@ -655,8 +655,14 @@ paths:
   /library-assets:
     get:
       operationId: listLibraryAssets
-      description: Global asset library view over uploads, generated results, layer slices and model portraits. Filters apply to source rows before content-hash deduplication, so when a matching row is not the newest row of its hash, that row becomes the representative item. `total` counts the filtered and deduplicated result and does not shrink as the cursor advances.
+      description: List visible library items. By default the newest matching source row represents each content hash. The total is independent of the cursor.
       parameters:
+        - name: includeDuplicates
+          in: query
+          description: Return each matching source separately for library management and duplicate review.
+          schema:
+            type: boolean
+            default: false
         - name: kind
           in: query
           required: false
@@ -729,11 +735,27 @@ paths:
             maximum: 100
       responses:
         "200":
-          description: Filtered asset library page; filtered source rows are deduplicated by content hash before sorting, paging and counting.
+          description: Filtered asset library page.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/LibraryAssetList"
+    patch:
+      operationId: updateLibraryAssets
+      description: Remove or restore selected entries atomically in the library only. Source records and files are preserved.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateLibraryAssetsInput"
+      responses:
+        "204":
+          description: Library updated.
+        "400":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /projects/{projectId}/assets/from-library:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -5289,7 +5311,7 @@ components:
             - type: "null"
         total:
           minimum: 0
-          description: Item count after applying filters to source rows and deduplicating by content hash; independent of the current page cursor.
+          description: Filtered item count across all pages, deduplicated by content hash unless includeDuplicates is true.
           type: integer
     LongImageExportConfig:
       type: object
@@ -7007,6 +7029,32 @@ components:
           type: array
           items:
             type: string
+    UpdateLibraryAssetsInput:
+      type: object
+      required:
+        - items
+        - removed
+      properties:
+        items:
+          minItems: 1
+          uniqueItems: true
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - hash
+            properties:
+              id:
+                minLength: 1
+                maxLength: 160
+                type: string
+              hash:
+                minLength: 1
+                maxLength: 128
+                type: string
+        removed:
+          type: boolean
     UploadAssetInput:
       type: object
       required:

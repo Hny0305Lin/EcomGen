@@ -1,5 +1,5 @@
 import { App, Button, DatePicker, Empty, Image, Input, Segmented, Select, Skeleton, Tag } from "antd";
-import { Check, Download, LibraryBig, RefreshCw, Search } from "lucide-react";
+import { Check, Download, LibraryBig, RefreshCw, ScanSearch, Search, Trash2, Undo2 } from "lucide-react";
 import { motion } from "motion/react";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RowsPhotoAlbum, type Photo } from "react-photo-album";
@@ -12,7 +12,7 @@ import {
   type LibraryItem,
   type LibraryKindFilter,
 } from "../../api/adapters/library";
-import { useCopyLibraryAssetToProject, useLibraryItems } from "../../api/hooks/useLibrary";
+import { useCopyLibraryAssetToProject, useLibraryItems, useUpdateLibraryAssets } from "../../api/hooks/useLibrary";
 import { useProjects } from "../../api/hooks/useProjects";
 import { useNavigate } from "react-router";
 import { AppTopbar } from "../../components/AppTopbar";
@@ -20,6 +20,7 @@ import { fadeUp, staggerContainer } from "../../design/motion";
 import { errorText } from "../../lib/errorText";
 import { dayRangeBounds, formatShortDate } from "../../lib/format";
 import { MODEL_IDENTITY_FILTERS, type ModelIdentityFilters, type ModelIdentityKey } from "../../lib/modelIdentityFilters";
+import { DuplicateImagesDialog } from "./DuplicateImagesDialog";
 import styles from "./LibraryPage.module.css";
 
 const { RangePicker } = DatePicker;
@@ -44,7 +45,7 @@ interface LibraryPhoto extends Photo {
 interface LibraryCardProps {
   item: LibraryItem;
   selected: boolean;
-  onToggle: (itemId: string) => void;
+  onToggle: (item: LibraryItem) => void;
 }
 
 // 卡片外壳与图片几何由 react-photo-album 的默认 wrapper 负责（自带行内宽度与
@@ -58,7 +59,7 @@ const LibraryPhotoExtras = memo(function LibraryPhotoExtras({ item, selected, on
         className={styles.check}
         aria-pressed={selected}
         aria-label={selected ? `取消选择 ${item.name}` : `选择 ${item.name}`}
-        onClick={() => onToggle(item.id)}
+        onClick={() => onToggle(item)}
       >
         <Check size={14} strokeWidth={2.5} />
       </button>
@@ -91,7 +92,9 @@ export function LibraryPage() {
   const [projectId, setProjectId] = useState<string | null>(null);
   const [dateRange, setDateRange] = useState<LibraryDateRange>(null);
   const [modelIdentity, setModelIdentity] = useState<ModelIdentityFilters>({});
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [checked, setChecked] = useState(new Map<string, string>());
+  const [scanOpen, setScanOpen] = useState(false);
+  const updateLibrary = useUpdateLibraryAssets();
   // 全库共用一个受控预览组：缩略图点击按序号打开，可在全尺寸大图间左右翻页。
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [targetProjectId, setTargetProjectId] = useState<string>();
@@ -107,11 +110,12 @@ export function LibraryPage() {
   const scope = libraryFilterScope(kind);
   const timeBounds = useMemo(() => dayRangeBounds(dateRange?.[0]?.valueOf(), dateRange?.[1]?.valueOf()), [dateRange]);
   const filters = useMemo(
-    () => ({ kind, q: query, projectId, createdFrom: timeBounds.createdFrom, createdTo: timeBounds.createdTo, modelIdentity }),
+    () => ({ kind, q: query, projectId, createdFrom: timeBounds.createdFrom, createdTo: timeBounds.createdTo, modelIdentity, includeDuplicates: true }),
     [kind, query, projectId, timeBounds, modelIdentity],
   );
   const library = useLibraryItems(filters);
   const items = useMemo(() => library.data?.pages.flatMap((page) => page.items) ?? [], [library.data]);
+  const selected = useMemo(() => items.filter((item) => checked.get(item.id) === item.hash), [items, checked]);
   // 总数取服务端首个分页的筛选后总数，不随已加载页增长，避免“40 张跳 100 张”。
   const total = library.data?.pages[0]?.total ?? 0;
   const projectItems = projects.data?.items ?? [];
@@ -132,7 +136,7 @@ export function LibraryPage() {
 
   // 筛选变化后旧的选中项可能已不在列表里，清空避免误加。
   useEffect(() => {
-    setSelected(new Set());
+    setChecked(new Map());
   }, [filters]);
 
   useEffect(() => {
@@ -140,7 +144,7 @@ export function LibraryPage() {
     if (!node) return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0]?.isIntersecting && library.hasNextPage && !library.isFetchingNextPage) {
+        if (entries[0]?.isIntersecting && library.hasNextPage && !library.isFetching) {
           void library.fetchNextPage();
         }
       },
@@ -148,16 +152,48 @@ export function LibraryPage() {
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [library.hasNextPage, library.isFetchingNextPage, library.fetchNextPage]);
+  }, [library.hasNextPage, library.isFetching, library.fetchNextPage]);
 
-  const toggle = useCallback((itemId: string) => {
-    setSelected((current) => {
-      const next = new Set(current);
-      if (next.has(itemId)) next.delete(itemId);
-      else next.add(itemId);
+  const toggle = useCallback(({ id, hash }: LibraryItem) => {
+    setChecked((current) => {
+      const next = new Map(current);
+      if (next.get(id) === hash) next.delete(id);
+      else next.set(id, hash);
       return next;
     });
   }, []);
+
+  const removeItems = async (targets: LibraryItem[]) => {
+    if (!targets.length || updateLibrary.isPending) return;
+    const batch = targets.map(({ id, hash }) => ({ id, hash }));
+    try {
+      await updateLibrary.mutateAsync({ items: batch, removed: true });
+    } catch (error) {
+      notification.error({ title: "删除失败", description: errorText(error) });
+      return;
+    }
+    setScanOpen(false);
+    setChecked((current) => {
+      const next = new Map(current);
+      for (const { id, hash } of batch) if (next.get(id) === hash) next.delete(id);
+      return next;
+    });
+    const key = `library-delete-${Date.now()}`;
+    const undo = async () => {
+      notification.destroy(key);
+      try {
+        await updateLibrary.mutateAsync({ items: batch, removed: false });
+        notification.success({ title: `已恢复 ${batch.length} 张图片` });
+      } catch (error) {
+        notification.error({ title: "撤销失败", description: errorText(error) });
+      }
+    };
+    notification.success({
+      key, duration: 10, title: `已从资产库删除 ${batch.length} 张图片`,
+      description: "来源项目和工坊中的原图已保留。",
+      actions: <Button size="small" icon={<Undo2 size={14} />} onClick={() => void undo()}>撤销删除</Button>,
+    });
+  };
 
   // 与当前类型无关的维度直接清空：保留取值只会让用户以为筛选仍然生效。
   const changeKind = (value: LibraryKindFilter) => {
@@ -186,14 +222,11 @@ export function LibraryPage() {
   };
 
   const addSelected = async () => {
-    if (!targetProjectId || selected.size === 0) return;
-    const byId = new Map(items.map((item) => [item.id, item]));
+    if (!targetProjectId || !selected.length) return;
     let succeeded = 0;
     let failed = 0;
     let firstError = "";
-    for (const itemId of selected) {
-      const item = byId.get(itemId);
-      if (!item) continue;
+    for (const item of selected) {
       // 花型与规格包是全局领域资产，不是项目素材；加入项目只对项目域四类成立。
       if (item.kind === "PATTERN" || item.kind === "PRINT_PACK") {
         failed += 1;
@@ -203,7 +236,7 @@ export function LibraryPage() {
       try {
         await copy.mutateAsync({
           projectId: targetProjectId,
-          itemId,
+          itemId: item.id,
           kind: item.kind === "GENERATED" || item.kind === "LAYER" || item.kind === "MODEL" ? "REFERENCE" : item.kind,
         });
         succeeded += 1;
@@ -215,7 +248,7 @@ export function LibraryPage() {
     const targetName = projectItems.find((project) => project.id === targetProjectId)?.name ?? "项目";
     if (succeeded > 0) {
       notification.success({ title: `已添加 ${succeeded} 张到「${targetName}」` });
-      setSelected(new Set());
+      setChecked(new Map());
     }
     if (failed > 0) {
       notification.error({ title: `${failed} 张添加失败`, description: firstError });
@@ -253,13 +286,20 @@ export function LibraryPage() {
                   : `共 ${total} 张 · 覆盖上传素材、生成结果、模特与花型产物`}
             </p>
           </div>
-          <Button
-            icon={<RefreshCw size={15} strokeWidth={1.75} />}
-            onClick={() => void library.refetch()}
-            loading={library.isRefetching}
-          >
-            刷新
-          </Button>
+          <div className={styles.headActions}>
+            <Button icon={<ScanSearch size={16} />} onClick={() => setScanOpen(true)}
+              disabled={updateLibrary.isPending || copy.isPending || query !== search}>
+              识别重复图片并删除
+            </Button>
+            <Button danger icon={<Trash2 size={15} />} disabled={!selected.length || copy.isPending || updateLibrary.isPending}
+              title="仅从资产库删除，保留来源原图" onClick={() => void removeItems(selected)}>
+              删除{selected.length ? `（${selected.length}）` : ""}
+            </Button>
+            <Button icon={<RefreshCw size={15} strokeWidth={1.75} />} onClick={() => void library.refetch()}
+              disabled={updateLibrary.isPending} loading={library.isRefetching}>
+              刷新
+            </Button>
+          </div>
         </motion.div>
 
         <motion.div className={styles.toolbar} variants={fadeUp}>
@@ -378,7 +418,7 @@ export function LibraryPage() {
                 container: { "aria-label": "资产库" },
                 // className 与库的默认 wrapper 类合并；选中态走 class，便于驱动描边与覆盖层常显
                 wrapper: ({ photo }) => ({
-                  className: selected.has(photo.item.id) ? `${styles.photoCard} ${styles.photoSelected}` : styles.photoCard,
+                  className: checked.get(photo.item.id) === photo.item.hash ? `${styles.photoCard} ${styles.photoSelected}` : styles.photoCard,
                 }),
               }}
               render={{
@@ -391,7 +431,7 @@ export function LibraryPage() {
                   />
                 ),
                 extras: (_, { photo }) => (
-                  <LibraryPhotoExtras item={photo.item} selected={selected.has(photo.item.id)} onToggle={toggle} />
+                  <LibraryPhotoExtras item={photo.item} selected={checked.get(photo.item.id) === photo.item.hash} onToggle={toggle} />
                 ),
               }}
             />
@@ -413,9 +453,12 @@ export function LibraryPage() {
         }}
       />
 
-      {selected.size > 0 ? (
+      {scanOpen && <DuplicateImagesDialog filters={filters} busy={updateLibrary.isPending}
+        onClose={() => setScanOpen(false)} onDelete={(targets) => void removeItems(targets)} />}
+
+      {selected.length > 0 ? (
         <div className={styles.actionBar}>
-          <span className={styles.actionCount}>已选 {selected.size} 张</span>
+          <span className={styles.actionCount}>已选 {selected.length} 张</span>
           <Select
             className={styles.actionSelect}
             placeholder="选择目标项目"
@@ -425,10 +468,10 @@ export function LibraryPage() {
             loading={projects.isPending}
             popupMatchSelectWidth={false}
           />
-          <Button type="primary" loading={copy.isPending} disabled={!targetProjectId} onClick={() => void addSelected()}>
+          <Button type="primary" loading={copy.isPending} disabled={!targetProjectId || updateLibrary.isPending} onClick={() => void addSelected()}>
             添加到项目
           </Button>
-          <Button type="text" onClick={() => setSelected(new Set())}>
+          <Button type="text" onClick={() => setChecked(new Map())}>
             清空
           </Button>
         </div>

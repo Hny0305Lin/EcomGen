@@ -3,6 +3,7 @@ import type {
   LibraryItemKind,
   LibraryItemSource,
   ModelSpec,
+  UpdateLibraryAssetsInput,
 } from "@ecomgen/contracts";
 import type { SqliteDatabase } from "../database.js";
 import type { AssetRecord } from "./assetRepository.js";
@@ -12,7 +13,7 @@ import { type Row } from "./internal.js";
 import type { OutputRecord } from "./outputRepository.js";
 import type { PatternRecord, PrintPackRecord } from "./patternRepository.js";
 
-/** 资产库视图行：由 assets、outputs、model_portraits 与 layer_exports 合并派生，不落库。 */
+/** 资产库视图行，按来源派生，不复制文件。 */
 export interface LibraryItemRecord {
   id: string;
   source: LibraryItemSource;
@@ -39,6 +40,8 @@ export interface LibraryModelSpecFilter {
 }
 
 export interface LibraryItemQuery {
+  /** 管理页保留每个来源，项目素材选择器默认按内容去重。 */
+  includeDuplicates?: boolean;
   kind?: LibraryItemKind | null;
   q?: string | null;
   /** 只看该项目的来源行；模特定妆照没有项目归属，因此不会命中。 */
@@ -55,7 +58,7 @@ export interface LibraryItemQuery {
 export interface LibraryItemPage {
   items: LibraryItemRecord[];
   nextCursor: string | null;
-  /** 当前筛选条件过滤来源行、再按 hash 去重后的完整数量，与游标位置无关，供前端显示稳定总数。 */
+  /** 当前筛选条件与去重模式下的完整数量，与游标位置无关。 */
   total: number;
 }
 
@@ -98,28 +101,14 @@ function decodeLibraryCursor(cursor: string | null): { createdAt: string; id: st
   return { createdAt: decoded.slice(0, separator), id: decoded.slice(separator + 1) };
 }
 
-/** 资产库：横跨 assets/outputs/model_portraits/layer_exports/patterns/print_packs 的只读投影，独立于任何单一聚合。 */
+const isRemoved = "EXISTS (SELECT 1 FROM library_removals r WHERE r.item_id = library.id AND r.hash = library.hash)";
+
+/** 资产库只管理来源的可见性，文件生命周期仍由所属项目或工坊管理。 */
 export class LibraryRepository {
   public constructor(private readonly db: SqliteDatabase, private readonly lookups: LibrarySourceLookups) { }
 
-  /**
-   * 资产库视图：assets、outputs、model_portraits 与 layer_exports 逐元素切图合并为一张派生表。
-   * **先按条件筛选来源行，再按内容 hash 去重**：同图在多个项目/来源重复时，命中的那条就是代表项，
-   * 而不是「先选出最新行、再把它过滤掉」——后者会让卡片显示不符合筛选条件的旧图。
-   * 过滤、去重、排序、游标分页全部下推 SQLite，只把当前页物化到 JS。
-   * 分页用 (createdAt,id) 合成游标（keyset），且游标只作用在去重后的代表项上，
-   * 否则上一页的代表项会把同 hash 的旧行顶成新代表项，同一张图跨页重复出现。
-   */
-  public listLibraryItems(query: LibraryItemQuery = {}): LibraryItemPage {
-    const limit = Math.min(Math.max(query.limit ?? 40, 1), 100);
-    const kind = query.kind ?? null;
-    const projectId = query.projectId ?? null;
-    const needle = query.q?.trim().toLowerCase() ?? "";
-    const cursor = decodeLibraryCursor(query.cursor ?? null);
-
-    // 分层导出把每个元素/背景切图作为独立生成产物纳入库；PSD 复合层（composite）二进制不可预览，排除。
-    // model_spec_json 只为定妆照行提供模特规格，供按身份维度筛选；其余来源行为 NULL，天然不命中身份筛选。
-    const librarySql = `
+  // 列表与批量变更共用来源范围，排除 SKU 专用素材、分层复合图和未完成的工坊产物。
+  private readonly librarySql = `
       SELECT 'asset:' || a.id AS id, 'UPLOADED' AS source,
              CASE WHEN a.role IN ('PRODUCT_TRUTH','PACKAGING') THEN 'PRODUCT' ELSE 'REFERENCE' END AS kind,
              a.project_id AS project_id, p.name AS project_name, a.original_name AS name,
@@ -180,7 +169,36 @@ export class LibraryRepository {
         AND json_extract(je.value, '$.storagePath') IS NOT NULL
     `;
 
-    const sourceFilters: string[] = [];
+  /**
+   * 原子核对这批条目仍存在、内容未变且可见性符合预期。分层与规格包用下标寻址，
+   * 同一个 ID 的内容可能已经替换。提交和撤销均不得改动替换后的新图。
+   */
+  public updateLibraryAssets({ items, removed }: UpdateLibraryAssetsInput): boolean {
+    return this.db.transaction(() => {
+      const selected = JSON.stringify(items);
+      const pairs = "SELECT json_extract(value, '$.id'), json_extract(value, '$.hash') FROM json_each(?)";
+      const row = this.db.prepare(`
+        WITH library AS (${this.librarySql})
+        SELECT COUNT(*) AS matched FROM library
+        WHERE (id, hash) IN (${pairs}) AND ${removed ? "NOT" : ""} ${isRemoved}
+      `).get(selected) as Row;
+      if (row.matched !== items.length) return false;
+      this.db.prepare(removed
+        ? `INSERT INTO library_removals (item_id, hash) ${pairs}`
+        : `DELETE FROM library_removals WHERE (item_id, hash) IN (${pairs})`
+      ).run(selected);
+      return true;
+    }).immediate();
+  }
+
+  /** 先筛选可见来源，再按需选出每个 hash 的最新代表项，最后应用游标，避免旧副本跨页重现。 */
+  public listLibraryItems(query: LibraryItemQuery = {}): LibraryItemPage {
+    const limit = Math.min(Math.max(query.limit ?? 40, 1), 100);
+    const kind = query.kind ?? null;
+    const projectId = query.projectId ?? null;
+    const needle = query.q?.trim().toLowerCase() ?? "";
+    const cursor = decodeLibraryCursor(query.cursor ?? null);
+    const sourceFilters: string[] = [`NOT ${isRemoved}`];
     const sourceParams: Record<string, string | number> = {};
     if (kind) { sourceFilters.push("kind = @kind"); sourceParams.kind = kind; }
     // 模特定妆照的项目归属是空串：按项目筛选时它不命中，也不会被伪造成某个真实项目。
@@ -200,7 +218,6 @@ export class LibraryRepository {
       sourceParams.needle = `%${needle.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
       sourceFilters.push("(LOWER(name) LIKE @needle ESCAPE '\\' OR LOWER(project_name) LIKE @needle ESCAPE '\\')");
     }
-    const sourceWhere = sourceFilters.length > 0 ? `WHERE ${sourceFilters.join(" AND ")}` : "";
 
     const pageFilters: string[] = [];
     const params: Record<string, string | number> = { ...sourceParams, limit: limit + 1 };
@@ -212,14 +229,16 @@ export class LibraryRepository {
     const pageWhere = pageFilters.length > 0 ? `WHERE ${pageFilters.join(" AND ")}` : "";
 
     const ctes = `
-      WITH library AS (${librarySql}),
-      filtered AS (SELECT * FROM library ${sourceWhere}),
-      ranked AS (SELECT *, ROW_NUMBER() OVER (PARTITION BY hash ORDER BY created_at DESC, id DESC) AS rn FROM filtered),
-      deduped AS (SELECT * FROM ranked WHERE rn = 1)
+      WITH library AS (${this.librarySql}),
+      filtered AS (SELECT * FROM library WHERE ${sourceFilters.join(" AND ")}),
+      result AS (${query.includeDuplicates ? "SELECT * FROM filtered" : `
+        SELECT * FROM (
+          SELECT *, ROW_NUMBER() OVER (PARTITION BY hash ORDER BY created_at DESC, id DESC) AS rn FROM filtered
+        ) WHERE rn = 1`})
     `;
     const rows = this.db.prepare(`
       ${ctes}
-      SELECT *, (SELECT COUNT(*) FROM deduped) AS total_count FROM deduped
+      SELECT *, (SELECT COUNT(*) FROM result) AS total_count FROM result
       ${pageWhere}
       ORDER BY created_at DESC, id DESC
       LIMIT @limit
@@ -247,7 +266,7 @@ export class LibraryRepository {
     // 游标越过末尾时当前页为空，但 total 仍要反映完整筛选结果，因此单独兜一次计数。
     const total = rows.length > 0
       ? Number(rows[0].total_count)
-      : Number((this.db.prepare(`${ctes} SELECT COUNT(*) AS total_count FROM deduped`).get(sourceParams) as Row | undefined)?.total_count ?? 0);
+      : Number((this.db.prepare(`${ctes} SELECT COUNT(*) AS total_count FROM result`).get(sourceParams) as Row | undefined)?.total_count ?? 0);
     return { items, nextCursor, total };
   }
 
@@ -274,6 +293,12 @@ export class LibraryRepository {
 
   /** 解析合成库 ID 指向的真实文件；返回 undefined 表示条目已不存在。 */
   public resolveLibrarySource(itemId: string): { source: LibraryItemSource; storagePath: string; hash: string; mimeType: string; originalName: string; role: AssetRole | null } | undefined {
+    const source = this.lookupSource(itemId);
+    if (!source || this.db.prepare("SELECT 1 FROM library_removals WHERE item_id=? AND hash=?").get(itemId, source.hash)) return undefined;
+    return source;
+  }
+
+  private lookupSource(itemId: string): ReturnType<LibraryRepository["resolveLibrarySource"]> {
     const separator = itemId.indexOf(":");
     const prefix = separator < 0 ? "" : itemId.slice(0, separator);
     const id = separator < 0 ? "" : itemId.slice(separator + 1);

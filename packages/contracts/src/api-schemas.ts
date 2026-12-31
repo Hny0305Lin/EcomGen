@@ -160,9 +160,7 @@ export type UpdateSearchSourceInput = Static<typeof UpdateSearchSourceInput>;
 export const AssetList = Type.Object({ items: Type.Array(schemaRef(Asset)), nextCursor: Type.Union([Type.String(), Type.Null()]) }, { $id: "#/components/schemas/AssetList" });
 export type AssetList = Static<typeof AssetList>;
 
-// 资产库是现有 assets/outputs/model_portraits/layer_exports 四张表的全局只读视图：
-// id 用 source 前缀合成（asset:|output:|model:|layer:<exportId>:<index>），物理文件仍归各自项目所有；
-// 生成项没有 mime_type/original_name，由 storyboard 展示名与扩展名派生。
+// 资产库从多个来源派生。移除条目只记录来源 ID 和内容 hash，文件仍归各自来源所有。
 export const LibraryAsset = Type.Object({
   id: Type.String({ description: "Synthetic library item ID: 'asset:<uuid>', 'output:<uuid>', 'model:<portraitUuid>' or 'layer:<layerExportUuid>:<index>'." }),
   source: schemaRef(LibraryItemSource),
@@ -181,7 +179,7 @@ export const LibraryAsset = Type.Object({
 }, { $id: "#/components/schemas/LibraryAsset" });
 export type LibraryAsset = Static<typeof LibraryAsset>;
 
-export const LibraryAssetList = Type.Object({ items: Type.Array(schemaRef(LibraryAsset)), nextCursor: Type.Union([Type.String(), Type.Null()]), total: Type.Integer({ minimum: 0, description: "Item count after applying filters to source rows and deduplicating by content hash; independent of the current page cursor." }) }, { $id: "#/components/schemas/LibraryAssetList" });
+export const LibraryAssetList = Type.Object({ items: Type.Array(schemaRef(LibraryAsset)), nextCursor: Type.Union([Type.String(), Type.Null()]), total: Type.Integer({ minimum: 0, description: "Filtered item count across all pages, deduplicated by content hash unless includeDuplicates is true." }) }, { $id: "#/components/schemas/LibraryAssetList" });
 export type LibraryAssetList = Static<typeof LibraryAssetList>;
 
 export const CreateProviderInput = Type.Object({ name: Type.String({ minLength: 1 }), baseUrl: Type.Literal(PROVIDER_BASE_URL), reasoningProtocol: Type.Union([Type.Literal("openai"), Type.Literal("dashscope_qwen"), Type.Literal("openai_responses")]), apiKey: Type.String({ minLength: 1 }), models: Type.Array(schemaRef(ModelCapability), { minItems: 1 }) }, { $id: "#/components/schemas/CreateProviderInput" });

@@ -5,6 +5,7 @@ import { requestFingerprint } from "@ecomgen/core";
 import { compileUserTemplate, getEcommerceSkillRecipes, IMAGE_INFERENCE_RECIPE_ID, IMAGE_INFERENCE_RECIPE_VERSION, minimumAssetsForRecipes, minimumRecipeShots, resolveTemplatesWithUser } from "@ecomgen/ecom-skill";
 import {
   CopyLibraryAssetToProjectInput,
+  UpdateLibraryAssetsInput,
   CreateCopywritingJobInput,
   CreatePlanningJobInput,
   CreateProjectInput,
@@ -265,7 +266,7 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
   });
   // 先删文件再删行：行删了就找不到 storagePath；不级联分镜/输出/任务（契约 deleteAsset）
   app.delete("/api/v1/assets/:assetId", async (request, reply) => { const id = parameter(request, "assetId"); const asset = repository.getAsset(id); if (!asset) missing("asset", id); await storage.delete(asset.storagePath); repository.deleteAsset(id); return reply.code(204).send(); });
-  // 资产库：assets/outputs/model_portraits/layer_exports 的全局只读视图，不复制文件、不落库；缩略图按内容 hash 共享。
+  // 选择器按内容去重，管理页和查重弹窗需要各个来源独立的 ID。
   app.get("/api/v1/library-assets", async (request) => {
     const query = (request.query ?? {}) as Record<string, unknown>;
     const kind = typeof query.kind === "string" && query.kind ? enumValue<LibraryItemKind>(query.kind, ["PRODUCT", "REFERENCE", "GENERATED", "LAYER", "MODEL", "PATTERN", "PRINT_PACK"], "kind") : null;
@@ -285,8 +286,14 @@ export function registerProjectRoutes(app: FastifyInstance, ctx: ApiContext): vo
     };
     const cursor = typeof query.cursor === "string" && query.cursor ? query.cursor : null;
     const limit = typeof query.limit === "string" && query.limit ? Math.min(Math.max(Number.parseInt(query.limit, 10) || 40, 1), 100) : 40;
-    const page = repository.listLibraryItems({ kind, q, projectId, createdFrom, createdTo, modelSpec, cursor, limit });
+    const includeDuplicates = query.includeDuplicates !== undefined && enumValue(query.includeDuplicates, ["true", "false"], "includeDuplicates") === "true";
+    const page = repository.listLibraryItems({ kind, q, projectId, createdFrom, createdTo, modelSpec, cursor, limit, includeDuplicates });
     return { items: page.items.map(publicLibraryAsset), nextCursor: page.nextCursor, total: page.total };
+  });
+  app.patch("/api/v1/library-assets", async (request, reply) => {
+    const body = parseBody(UpdateLibraryAssetsInput, request.body);
+    if (!repository.updateLibraryAssets(body)) throw new ApiError(409, "CONFLICT", "部分图片已变更，请刷新资产库后重试。");
+    return reply.code(204).send();
   });
   // 复制而非共享 storage_path：DELETE 资产会删物理文件、deleteProject 按项目目录清理，共享路径会互相破坏
   app.post("/api/v1/projects/:projectId/assets/from-library", async (request, reply) => {

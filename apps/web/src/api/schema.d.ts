@@ -420,14 +420,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Global asset library view over uploads, generated results, layer slices and model portraits. Filters apply to source rows before content-hash deduplication, so when a matching row is not the newest row of its hash, that row becomes the representative item. `total` counts the filtered and deduplicated result and does not shrink as the cursor advances. */
+        /** @description List visible library items. By default the newest matching source row represents each content hash. The total is independent of the cursor. */
         get: operations["listLibraryAssets"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** @description Remove or restore selected entries atomically in the library only. Source records and files are preserved. */
+        patch: operations["updateLibraryAssets"];
         trace?: never;
     };
     "/projects/{projectId}/assets/from-library": {
@@ -2830,7 +2831,7 @@ export interface components {
         LibraryAssetList: {
             items: components["schemas"]["LibraryAsset"][];
             nextCursor: string | null;
-            /** @description Item count after applying filters to source rows and deduplicating by content hash; independent of the current page cursor. */
+            /** @description Filtered item count across all pages, deduplicated by content hash unless includeDuplicates is true. */
             total: number;
         };
         LongImageExportConfig: {
@@ -3495,6 +3496,13 @@ export interface components {
             outputId?: string;
             summary: string;
             constraints: string[];
+        };
+        UpdateLibraryAssetsInput: {
+            items: {
+                id: string;
+                hash: string;
+            }[];
+            removed: boolean;
         };
         UploadAssetInput: {
             /** Format: binary */
@@ -5224,6 +5232,8 @@ export interface operations {
     listLibraryAssets: {
         parameters: {
             query?: {
+                /** @description Return each matching source separately for library management and duplicate review. */
+                includeDuplicates?: boolean;
                 kind?: components["schemas"]["LibraryItemKind"];
                 /** @description Case-insensitive substring match on item name and owning project name; `%` and `_` are literal characters. */
                 q?: string;
@@ -5252,7 +5262,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Filtered asset library page; filtered source rows are deduplicated by content hash before sorting, paging and counting. */
+            /** @description Filtered asset library page. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -5261,6 +5271,30 @@ export interface operations {
                     "application/json": components["schemas"]["LibraryAssetList"];
                 };
             };
+        };
+    };
+    updateLibraryAssets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateLibraryAssetsInput"];
+            };
+        };
+        responses: {
+            /** @description Library updated. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["ValidationError"];
+            409: components["responses"]["Conflict"];
         };
     };
     copyLibraryAssetToProject: {

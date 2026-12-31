@@ -59,6 +59,15 @@ export type EditGenerationConfigInput = Static<typeof EditGenerationConfigInput>
 export const UploadAssetInput = Type.Object({ file: Type.String({ format: "binary" }), role: Type.Optional(schemaRef(AssetRole)), kind: Type.Optional(schemaRef(UserAssetKind)), purpose: Type.Optional(Type.Literal("SKU", { description: "SKU 图裂变专用上传，不计入项目素材库容量。" })) }, { $id: "#/components/schemas/UploadAssetInput" });
 export const CopyLibraryAssetToProjectInput = Type.Object({ itemId: Type.String({ description: "Library item ID: 'asset:<uuid>' or 'output:<uuid>'." }), role: Type.Optional(schemaRef(AssetRole)), kind: Type.Optional(schemaRef(UserAssetKind)) }, { $id: "#/components/schemas/CopyLibraryAssetToProjectInput" });
 export type CopyLibraryAssetToProjectInput = Static<typeof CopyLibraryAssetToProjectInput>;
+/** 只改变资产库中的可见性。用来源 ID 和内容 hash 一起核对，避免误删同一位置的新图。 */
+export const UpdateLibraryAssetsInput = Type.Object({
+  items: Type.Array(Type.Object({
+    id: Type.String({ minLength: 1, maxLength: 160 }),
+    hash: Type.String({ minLength: 1, maxLength: 128 }),
+  }), { minItems: 1, uniqueItems: true }),
+  removed: Type.Boolean(),
+}, { $id: "#/components/schemas/UpdateLibraryAssetsInput" });
+export type UpdateLibraryAssetsInput = Static<typeof UpdateLibraryAssetsInput>;
 export const UpdateAssetInput = Type.Object({ role: Type.Optional(schemaRef(AssetRole)), kind: Type.Optional(schemaRef(UserAssetKind)) }, { $id: "#/components/schemas/UpdateAssetInput" });
 // version 必填：确认是并发敏感操作，缺少版本就失去乐观并发控制意义（旧页面可能覆盖新页面）。
 export const ConfirmStoryboardInput = Type.Object({ generationBatchId: Type.Optional(Type.String({ format: "uuid" })), version: Type.Integer({ minimum: 1, description: "The storyboard version the client confirmed; must match the current version or the request is rejected with 409." }) }, { $id: "#/components/schemas/ConfirmStoryboardInput" });

@@ -39,6 +39,8 @@ export interface LibraryItem {
 }
 
 export interface LibraryFilters {
+  /** 管理页和查重需要保留独立来源，选择器仍按内容去重。 */
+  includeDuplicates?: boolean;
   kind: LibraryKindFilter;
   q: string;
   /** 来源项目；null 表示不限。模特定妆照没有项目归属，限定项目后不会出现在结果里。 */

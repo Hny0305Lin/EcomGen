@@ -319,6 +319,11 @@ function migrate(database: SqliteDatabase): void {
       created_at TEXT NOT NULL,
       FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
     );
+    CREATE TABLE IF NOT EXISTS library_removals (
+      item_id TEXT NOT NULL,
+      hash TEXT NOT NULL,
+      PRIMARY KEY (item_id, hash)
+    );
     CREATE TABLE IF NOT EXISTS sku_batches (
       id TEXT PRIMARY KEY, project_id TEXT NOT NULL, category TEXT NOT NULL, composition TEXT NOT NULL,
       status TEXT NOT NULL, scene_description TEXT NOT NULL, scene_reference_asset_ids_json TEXT NOT NULL DEFAULT '[]',

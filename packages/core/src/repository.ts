@@ -279,6 +279,8 @@ export class EcomRepository {
 
   // ---- library view ----
   public listLibraryItems(query?: Parameters<LibraryRepository["listLibraryItems"]>[0]): LibraryItemPage { return this.library.listLibraryItems(query); }
+  /** 批量移除或恢复库条目，保留项目与工坊源文件。 */
+  public updateLibraryAssets(input: Parameters<LibraryRepository["updateLibraryAssets"]>[0]): boolean { return this.library.updateLibraryAssets(input); }
   public findLibrarySourcePath(hash: string): string | undefined { return this.library.findLibrarySourcePath(hash); }
   /**
    * 缩略图惰性生成的统一切入口：按内容 hash 在草稿域与资产库域依次查源文件。

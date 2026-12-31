@@ -2566,7 +2566,7 @@ components:
             - type: "null"
         total:
           minimum: 0
-          description: Item count after applying filters to source rows and deduplicating by content hash; independent of the current page cursor.
+          description: Filtered item count across all pages, deduplicated by content hash unless includeDuplicates is true.
           type: integer
     LongImageExportConfig:
       type: object
@@ -4284,6 +4284,32 @@ components:
           type: array
           items:
             type: string
+    UpdateLibraryAssetsInput:
+      type: object
+      required:
+        - items
+        - removed
+      properties:
+        items:
+          minItems: 1
+          uniqueItems: true
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - hash
+            properties:
+              id:
+                minLength: 1
+                maxLength: 160
+                type: string
+              hash:
+                minLength: 1
+                maxLength: 128
+                type: string
+        removed:
+          type: boolean
     UploadAssetInput:
       type: object
       required:

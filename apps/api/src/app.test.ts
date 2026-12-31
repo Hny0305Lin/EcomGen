@@ -535,6 +535,36 @@ describe("asset library", () => {
     expect(await new LocalAssetStore(dataDir).exists(copied.storagePath)).toBe(true);
   });
 
+  it("资产库管理可跨页区分同图，批量删除和撤销只影响选中来源，过期请求不会部分生效", async () => {
+    const png = await samplePng();
+    const first = await seedSourceAsset(repository, seedProject("A").id, png);
+    const second = await seedSourceAsset(repository, seedProject("B").id, png);
+    const url = "/api/v1/library-assets";
+    const page = async (query = "") => (await app.inject({ method: "GET", url: url + query }))
+      .json<{ total: number; nextCursor: string; items: Array<{ id: string; hash: string; projectId: string }> }>();
+    expect((await page()).total).toBe(1);
+    const query = "?includeDuplicates=true&limit=1";
+    const head = await page(query);
+    expect(head.total).toBe(2);
+    const tail = await page(`${query}&cursor=${head.nextCursor}`);
+    expect([...head.items, ...tail.items].map((item) => item.id).sort()).toEqual([`asset:${first.id}`, `asset:${second.id}`].sort());
+    const target = { id: `asset:${first.id}`, hash: first.hash };
+    const other = { id: `asset:${second.id}`, hash: second.hash };
+    const update = async (items: typeof target[], removed = true) => (await app.inject({ method: "PATCH", url, payload: { items, removed } })).statusCode;
+    expect(await update([])).toBe(400);
+    expect(await update([target, { ...other, hash: "changed" }])).toBe(409);
+    expect((await page(query)).total).toBe(2);
+    expect(await update([target])).toBe(204);
+    expect((await page()).items.map((item) => item.id)).toEqual([other.id]);
+    expect((await page(`?projectId=${first.projectId}`)).total).toBe(0);
+    expect(repository.resolveLibrarySource(target.id)).toBeUndefined();
+    expect((await app.inject({ method: "GET", url: `/api/v1/files/assets/${first.id}` })).statusCode).toBe(200);
+    expect(await update([target], false)).toBe(204);
+    expect((await page(query)).total).toBe(2);
+    expect(await update([target, other])).toBe(204);
+    expect((await page()).total).toBe(0);
+  });
+
   it("缩略图端点按内容 hash 惰性生成 webp，并作为库条目 thumbnailUrl", async () => {
     const project = seedProject("source");
     const source = await seedSourceAsset(repository, project.id, await samplePng());

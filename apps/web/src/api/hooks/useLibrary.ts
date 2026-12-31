@@ -5,8 +5,30 @@ import { adaptAsset, type UserAssetKind } from "../adapters/projectDetail";
 import { api, unwrap } from "../client";
 import { ApiError } from "../errors";
 import { qk } from "../queryKeys";
+import type { components } from "../schema.d.ts";
 
-const PAGE_SIZE = 40;
+async function fetchLibraryPage(filters: LibraryFilters, cursor: string | null, limit: number) {
+  const raw = await unwrap(api.GET("/library-assets", {
+    params: {
+      query: {
+        includeDuplicates: filters.includeDuplicates,
+        ...(filters.kind !== "ALL" ? { kind: filters.kind } : {}),
+        ...(filters.q.trim() ? { q: filters.q.trim() } : {}),
+        ...(filters.projectId ? { projectId: filters.projectId } : {}),
+        ...(filters.createdFrom ? { createdFrom: filters.createdFrom } : {}),
+        ...(filters.createdTo ? { createdTo: filters.createdTo } : {}),
+        ...modelIdentityQuery(filters.modelIdentity),
+        ...(cursor ? { cursor } : {}),
+        limit,
+      },
+    },
+  }));
+  return {
+    items: raw.items.map(adaptLibraryItem).filter((item): item is LibraryItem => item !== null),
+    nextCursor: raw.nextCursor,
+    total: raw.total,
+  };
+}
 
 /** 资产库分页查询：类型/关键词/来源项目/时间区间/模特身份变化即新查询；游标由服务端 (createdAt,id) 合成。 */
 export function useLibraryItems(filters: LibraryFilters, enabled = true) {
@@ -14,31 +36,30 @@ export function useLibraryItems(filters: LibraryFilters, enabled = true) {
     queryKey: qk.libraryAssets(filters),
     enabled,
     initialPageParam: null as string | null,
-    queryFn: async ({ pageParam }) => {
-      const raw = await unwrap(
-        api.GET("/library-assets", {
-          params: {
-            query: {
-              ...(filters.kind !== "ALL" ? { kind: filters.kind } : {}),
-              ...(filters.q.trim() ? { q: filters.q.trim() } : {}),
-              ...(filters.projectId ? { projectId: filters.projectId } : {}),
-              ...(filters.createdFrom ? { createdFrom: filters.createdFrom } : {}),
-              ...(filters.createdTo ? { createdTo: filters.createdTo } : {}),
-              // 身份维度只传已选中的维度；未选中的维度在服务端不参与筛选。
-              ...modelIdentityQuery(filters.modelIdentity),
-              ...(pageParam ? { cursor: pageParam } : {}),
-              limit: PAGE_SIZE,
-            },
-          },
-        }),
-      );
-      return {
-        items: (raw.items ?? []).map(adaptLibraryItem).filter((item): item is LibraryItem => item !== null),
-        nextCursor: raw.nextCursor ?? null,
-        total: raw.total ?? 0,
-      };
-    },
+    queryFn: ({ pageParam }) => fetchLibraryPage(filters, pageParam, 40),
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+  });
+}
+
+/** 查重独立遍历全部匹配页，避免把未滚动到的图片漏掉或一次性挂载到主网格。 */
+export async function fetchLibraryForScan(filters: LibraryFilters, signal: AbortSignal) {
+  const items = new Map<string, LibraryItem>();
+  let cursor: string | null = null;
+  do {
+    signal.throwIfAborted();
+    const page = await fetchLibraryPage({ ...filters, includeDuplicates: true }, cursor, 100);
+    for (const item of page.items) items.set(item.id, item);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return [...items.values()];
+}
+
+/** 删除与撤销共用同一批条目标识，同时失效管理页和项目选择器的所有分页。 */
+export function useUpdateLibraryAssets() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: components["schemas"]["UpdateLibraryAssetsInput"]) => unwrap(api.PATCH("/library-assets", { body })),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: qk.library }),
   });
 }
 
@@ -61,6 +82,7 @@ export function useCopyLibraryAssetToProject() {
     },
     onSuccess: (_asset, { projectId }) => {
       void queryClient.invalidateQueries({ queryKey: qk.project(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.library });
     },
   });
 }

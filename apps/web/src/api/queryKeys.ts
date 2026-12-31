@@ -39,7 +39,8 @@ export const qk = {
   galleryAlbums: ["gallery", "albums"] as const,
   galleryImages: (projectId: string) => ["gallery", "images", projectId] as const,
   project: (id: string) => ["projects", id] as const,
-  /** 资产库分页查询：类型/关键词/来源项目/素材用途全部进 key，筛选变化即从首个游标重新查询。 */
+  library: ["library-assets"] as const,
+  /** 管理页和项目选择器的去重模式、筛选条件全部进 key。 */
   libraryAssets: (filters: LibraryFilters) => ["library-assets", filters] as const,
   storyboard: (id: string) => ["projects", id, "storyboard"] as const,
   planningSnapshots: (id: string) => ["projects", id, "planning-config-snapshots"] as const,
