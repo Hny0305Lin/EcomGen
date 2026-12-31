@@ -22,18 +22,20 @@ const presets = new Map([
 const colorKey = (color: string) => color.normalize("NFKC").toLowerCase();
 const uniqueColors = (values: string[]) => [...new Map(values.map((color) => [colorKey(color), color])).values()];
 
-function colorPrompt(batch: SkuBatch, row: SkuBatch["skus"][number]) {
+export function colorPrompt(originalColor: string | undefined, row: Pick<SkuBatch["skus"][number], "name" | "variant" | "assetIds">) {
   const target = row.variant;
   const color = target === "暖色" ? "暖色（柔和的暖黄偏琥珀色）"
     : target === "彩色" ? "彩色（在同一件商品上自然分布多种协调的颜色）" : target;
-  const lighting = /灯|霓虹|发光|光带/.test(row.name);
+  const lighting = /灯|灯串|灯带|灯泡|灯具|灯饰|霓虹|发光|光带|氛围灯|LED|light|lamp|neon|glow/i.test(row.name);
   return [
     "以第一张商品原图为底图，生成一张「" + row.name + "」的换色商品图。" +
       (row.assetIds.length > 1 ? "其余图片仅用于核对商品细节。" : ""),
-    "将商品主色从「" + batch.preflight.originalColor + "」改成「" + color + "」。" +
-      (lighting ? "若原图中灯光已点亮，只调整发光部位、光晕和相应局部反光的色相，保留亮度层次、灯体和线材原色。若未点亮，只替换主体表面原色。"
+    "将商品主色从「" + (originalColor || "原图中可见的商品原色") + "」改成「" + color + "」。" +
+      (lighting ? "若原图中灯光已点亮，将灯珠或发光部位改为目标色，并同步更新由这些灯产生的光晕、投射光和环境反射。光线要按原图灯串的位置、发光强弱和照射距离，合理落在邻近地面、背景、窗帘、椅面及其他可见物体上；地面与有光泽表面呈现相应反射，织物、木材等哑光表面呈现柔和的局部染光。彩色灯串保留各灯珠自然分布的颜色，并让不同颜色的光在邻近区域柔和叠加。保留原有亮度层次、灯体材质、灯罩结构和线材原色。若原图未点亮，只替换主体表面原色，不虚构发光效果。"
         : "只替换主体表面的主色，保留原有材质、纹理、明暗层次、印花、标识和其他配件的颜色。"),
-    "保持商品的造型、数量、尺寸比例、位置和拍摄角度不变。保持原图背景、道具、光影与构图一致，避免全图偏色。不要拼图或添加文字、水印、新物体。",
+    lighting
+      ? "保持商品的造型、数量、尺寸比例、位置和拍摄角度不变；保持场景、背景和道具的位置、结构、纹理及固有颜色不变，仅让灯光实际照到的区域随目标灯色产生符合距离与材质的局部明暗、色彩和反射变化，未受灯光影响的区域保持原样。不要残留与新灯色冲突的旧色光晕，不要给整张图片套统一色彩滤镜。不要拼图或添加文字、水印、新物体。"
+      : "保持商品的造型、数量、尺寸比例、位置和拍摄角度不变。保持原图背景、道具、光影与构图一致，避免全图偏色。不要拼图或添加文字、水印、新物体。",
     "仅使用授权素材，如有人物仅限衣着完整的成年人。",
   ].join("\n");
 }
@@ -46,7 +48,7 @@ function ColorDialog({ batch, detail, open, close, onBatch }: {
   onBatch: (batch: SkuBatch) => void;
 }) {
   const [edits, setEdits] = useState<Record<string, string>>({});
-  const prompts = batch.skus.map((row) => ({ skuId: row.id, prompt: edits[row.id] ?? colorPrompt(batch, row) }));
+  const prompts = batch.skus.map((row) => ({ skuId: row.id, prompt: edits[row.id] ?? colorPrompt(batch.preflight.originalColor, row) }));
   const { modelId, providerId, assets } = batch.preflight;
   const changed = modelId !== detail.imageModelId || providerId !== detail.imageProviderId ||
     batch.imageAspectRatio !== detail.imageAspectRatio || batch.imageResolution !== detail.imageResolution ||
@@ -90,8 +92,8 @@ function ColorDialog({ batch, detail, open, close, onBatch }: {
           <div key={row.id}>
             <div className={css.row}>
               <strong>{row.variant}</strong>
-              <Button type="text" size="small" icon={<RotateCcw size={13} />} disabled={generate.isPending || prompts[index]!.prompt === colorPrompt(batch, row)}
-                onClick={() => setEdits({ ...edits, [row.id]: colorPrompt(batch, row) })}>恢复默认</Button>
+              <Button type="text" size="small" icon={<RotateCcw size={13} />} disabled={generate.isPending || prompts[index]!.prompt === colorPrompt(batch.preflight.originalColor, row)}
+                onClick={() => setEdits({ ...edits, [row.id]: colorPrompt(batch.preflight.originalColor, row) })}>恢复默认</Button>
             </div>
             <Input.TextArea
               aria-label={row.variant + "提示词"}

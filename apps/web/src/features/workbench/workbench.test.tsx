@@ -20,6 +20,7 @@ import { BASE, LIBRARY_ITEM_FIXTURE, PROVIDER_FIXTURE } from "../../test/msw/han
 import { server } from "../../test/msw/server";
 import { renderWithProviders } from "../../test/render";
 import { WorkbenchPage } from "./WorkbenchPage";
+import { colorPrompt } from "./SkuColorEditor";
 
 function renderWorkbench(view = "setup") {
   return renderWithProviders(
@@ -29,6 +30,24 @@ function renderWorkbench(view = "setup") {
     { initialEntries: [`/projects/${PROJECT_ID}?view=${view}`] },
   );
 }
+
+describe("SKU 换色提示词", () => {
+  it("灯类商品换色时同步调整受光环境，同时锁定场景结构和未受光区域", () => {
+    const prompt = colorPrompt("暖黄色", { name: "窗帘灯串", variant: "彩色", assetIds: [ASSET_ID] });
+    expect(prompt).toContain("邻近地面、背景、窗帘、椅面");
+    expect(prompt).toContain("地面与有光泽表面呈现相应反射");
+    expect(prompt).toContain("未受灯光影响的区域保持原样");
+    expect(prompt).toContain("不要给整张图片套统一色彩滤镜");
+    expect(prompt).toContain("保持场景、背景和道具的位置、结构、纹理及固有颜色不变");
+  });
+
+  it("非灯类商品只改商品主色并保持背景光影", () => {
+    const prompt = colorPrompt("白色", { name: "桌面支架", variant: "蓝色", assetIds: [ASSET_ID] });
+    expect(prompt).toContain("只替换主体表面的主色");
+    expect(prompt).toContain("保持原图背景、道具、光影与构图一致");
+    expect(prompt).not.toContain("邻近地面、背景、窗帘、椅面");
+  });
+});
 
 describe("工作台 · 配置", () => {
   it("换色识别主图与原色，多选和自定义颜色去重，预检只在确认后发送逐色修改的提示词", async () => {

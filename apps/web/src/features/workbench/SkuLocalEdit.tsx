@@ -152,7 +152,7 @@ export function SkuLocalEdit({
               />
             </label>
             <p className={styles.editHint}>
-              沿用来源图的商品与场景。灯串换色时请把灯泡、发光和需要同步变色的光晕一起涂入，未选中的光晕和环境光保持原样。
+              沿用来源图的商品与场景。灯串换色时请把灯泡、发光和需要同步变化的光晕及受光区域一起涂入，让邻近地面或物体上的反射随灯色自然变化；未受灯光影响的环境保持原样。
             </p>
             <label className={styles.fieldLabel}>
               希望改变商品的哪个部分？
