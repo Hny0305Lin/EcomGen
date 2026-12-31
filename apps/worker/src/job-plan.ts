@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { requestFingerprint, type JobRecord } from "@ecomgen/core";
 import { enqueue } from "@ecomgen/jobs";
-import { DRESS_FORM_RECIPE_VERSION, DRESS_FORM_ASPECT_RATIO, DRESS_FORM_RECIPE_ID, dressFormShotFromAssetType, fixedShotFromAssetType, imageModelInputLimit, userAssetKindForRole } from "@ecomgen/contracts";
+import { DRESS_FORM_RECIPE_VERSION, DRESS_FORM_ASPECT_RATIO, DRESS_FORM_RECIPE_ID, dressFormShotFromAssetType, fixedShotFromAssetType, imageModelInputLimit, isStyleReference, userAssetKindForRole } from "@ecomgen/contracts";
 import type { CreatePlanningJobInput } from "@ecomgen/contracts";
 import { planStoryboard } from "@ecomgen/agent";
 import { buildReasoningModel } from "@ecomgen/providers";
@@ -29,6 +29,10 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
   const input = job.input as CreatePlanningJobInput;
   const assets = repository.listAssets(project.id).filter((asset) => asset.purpose !== "SKU");
   let visualAssets = selectVisionAssets(assets);
+  if (input.autoInferenceCount && (visualAssets.length !== assets.filter((asset) => asset.mimeType.startsWith("image/")).length ||
+    visualAssets.filter(isStyleReference).length !== (input.referenceStyleCount ?? 0))) {
+    throw new Error("MISSING_REQUIRED_ASSET: 项目图片数量或参考图已变更，请核对素材后重新规划");
+  }
   let dressFormMaxInputImages: number | undefined;
   let sceneMaxInputImages: number | undefined;
   const recipeIds = input.ecommerceSkillRecipeIds ?? [];
@@ -46,6 +50,7 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
     }
     if (ecommerceRecipes.some((recipe) => recipe.id === DRESS_FORM_RECIPE_ID)) dressFormMaxInputImages = imageModelInputLimit(imageModel);
     if (input.autoInferenceCount || ecommerceRecipes.some((recipe) => isSceneRecipe(recipe.id))) sceneMaxInputImages = imageModelInputLimit(imageModel);
+    if (input.referenceStyleCount && (sceneMaxInputImages ?? 0) < 2) throw new Error("CAPABILITY_UNSUPPORTED: 参考图风格分镜需要同时输入产品图和参考图");
     const selected = new Set<string>();
     for (const requirement of requiredAssets) {
       const matches = requirement.role === "PRODUCT_TRUTH"
@@ -93,6 +98,7 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
     assets: plannerAssets,
     ...vision,
     autoInferenceCount: input.autoInferenceCount,
+    referenceStyleCount: input.referenceStyleCount,
     sceneMaxInputImages,
     planningMode: input.planningMode ?? "AI",
     requestedTypes: input.requestedTypes,
@@ -146,6 +152,7 @@ export async function executePlan(ctx: WorkerContext, job: JobRecord): Promise<v
         planningMode: input.planningMode ?? "AI", requestedTypes: input.requestedTypes ?? [], requestedSuiteShots: input.requestedSuiteShots ?? [], requestedFixedShotIds: input.requestedFixedShotIds ?? [], ecommerceSkillRecipeIds: input.ecommerceSkillRecipeIds ?? [],
         targetImageCount: input.targetImageCount ?? null, userInstruction: input.userInstruction ?? null,
         ...(input.autoInferenceCount ? { autoInferenceCount: input.autoInferenceCount } : {}),
+        ...(input.referenceStyleCount ? { referenceStyleCount: input.referenceStyleCount } : {}),
         ...(input.dressFormAdultProps ? { dressFormAdultProps: true } : {}),
       },
     },

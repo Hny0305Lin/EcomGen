@@ -30,7 +30,9 @@ export interface EcomSkillRecipe {
 /** 由 autoInferenceCount 分配的镜头单独分组，不参与普通配方的平均分配。 */
 export const IMAGE_INFERENCE_RECIPE_ID = "image-inference";
 /** 自动推理的分镜策略参与规划去重，避免升级后命中旧的纯场景任务。 */
-export const IMAGE_INFERENCE_RECIPE_VERSION = 2;
+export const IMAGE_INFERENCE_RECIPE_VERSION = 3;
+/** 规划校验后写入分镜的内部分类，不参与用户选配方。 */
+export const REFERENCE_STYLE_RECIPE_ID = "reference-style";
 
 function sceneRecipe(id: string, name: string, description: string, direction: string): EcomSkillRecipe {
   return {
@@ -58,6 +60,13 @@ export function isSceneRecipe(id: string | undefined): boolean {
 
 const recipes: readonly EcomSkillRecipe[] = [
   ...sceneRecipes,
+  {
+    id: REFERENCE_STYLE_RECIPE_ID, name: "参考图风格",
+    description: "逐张分析参考图的构图、光影、配色和版式，以产品图为准还原商品。",
+    workflows: ["PLAN"], requiredAssets: [{ role: "PRODUCT_TRUTH", minimum: 1 }, { role: "STYLE_REFERENCE", minimum: 1 }], minimumInputImages: 2,
+    requiresImageGeneration: true, requiresImageEdit: false,
+    promptGuidance: "Match the bound reference's art direction and layout with the actual product from PRODUCT_TRUTH.",
+  },
   {
     id: IMAGE_INFERENCE_RECIPE_ID, name: "看图自动推理",
     description: "根据产品图和参考图的版式，按平台要求搭配主图、卖点信息图、细节、款式和使用场景。",

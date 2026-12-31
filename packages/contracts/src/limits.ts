@@ -129,3 +129,15 @@ export const MAX_LISTING_KEYWORDS_LENGTH = 500;
 
 /** 工作台支持同时规划的电商视觉配方数。 */
 export const MAX_PLANNING_RECIPES = 7;
+
+/** 项目产品图和参考图共用容量，至少需要一张产品图才能进行看图推理。 */
+export const MAX_PRODUCT_IMAGE_ASSETS = 15;
+export const MAX_PROJECT_IMAGE_ASSETS = 20;
+export const MAX_STYLE_SHOTS = MAX_PROJECT_IMAGE_ASSETS - 1;
+export const MAX_TARGET_IMAGE_COUNT = 12;
+export const MAX_STYLE_PLAN_SHOTS = MAX_STYLE_SHOTS + MAX_PLANNING_RECIPES;
+
+/** 只有逐张匹配参考图和保留所选配方所需的最低张数才能突破常规上限。 */
+export function planningShotLimit(styleCount: number, recipeMinimum: number): number {
+  return Math.max(MAX_TARGET_IMAGE_COUNT, styleCount + recipeMinimum);
+}

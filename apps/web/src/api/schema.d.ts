@@ -2410,9 +2410,12 @@ export interface components {
             ecommerceSkillRecipeIds?: string[];
             userInstruction?: string;
             candidatesPerType?: number;
+            /** @description 常规上限 12 张，仅逐图匹配参考图及所选配方所需的最低张数可超出。 */
             targetImageCount?: number;
-            /** @description AI 规划总张数中根据全部产品图和参考图自动设计的电商分镜数，可包含主图、卖点图、细节、款式和使用场景。剩余张数分给所选配方，未选配方时按常规 AI 规划。 */
+            /** @description AI 规划总张数中根据全部产品图和参考图自动设计的电商分镜数。参考图风格分镜包含在此数量中。 */
             autoInferenceCount?: number;
+            /** @description 自动推理分镜中需按已上传参考图逐张规划的风格分镜数量。 */
+            referenceStyleCount?: number;
             /** @description 确认成人情趣主题并安排人台道具氛围图，仅适用于单选人台 AI 规划且图片上限至少为 9。 */
             dressFormAdultProps?: boolean;
             imageResolution?: components["schemas"]["ImageResolution"];
@@ -3221,9 +3224,12 @@ export interface components {
             ecommerceSkillRecipeIds?: string[];
             userInstruction?: string;
             candidatesPerType?: number;
+            /** @description 常规上限 12 张，仅逐图匹配参考图及所选配方所需的最低张数可超出。 */
             targetImageCount?: number;
-            /** @description AI 规划总张数中根据全部产品图和参考图自动设计的电商分镜数，可包含主图、卖点图、细节、款式和使用场景。剩余张数分给所选配方，未选配方时按常规 AI 规划。 */
+            /** @description AI 规划中自动推理的分镜数，包含按参考图风格逐张规划的分镜。 */
             autoInferenceCount?: number;
+            /** @description 自动推理分镜中为每张上传参考图分别安排的风格分镜数。 */
+            referenceStyleCount?: number;
             /** @description 确认成人情趣主题并安排人台道具氛围图，仅适用于单选人台 AI 规划且图片上限至少为 9。 */
             dressFormAdultProps?: boolean;
             imageResolution?: components["schemas"]["ImageResolution"];

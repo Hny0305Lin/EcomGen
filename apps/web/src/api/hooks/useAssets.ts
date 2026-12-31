@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { adaptAsset, type AssetRole, type UserAssetKind } from "../adapters/projectDetail";
 import { api, unwrap } from "../client";
@@ -14,9 +14,21 @@ export interface UploadAssetInput {
   purpose?: "SKU";
 }
 
+/** 等待上传或资产库复制以及项目素材刷新，防止推理只看到半批参考图。 */
+export function useProjectImagesPending(projectId: string) {
+  return useIsMutating({
+    mutationKey: qk.addProjectImage,
+    predicate: ({ state }) => {
+      const input = state.variables as { projectId: string; purpose?: "SKU" };
+      return input.projectId === projectId && input.purpose !== "SKU";
+    },
+  }) > 0;
+}
+
 export function useUploadAsset() {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: qk.addProjectImage,
     mutationFn: async ({ projectId, file, kind, layout, purpose }: UploadAssetInput) => {
       const raw = await unwrap(
         api.POST("/projects/{projectId}/assets", {
@@ -43,8 +55,9 @@ export function useUploadAsset() {
       }
       return asset;
     },
-    onSuccess: (_asset, { projectId }) => {
-      void queryClient.invalidateQueries({ queryKey: qk.project(projectId) });
+    onSuccess: (_asset, { projectId, purpose }) => {
+      const refresh = queryClient.invalidateQueries({ queryKey: qk.project(projectId) });
+      if (purpose !== "SKU") return refresh;
     },
   });
 }

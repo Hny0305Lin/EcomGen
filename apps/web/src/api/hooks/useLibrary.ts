@@ -67,6 +67,7 @@ export function useUpdateLibraryAssets() {
 export function useCopyLibraryAssetToProject() {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: qk.addProjectImage,
     mutationFn: async ({ projectId, itemId, kind }: { projectId: string; itemId: string; kind: UserAssetKind }) => {
       const raw = await unwrap(
         api.POST("/projects/{projectId}/assets/from-library", {
@@ -81,8 +82,8 @@ export function useCopyLibraryAssetToProject() {
       return asset;
     },
     onSuccess: (_asset, { projectId }) => {
-      void queryClient.invalidateQueries({ queryKey: qk.project(projectId) });
       void queryClient.invalidateQueries({ queryKey: qk.library });
+      return queryClient.invalidateQueries({ queryKey: qk.project(projectId) });
     },
   });
 }

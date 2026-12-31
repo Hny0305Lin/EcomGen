@@ -63,6 +63,7 @@ const hangingPlan = () => ({ campaignStyleLock: "clean off-white ecommerce syste
 const children = [];
 let seriesInterruptedRequests = 0;
 const seriesCalls = [];
+const styleRequests = [];
 // 与 apps/worker 的启动日志配对；改动任一侧都要同步，否则这里会退化成启动超时。
 const WORKER_READY_LINE = "ecomgen worker ready";
 let workerReady = false;
@@ -79,12 +80,22 @@ try {
         const content = requestBody.messages.find((message) => message.role === "user").content;
         observed.sceneImages = content.filter((part) => part.type === "image_url").length;
         observed.sceneInput = JSON.parse(content.find((part) => part.type === "text").text.split("\n").at(-1));
-        const items = ["露台早餐随行杯", "随行杯白底全貌", "杯身与杯盖细节"].map((displayName, sortOrder) => ({
-          ...plan.items[0], assetType: ["lifestyle-scene", "hero-image", "infographic"][sortOrder], templateVariant: null,
-          shotRole: ["SCENE", "HERO", "DETAIL"][sortOrder], displayName, sortOrder,
-          recipeId: sortOrder === 0 ? "courtyard-scene" : "image-inference",
-          mode: "CREATIVE", referencedAssets: [sortOrder === 2 ? "P2" : "P1"], promptInstruction: "保留原图杯身的形状、颜色和标识，呈现" + displayName,
-          listingDesign: sortOrder === 2 ? { layout: "左侧大图展示杯身，右上圆形放大窗展示杯盖。", headline: "A Closer Look", labels: ["Lid"] } : null,
+        const items = [
+          ["晨光里的随行杯", "lifestyle-scene", "SCENE", "image-inference", "R1"],
+          ["杯身与杯盖细节", "infographic", "DETAIL", "image-inference", "R2"],
+          ["冷调通勤杯", "lifestyle-scene", "SCENE", "image-inference", "R3"],
+          ["随行杯白底全貌", "hero-image", "HERO", "image-inference"],
+          ["杯身表面纹理", "detail-macro", "DETAIL", "image-inference"],
+          ["随行杯外观展示", "poster-banner", "CTA", "image-inference"],
+          ["露台早餐随行杯", "lifestyle-scene", "SCENE", "courtyard-scene"],
+          ["书桌上的随行杯", "lifestyle-scene", "SCENE", "indoor-scene"],
+          ["杯盖结构示意", "infographic", "TRUST", "item-detail"],
+        ].map(([displayName, assetType, shotRole, recipeId, source], sortOrder) => ({
+          ...plan.items[0], assetType, templateVariant: null, shotRole, displayName, sortOrder, recipeId,
+          referenceStyle: source ? { source, composition: "主体在右侧，左侧留白", lightingAndPalette: ["暖色晨光", "白底侧光", "冷蓝轮廓光"][sortOrder], graphicTreatment: source === "R2" ? "圆形放大窗" : "纯摄影无字" } : null,
+          mode: "CREATIVE", referencedAssets: [source === "R2" ? "P2" : "P1", ...(source ? [source] : [])], promptInstruction: "保留原图杯身的形状、颜色和标识，呈现" + displayName,
+          listingDesign: source === "R2" ? { layout: "左侧大图展示杯身，右上圆形放大窗展示杯盖。", headline: "A Closer Look", labels: ["Lid"] }
+            : assetType === "poster-banner" ? { layout: "大图在右，上方标题左对齐。", headline: "Travel Cup", labels: [] } : null,
         }));
         response.writeHead(200, { "content-type": "text/event-stream" });
         for (const [delta, finish_reason] of [[{ content: JSON.stringify({ ...plan, items }) }, null], [{}, "stop"]]) {
@@ -281,6 +292,7 @@ try {
         return;
       }
       observed.imagePrompt = seriesPrompt;
+      if (/暖色晨光|白底侧光|冷蓝轮廓光/.test(seriesPrompt)) styleRequests.push(seriesPrompt);
       if (seriesPrompt.includes("杯身与杯盖细节")) observed.listingPromptSent = seriesPrompt;
       if (observed.imagePrompt.includes("color-match-fixture:rejected")) {
         response.writeHead(400).end('{"error":{"message":"mock rejected prop shot"}}');
@@ -1215,7 +1227,7 @@ try {
   // 超过推理模型的四图上限时，全部图片仍需送入规划，单镜生图只绑定所需原图。
   const sceneProject = await requestJson(base + "/projects", "POST", {
     name: "随行杯", targetMarket: "UNITED_STATES", platformTargets: ["ALIEXPRESS"], reasoningProviderId: provider.id, reasoningModelId: "mock-reasoner",
-    imageProviderId: provider.id, imageModelId: "mock-image", defaultMode: "CREATIVE",
+    imageProviderId: provider.id, imageModelId: "mock-series-image", defaultMode: "CREATIVE",
   });
   const sceneUrl = base + "/projects/" + sceneProject.id;
   for (let i = 0; i < 5; i++) {
@@ -1225,21 +1237,34 @@ try {
     assert.equal((await fetch(sceneUrl + "/assets", { method: "POST", body: upload })).status, 200);
   }
   const sceneJob = await requestJson(sceneUrl + "/planning-jobs", "POST", {
-    planningMode: "AI", targetImageCount: 3, autoInferenceCount: 2, ecommerceSkillRecipeIds: ["courtyard-scene"], autoGenerate: true,
+    planningMode: "AI", targetImageCount: 9, autoInferenceCount: 6, referenceStyleCount: 3, ecommerceSkillRecipeIds: ["courtyard-scene", "indoor-scene", "item-detail"], autoGenerate: true,
   });
   const sceneDone = await waitJob(base, sceneJob.id);
   assert.equal(sceneDone.status, "SUCCEEDED", JSON.stringify(sceneDone.error));
   assert.equal(observed.sceneImages, 4);
   assert.deepEqual(observed.sceneInput.visionAttachments.map((a) => a.handle), ["P1", "P2", "R1", "R2", "R3"]);
   assert.deepEqual(observed.sceneInput.visionAttachments.map((a) => a.attachmentIndex), [1, 1, 2, 3, 4]);
-  assert.deepEqual(observed.sceneInput.recipeAllocations, [{ recipeId: "courtyard-scene", count: 1 }, { recipeId: "image-inference", count: 2 }]);
+  assert.deepEqual(observed.sceneInput.recipeAllocations, [
+    { recipeId: "courtyard-scene", count: 1 }, { recipeId: "indoor-scene", count: 1 },
+    { recipeId: "item-detail", count: 1 }, { recipeId: "image-inference", count: 6 },
+  ]);
   const sceneBoard = await requestJson(sceneUrl + "/storyboard", "GET");
-  assert.deepEqual(sceneBoard.items.map((item) => item.ecommerceSkillRecipeIds[0]), ["courtyard-scene", "image-inference", "image-inference"]);
-  assert.deepEqual(sceneBoard.items.map((item) => item.shotRole), ["SCENE", "HERO", "DETAIL"]);
-  assert.equal((await requestJson(sceneUrl + "/planning-config-snapshots", "GET"))[0].payload.planning.autoInferenceCount, 2);
+  assert.deepEqual(observed.sceneInput.referenceStyleRequirements, { count: 3, referenceHandles: ["R1", "R2", "R3"], ordinaryCount: 3 });
+  assert.deepEqual(sceneBoard.items.map((item) => item.ecommerceSkillRecipeIds[0]), ["reference-style", "reference-style", "reference-style",
+    "image-inference", "image-inference", "image-inference", "courtyard-scene", "indoor-scene", "item-detail"]);
+  assert.deepEqual(sceneBoard.items.map((item) => item.shotRole), ["SCENE", "DETAIL", "SCENE", "HERO", "DETAIL", "CTA", "SCENE", "SCENE", "TRUST"]);
+  const config = (await requestJson(sceneUrl + "/planning-config-snapshots", "GET"))[0].payload.planning;
+  assert.equal(config.autoInferenceCount, 6);
+  assert.equal(config.referenceStyleCount, 3);
   const sceneChildren = (await requestJson(sceneUrl, "GET")).jobs.filter((entry) => entry.type === "GENERATE");
-  assert.equal(sceneChildren.length, 3);
+  assert.equal(sceneChildren.length, 9);
   for (const child of sceneChildren) assert.equal((await waitJob(base, child.id)).status, "SUCCEEDED");
+  assert.equal(styleRequests.length, 3);
+  for (const [index, style] of ["暖色晨光", "白底侧光", "冷蓝轮廓光"].entries()) {
+    const prompt = styleRequests.find((entry) => entry.includes(style));
+    assert.ok(prompt?.includes(`Image 2 (R${index + 1}): STYLE REFERENCE ONLY`));
+    assert.ok(!prompt.includes("Image 3 ("));
+  }
   assert.match(observed.listingPromptSent, /Image 1 [(]P2[)]: PRODUCT TRUTH/);
   assert.match(observed.listingPromptSent, /右上圆形放大窗.*A Closer Look.*Lid/s);
   console.log("Mock E2E passed: all uploaded images -> selected scene and inferred listing designs -> generation");

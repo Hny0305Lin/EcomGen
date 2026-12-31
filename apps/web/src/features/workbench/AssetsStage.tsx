@@ -1,6 +1,7 @@
 import { App, Image, Popconfirm } from "antd";
+import { MAX_PRODUCT_IMAGE_ASSETS, MAX_PROJECT_IMAGE_ASSETS, projectImageCapacity } from "@ecomgen/contracts";
 import { LibraryBig, Palette, Package, ShieldCheck, Trash2, Upload as UploadIcon, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 
 import type { Asset, ProjectDetail, UserAssetKind } from "../../api/adapters/projectDetail";
 import { useDeleteAsset, useUploadAsset } from "../../api/hooks/useAssets";
@@ -23,21 +24,32 @@ export function AssetsStage({
   const upload = useUploadAsset();
   const removeAsset = useDeleteAsset();
   const grouped = useMemo(() => groupAssets(detail.assets), [detail.assets]);
+  const capacity = projectImageCapacity(detail.assets);
+  const { products: productCount, references: referenceCount, total: projectImageCount } = capacity;
+  // 同步预留整批额度，覆盖正在上传和仍在队列中的文件。项目刷新后再释放预留。
+  const reservations = useRef(new Set<{ projectId: string; kind: UserAssetKind }>());
   const existingHashes = useMemo(
     () => new Set(detail.assets.map((asset) => asset.hash).filter((hash): hash is string => Boolean(hash))),
     [detail.assets],
   );
 
   const uploadFiles = async (images: File[]) => {
-    const queue = [...images];
+    // 两个并发上传共用一批预留名额。
+    const queue = images.map((file) => {
+      const entry = { projectId: detail.id, kind };
+      reservations.current.add(entry);
+      return { file, entry };
+    });
     const worker = async () => {
       while (queue.length > 0) {
-        const file = queue.shift();
-        if (!file) return;
+        const next = queue.shift();
+        if (!next) return;
         try {
-          await upload.mutateAsync({ projectId: detail.id, file, kind });
+          await upload.mutateAsync({ projectId: detail.id, file: next.file, kind });
         } catch (error: unknown) {
           notification.error({ title: "上传失败", description: errorText(error) });
+        } finally {
+          reservations.current.delete(next.entry);
         }
       }
     };
@@ -45,12 +57,26 @@ export function AssetsStage({
   };
 
   const sendFiles = (files: FileList | File[]) => {
-    const images = Array.from(files).filter((file) => file.type.startsWith("image/"));
+    const images = Array.from(files).filter((file) => file.type.startsWith("image/") || !file.type);
     if (images.length === 0) {
       notification.error({ title: "只支持图片文件" });
       return;
     }
-    void uploadFiles(images);
+    const pending = [...reservations.current].filter((entry) => entry.projectId === detail.id);
+    const products = productCount + pending.filter((entry) => entry.kind === "PRODUCT").length;
+    const available = Math.min(capacity.REFERENCE - pending.length, kind === "PRODUCT" ? MAX_PRODUCT_IMAGE_ASSETS - products : Infinity);
+    if (available <= 0) {
+      notification.error({ title: kind === "PRODUCT" && products >= MAX_PRODUCT_IMAGE_ASSETS ? `产品图已达 ${MAX_PRODUCT_IMAGE_ASSETS} 张上限` : `产品图和参考图合计已达 ${MAX_PROJECT_IMAGE_ASSETS} 张上限` });
+      return;
+    }
+    const accepted = images.slice(0, available);
+    if (accepted.length < images.length) {
+      notification.warning({
+        title: `当前最多还能添加 ${available} 张${USER_ASSET_KIND_META[kind].label}`,
+        description: `超出的 ${images.length - accepted.length} 张未添加。产品图最多 ${MAX_PRODUCT_IMAGE_ASSETS} 张，产品图和参考图合计最多 ${MAX_PROJECT_IMAGE_ASSETS} 张。`,
+      });
+    }
+    void uploadFiles(accepted);
   };
 
   const { dragging, dropProps } = useFileDropTarget(sendFiles);
@@ -62,11 +88,11 @@ export function AssetsStage({
       );
       if (images.length === 0) return;
       event.preventDefault();
-      void uploadFiles(images);
+      sendFiles(images);
     };
     document.addEventListener("paste", onPaste);
     return () => document.removeEventListener("paste", onPaste);
-  }, [detail.id, kind]);
+  }, [detail.id, detail.assets, kind]);
 
   const onPick = (event: ChangeEvent<HTMLInputElement>) => {
     if (event.target.files) sendFiles(event.target.files);
@@ -124,12 +150,14 @@ export function AssetsStage({
           中选择。
         </p>
       </label>
+      <p className={styles.hint}>产品图 {productCount}/{MAX_PRODUCT_IMAGE_ASSETS} 张，参考图 {referenceCount} 张，合计 {projectImageCount}/{MAX_PROJECT_IMAGE_ASSETS} 张。</p>
 
       <LibraryPickerDialog
         open={libraryOpen}
         projectId={detail.id}
         kind={kind}
         excludeHashes={existingHashes}
+        available={capacity[kind]}
         onClose={() => setLibraryOpen(false)}
       />
 

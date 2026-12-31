@@ -39,6 +39,7 @@ export const qk = {
   galleryAlbums: ["gallery", "albums"] as const,
   galleryImages: (projectId: string) => ["gallery", "images", projectId] as const,
   project: (id: string) => ["projects", id] as const,
+  addProjectImage: ["add-project-image"] as const,
   library: ["library-assets"] as const,
   /** 管理页和项目选择器的去重模式、筛选条件全部进 key。 */
   libraryAssets: (filters: LibraryFilters) => ["library-assets", filters] as const,

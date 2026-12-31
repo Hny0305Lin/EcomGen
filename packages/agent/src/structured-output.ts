@@ -2,7 +2,7 @@ import type { Model } from "@earendil-works/pi-ai";
 import { COMPOSITE_POLICIES, EDIT_EXECUTION_MODES, EDIT_OPERATIONS, MAX_SUITE_FORGE_SHOTS, MIN_SUITE_FORGE_SHOTS } from "@ecomgen/contracts";
 import { TEXT_CREATIVE_COPY } from "./text-creative-shot.js";
 import { IMAGE_INFERENCE_RECIPE_ID } from "@ecomgen/ecom-skill";
-import { LISTING_DESIGN } from "./listing-design.js";
+import { LISTING_DESIGN, REFERENCE_STYLE } from "./listing-design.js";
 
 export interface StructuredOutputSchema {
   name: string;
@@ -11,7 +11,7 @@ export interface StructuredOutputSchema {
 
 const noAdditionalProperties = { additionalProperties: false } as const;
 
-export function storyboardOutputSchema(includeTextCreative: boolean, includeDressFormAccessoryEvidence: boolean, recipeIds: readonly string[] = []): StructuredOutputSchema {
+export function storyboardOutputSchema(includeTextCreative: boolean, includeDressFormAccessoryEvidence: boolean, recipeIds: readonly string[] = [], includeReferenceStyle = false): StructuredOutputSchema {
   const itemProperties = {
     assetType: { type: "string" },
     displayName: { type: "string" },
@@ -25,6 +25,7 @@ export function storyboardOutputSchema(includeTextCreative: boolean, includeDres
     riskFlags: { type: "array", items: { type: "string" } },
     ...(recipeIds.length > 1 ? { recipeId: { type: "string", enum: recipeIds } } : {}),
     ...(recipeIds.includes(IMAGE_INFERENCE_RECIPE_ID) ? { listingDesign: { anyOf: [LISTING_DESIGN, { type: "null" }] } } : {}),
+    ...(includeReferenceStyle ? { referenceStyle: { anyOf: [REFERENCE_STYLE, { type: "null" }] } } : {}),
     sortOrder: { type: "integer", minimum: 0 },
     ...(includeTextCreative ? { textCreative: { anyOf: [TEXT_CREATIVE_COPY, { type: "null" }] } } : {}),
     ...(includeDressFormAccessoryEvidence ? { dressFormAccessoryEvidence: { anyOf: [{

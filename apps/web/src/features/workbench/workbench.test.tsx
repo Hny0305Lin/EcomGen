@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { Route, Routes } from "react-router";
@@ -404,6 +404,47 @@ describe("工作台 · 配置", () => {
     const input = screen.getByLabelText("上传素材");
     expect(input).toHaveAttribute("type", "file");
     expect(input).toHaveAttribute("accept", "image/*");
+    expect(screen.getByText("产品图 1/15 张，参考图 0 张，合计 1/20 张。")).toBeInTheDocument();
+  });
+
+  it("批量拖入图片只发送当前额度内的图片", async () => {
+    let posted = 0;
+    server.use(
+      http.post(`${BASE}/projects/:projectId/assets`, () => {
+        posted += 1;
+        return HttpResponse.json(ASSET_FIXTURE);
+      }),
+    );
+    renderWorkbench();
+    await screen.findByDisplayValue("无线耳机 SPU");
+    const input = screen.getByLabelText("上传素材");
+    const files = Array.from({ length: 25 }, (_, index) => new File([`image-${index}`], `image-${index}.png`, { type: "image/png" }));
+    fireEvent.drop(input.closest("label")!, { dataTransfer: { files } });
+    fireEvent.drop(input.closest("label")!, { dataTransfer: { files } });
+    await waitFor(() => expect(posted).toBe(14));
+    expect(screen.getByText(/最多还能添加 14 张产品图/)).toBeInTheDocument();
+    expect(screen.getByText(/产品图已达 15 张上限/)).toBeInTheDocument();
+  });
+
+  it("已有 15 张产品图和 4 张参考图，拖入一批参考图后粘贴仍只新增一张", async () => {
+    const assets = Array.from({ length: 19 }, (_, index) => ({ ...ASSET_FIXTURE, id: "uploaded-" + index,
+      role: index < 15 ? "PRODUCT_TRUTH" : "STYLE_REFERENCE", kind: index < 15 ? "PRODUCT" : "REFERENCE" }));
+    let posted = 0;
+    server.use(
+      http.get(`${BASE}/projects/:projectId`, () => HttpResponse.json(projectDetailPayload({ assets }))),
+      http.post(`${BASE}/projects/:projectId/assets`, () => {
+        posted += 1;
+        return HttpResponse.json(ASSET_FIXTURE);
+      }),
+    );
+    renderWorkbench();
+    const kinds = await screen.findByRole("group", { name: "素材类型" });
+    await userEvent.click(within(kinds).getByRole("button", { name: "参考图" }));
+    const files = Array.from({ length: 25 }, (_, i) => new File([String(i)], i + ".png", { type: "image/png" }));
+    fireEvent.drop(screen.getByLabelText("上传素材").closest("label")!, { dataTransfer: { files } });
+    fireEvent.paste(document.body, { clipboardData: { files } });
+    await screen.findByText(/产品图和参考图合计已达 20 张上限/);
+    await waitFor(() => expect(posted).toBe(1));
   });
 
   it("确认删除素材时调用 DELETE /assets/:id", async () => {

@@ -32,7 +32,7 @@ export interface PlanningConfigSnapshot {
   payload: {
     // promptLanguage 后于其他字段加入：旧快照没有它，保持可选，套用时由调用方落到默认值
     project: Pick<Project, "name" | "category" | "productDescription" | "verifiedFacts" | "prohibitedClaims" | "brandGuidelines" | "platformTargets" | "targetMarket" | "copyLanguage" | "reasoningProviderId" | "reasoningModelId" | "imageProviderId" | "imageModelId" | "segmentationModel" | "defaultMode" | "imageResolution" | "imageAspectRatio" | "candidatesPerType" | "webResearchEnabled"> & { promptLanguage?: Project["promptLanguage"] };
-    planning: { planningMode: PlanningMode; requestedTypes: string[]; requestedSuiteShots?: string[]; requestedFixedShotIds?: string[]; ecommerceSkillRecipeIds?: string[]; autoInferenceCount?: number; dressFormAdultProps?: boolean; targetImageCount: number | null; userInstruction: string | null };
+    planning: { planningMode: PlanningMode; requestedTypes: string[]; requestedSuiteShots?: string[]; requestedFixedShotIds?: string[]; ecommerceSkillRecipeIds?: string[]; autoInferenceCount?: number; referenceStyleCount?: number; dressFormAdultProps?: boolean; targetImageCount: number | null; userInstruction: string | null };
   };
   createdAt: string;
 }

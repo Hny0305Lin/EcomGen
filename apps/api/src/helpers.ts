@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import sharp from "sharp";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import {
+  AssetCapacityError,
+  checkAssetCapacity,
   EcomRepository,
   LocalAssetStore,
   type JobRecord,
@@ -13,8 +15,6 @@ import {
 import {
   ASSET_ROLES,
   MAX_CANDIDATES_PER_TYPE,
-  MAX_PRODUCT_IMAGE_ASSETS,
-  MAX_REFERENCE_IMAGE_ASSETS,
   MAX_TARGET_IMAGE_COUNT,
   MIN_TARGET_IMAGE_COUNT,
   SEGMENTATION_PROTOCOLS,
@@ -182,9 +182,9 @@ export function candidatesPerType(value: unknown): number {
   return count;
 }
 
-export function planningImageCount(value: unknown): number {
+export function planningImageCount(value: unknown, limit = MAX_TARGET_IMAGE_COUNT): number {
   const count = typeof value === "number" ? value : Number(value);
-  if (!Number.isInteger(count) || count < MIN_TARGET_IMAGE_COUNT || count > MAX_TARGET_IMAGE_COUNT) throw new ApiError(400, "VALIDATION_ERROR", `targetImageCount must be an integer between ${MIN_TARGET_IMAGE_COUNT} and ${MAX_TARGET_IMAGE_COUNT}`);
+  if (!Number.isInteger(count) || count < MIN_TARGET_IMAGE_COUNT || count > limit) throw new ApiError(400, "VALIDATION_ERROR", `targetImageCount must be an integer between ${MIN_TARGET_IMAGE_COUNT} and ${limit}`);
   return count;
 }
 
@@ -208,12 +208,22 @@ export function readSegmentationModel(repository: EcomRepository, value: unknown
 }
 
 export function assertProjectAssetCapacity(repository: Pick<EcomRepository, "listAssets">, projectId: string, role: AssetRole): void {
-  const assets = repository.listAssets(projectId).filter((asset) => asset.mimeType.startsWith("image/") && asset.purpose !== "SKU");
-  const limit = role === "PRODUCT_TRUTH" ? MAX_PRODUCT_IMAGE_ASSETS : MAX_REFERENCE_IMAGE_ASSETS;
-  const count = assets.filter((asset) => asset.role === role || (role !== "PRODUCT_TRUTH" && asset.role !== "PRODUCT_TRUTH")).length;
-  if (count >= limit) {
-    const label = role === "PRODUCT_TRUTH" ? "商品图" : "参考图";
-    throw new ApiError(400, "VALIDATION_ERROR", `项目最多上传 ${limit} 张${label}`);
+  try {
+    checkAssetCapacity(repository.listAssets(projectId), role);
+  } catch (error) {
+    if (error instanceof AssetCapacityError) throw new ApiError(400, "VALIDATION_ERROR", error.message);
+    throw error;
+  }
+}
+
+/** 并发上传时预检后的额度仍可能被占用，清理未入库的独立文件。 */
+export async function saveProjectAsset(repository: EcomRepository, storage: LocalAssetStore, input: Parameters<EcomRepository["createAsset"]>[0]) {
+  try {
+    return repository.createAsset(input);
+  } catch (error) {
+    await storage.delete(input.storagePath);
+    if (error instanceof AssetCapacityError) throw new ApiError(400, "VALIDATION_ERROR", error.message);
+    throw error;
   }
 }
 

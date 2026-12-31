@@ -1,10 +1,11 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { Route, Routes } from "react-router";
 import { describe, expect, it } from "vitest";
 
 import {
+  ASSET_FIXTURE,
   GENERATE_JOB_FIXTURE,
   ITEM_ID,
   PLAN_JOB_FIXTURE,
@@ -247,6 +248,68 @@ describe("工作台 · 规划", () => {
     await user.click(screen.getByRole("button", { name: /生成分镜/ }));
     await waitFor(() => expect(captured).toMatchObject({ planningMode: "AI", targetImageCount: 6, autoInferenceCount: 4, ecommerceSkillRecipeIds: ["courtyard-scene"] }));
     expect(captured).not.toHaveProperty("userInstruction");
+  });
+
+  it("拖入参考图后立即开启推理，等上传和项目刷新后才可提交", async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const reference = { ...ASSET_FIXTURE, id: "new-style", kind: "REFERENCE", role: "STYLE_REFERENCE" };
+    let uploaded = false;
+    server.use(
+      http.get(`${BASE}/projects/:projectId`, () => HttpResponse.json(projectDetailPayload({ assets: uploaded ? [ASSET_FIXTURE, reference] : [ASSET_FIXTURE] }))),
+      http.post(`${BASE}/projects/:projectId/assets`, async () => {
+        await pending;
+        uploaded = true;
+        return HttpResponse.json(reference);
+      }),
+    );
+    const user = userEvent.setup();
+    renderSetup();
+    const kinds = await screen.findByRole("group", { name: "素材类型" });
+    await user.click(within(kinds).getByRole("button", { name: "参考图" }));
+    const files = [new File(["reference"], "style.png", { type: "image/png" })];
+    fireEvent.drop(screen.getByLabelText("上传素材").closest("label")!, { dataTransfer: { files } });
+    await user.click(screen.getByRole("button", { name: "根据已上传的图片自动推理" }));
+    expect(await screen.findByRole("button", { name: "正在同步图片…" })).toBeDisabled();
+    finish();
+    expect(await screen.findByText("共 6 张，参考图风格 1 张，自动推理 5 张")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /生成分镜/ })).toBeEnabled();
+  });
+
+  it("自动推理会按已上传参考图逐张分配参考图风格分镜", async () => {
+    const user = userEvent.setup();
+    const captured = usePlanningCapture();
+    const references = Array.from({ length: 3 }, (_, index) => ({
+      id: `reference-${index + 1}`, projectId: PROJECT_ID, role: "STYLE_REFERENCE", kind: "REFERENCE",
+      storagePath: `assets/reference-${index + 1}.png`, hash: `reference-${index + 1}`, originalName: `reference-${index + 1}.png`,
+      mimeType: "image/png", width: 1024, height: 1024, createdAt: `2026-08-01T00:00:0${index + 1}.000Z`,
+    }));
+    server.use(http.get(`${BASE}/projects/:projectId`, () => HttpResponse.json(projectDetailPayload({ assets: [ASSET_FIXTURE, ...references] }))));
+    renderSetup();
+    await user.click(await screen.findByRole("button", { name: "根据已上传的图片自动推理" }));
+    expect(screen.getByText("共 6 张，参考图风格 3 张，自动推理 3 张")).toBeInTheDocument();
+    for (const name of ["室内场景图", "商品详情模块", "卖点主图"]) await user.click(screen.getByText(name));
+    expect(screen.getByLabelText("减少自动推理张数")).toBeDisabled();
+    expect(screen.getByText("共 6 张，参考图风格 3 张，自动推理 0 张，所选配方 3 张")).toBeInTheDocument();
+    for (let i = 0; i < 3; i++) await user.click(screen.getByLabelText("增加规划图片数"));
+    expect(screen.getByText("共 9 张，参考图风格 3 张，自动推理 3 张，所选配方 3 张")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /生成分镜/ }));
+    await waitFor(() => expect(captured).toMatchObject({
+      targetImageCount: 9, autoInferenceCount: 6, referenceStyleCount: 3, ecommerceSkillRecipeIds: ["indoor-scene", "item-detail", "item-selling-point"],
+    }));
+  });
+
+  it("允许 1 张产品图配 19 张参考图，自动补足风格镜头，不允许再增加普通镜头", async () => {
+    const assets = [ASSET_FIXTURE, ...Array.from({ length: 19 }, (_, i) => ({
+      ...ASSET_FIXTURE, id: "layout-" + i, role: "LAYOUT_REFERENCE", kind: "REFERENCE",
+    }))];
+    server.use(http.get(`${BASE}/projects/:projectId`, () => HttpResponse.json(projectDetailPayload({ assets }))));
+    const user = userEvent.setup();
+    renderSetup();
+    await user.click(await screen.findByRole("button", { name: "根据已上传的图片自动推理" }));
+    expect(screen.getByText("共 19 张，参考图风格 19 张，自动推理 0 张")).toBeInTheDocument();
+    expect(screen.getByLabelText("增加规划图片数")).toBeDisabled();
+    expect(screen.getByLabelText("减少规划图片数")).toBeDisabled();
   });
 
   it("自动推理需要产品图，切到手动选择不携带自动推理张数", async () => {

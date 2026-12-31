@@ -831,6 +831,28 @@ describe("EcomRepository", () => {
     database.close();
   });
 
+  it("在数据库入库和角色变更时原子执行素材额度", () => {
+    const database = openDatabase(":memory:");
+    const repository = new EcomRepository(database);
+    const provider = seedProvider(repository);
+    const project = repository.createProject(makeProjectInput(provider));
+    for (let index = 0; index < 15; index += 1) {
+      repository.createAsset({ projectId: project.id, role: "PRODUCT_TRUTH", storagePath: `assets/product-${index}.png`, hash: `product-${index}`, originalName: `${index}.png`, mimeType: "image/png", width: null, height: null });
+    }
+    expect(() => repository.createAsset({ projectId: project.id, role: "PRODUCT_TRUTH", storagePath: "assets/product-over.png", hash: "product-over", originalName: "over.png", mimeType: "image/png", width: null, height: null })).toThrow("15 张商品图");
+    for (let index = 0; index < 5; index += 1) {
+      repository.createAsset({ projectId: project.id, role: "STYLE_REFERENCE", storagePath: `assets/reference-${index}.png`, hash: `reference-${index}`, originalName: `reference-${index}.png`, mimeType: "image/png", width: null, height: null });
+    }
+    expect(() => repository.createAsset({ projectId: project.id, role: "STYLE_REFERENCE", storagePath: "assets/reference-over.png", hash: "reference-over", originalName: "reference-over.png", mimeType: "image/png", width: null, height: null })).toThrow("合计最多上传 20 张");
+    const product = repository.listAssets(project.id).find((asset) => asset.role === "PRODUCT_TRUTH")!;
+    const reference = repository.listAssets(project.id).find((asset) => asset.role === "STYLE_REFERENCE")!;
+    expect(() => repository.updateAssetRole(reference.id, "PRODUCT_TRUTH")).toThrow("15 张商品图");
+    expect(repository.updateAssetRole(product.id, "LAYOUT_REFERENCE")?.role).toBe("LAYOUT_REFERENCE");
+    expect(repository.updateAssetRole(reference.id, "PRODUCT_TRUTH")?.role).toBe("PRODUCT_TRUTH");
+    expect(repository.listAssets(project.id)).toHaveLength(20);
+    database.close();
+  });
+
   it("persists ordered project and temporary references on an edit turn", () => {
     const database = openDatabase(":memory:"); const repository = new EcomRepository(database); const provider = seedProvider(repository);
     const project = repository.createProject(makeProjectInput(provider));

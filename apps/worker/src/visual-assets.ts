@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { MAX_GENERATION_REFERENCE_IMAGES, MAX_PRODUCT_IMAGE_ASSETS, MAX_REFERENCE_IMAGE_ASSETS } from "@ecomgen/contracts";
+import { MAX_GENERATION_REFERENCE_IMAGES, MAX_PRODUCT_IMAGE_ASSETS, MAX_PROJECT_IMAGE_ASSETS } from "@ecomgen/contracts";
 
 export interface VisualAssetRecord {
   id: string;
@@ -26,9 +26,10 @@ export function selectVisionAssets<T extends VisualAssetRecord>(assets: T[]): T[
     .filter((asset) => asset.mimeType.startsWith("image/"))
     .slice()
     .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+  const products = images.filter((asset) => asset.role === "PRODUCT_TRUTH").slice(0, MAX_PRODUCT_IMAGE_ASSETS);
   return [
-    ...images.filter((asset) => asset.role === "PRODUCT_TRUTH").slice(0, MAX_PRODUCT_IMAGE_ASSETS),
-    ...images.filter((asset) => asset.role !== "PRODUCT_TRUTH").slice(0, MAX_REFERENCE_IMAGE_ASSETS),
+    ...products,
+    ...images.filter((asset) => asset.role !== "PRODUCT_TRUTH").slice(0, MAX_PROJECT_IMAGE_ASSETS - products.length),
   ];
 }
 

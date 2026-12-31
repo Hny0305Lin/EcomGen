@@ -12,7 +12,7 @@
 2. **P0：先采集真实 usage 和延迟，再做 A/B。** 当前 Agent 只取 assistant 文本，`AssistantMessage.usage` 没有进入任务遥测；`buildReasoningModel` 还把费率全部设为 0。没有 `cacheRead/cacheWrite/reasoning/TTFT`，无法证明优化真的生效。
 3. **P1：把本地确定性知识从“逐个工具调用”收敛成一次短的 guidance digest。** `read_platform_guidance` 和 `read_ecom_template` 都是本地只读函数；逐模板返回完整 `categoryTips` 会拉长工具结果和后续上下文。应保留 Agent 的业务决策权，但让它一次拿到按任务裁剪的结构化资料。
 4. **P1：用能力驱动的 Structured Output + 局部修复替代整段 JSON 重试。** 当前只有 DeepSeek 被注入 `json_object`；其它 Provider 依赖自然语言约束。校验失败后 Pi 会携带完整历史再次请求，并要求重新生成完整 JSON，形成明显的重复输入和输出开销。
-5. **P1：建立视觉输入预算。** 规划/帮写目前最多选择 6 张商品图 + 6 张参考图；压缩只解决单图体积，不能解决多轮重复。应按任务和模板角色选择最少必要图片，并在有可靠视觉摘要后让后续轮次只保留摘要/必要图片。
+5. **P1：建立视觉输入预算。** 规划/帮写目前最多选择 15 张产品图，产品图和参考图合计最多 20 张；压缩只解决单图体积，不能解决多轮重复。应按任务和模板角色选择最少必要图片，并在有可靠视觉摘要后让后续轮次只保留摘要/必要图片。
 6. **P1：按任务动态设置 reasoning level 和输出上限。** 分镜规划目前只区分“有 reasoning 就 medium”；自定义 Pi stream 没有显式的任务级 `maxTokens` 配置。应先记录实际 Provider 请求，再按复杂度选择 `off/minimal/low/medium`，并按目标图数设置输出预算。
 7. **P1：集中管理工具轮次和 Provider 重试。** 当前 Pi 工具循环没有项目级轮次预算，stream 则统一设置 2 次重试；重复工具调用或完整请求重试都可能成倍放大延迟与 Token。应按工作流、工具幂等键和错误类型显式控制。
 8. **P2：做精确结果缓存与 Responses API 评估。** 对同一项目事实、素材哈希、模板版本和请求参数的重复任务，可以直接复用已确认结果；对支持 Responses 的 Provider，再评估持久 reasoning/context。两者都应在 P0/P1 的指标稳定后推进。

@@ -6,6 +6,7 @@ import { loadSuiteShots, saveSuiteShots } from "../../lib/suiteSelection";
 
 import type { Job, ProjectDetail, PromptLanguage, TargetMarket, UpdateProjectInput } from "../../api/adapters/projectDetail";
 import { useApplyPlanningConfigSnapshot, usePlanningConfigSnapshots } from "../../api/hooks/usePlanningConfigSnapshots";
+import { useProjectImagesPending } from "../../api/hooks/useAssets";
 import { useCreatePlanningJob } from "../../api/hooks/usePlanning";
 import { useCopywritingResult, useCreateCopywritingJob, type CopywritingTarget } from "../../api/hooks/useCopywriting";
 import { useJob, useRetryJob } from "../../api/hooks/useJobs";
@@ -28,8 +29,8 @@ import { ASPECT_SELECT_OPTIONS, renderAspectOption } from "./aspectOptions";
 import { SuitePickerDialog } from "./SuitePickerDialog";
 import { SuitePromptEditor } from "./SuitePromptEditor";
 import { UserTemplateManager } from "./UserTemplateManager";
-import { DEFAULT_TARGET_IMAGE_COUNT, DRESS_FORM_RECIPE_ID, MARKET_GUIDANCE, MAX_TARGET_IMAGE_COUNT, MIN_DRESS_FORM_EXTENDED_LIMIT, MIN_DRESS_FORM_SHOTS, MIN_TARGET_IMAGE_COUNT, TARGET_MARKETS } from "@ecomgen/contracts";
-import { ECOMMERCE_SKILL_RECIPES, IMAGE_INFERENCE_RECIPE_ID, minimumRecipeShots } from "@ecomgen/ecom-skill";
+import { DEFAULT_TARGET_IMAGE_COUNT, DRESS_FORM_RECIPE_ID, MARKET_GUIDANCE, MAX_TARGET_IMAGE_COUNT, MAX_PROJECT_IMAGE_ASSETS, MAX_PRODUCT_IMAGE_ASSETS, planningShotLimit, isStyleReference, projectImageCapacity, MIN_DRESS_FORM_EXTENDED_LIMIT, MIN_DRESS_FORM_SHOTS, MIN_TARGET_IMAGE_COUNT, TARGET_MARKETS } from "@ecomgen/contracts";
+import { ECOMMERCE_SKILL_RECIPES, IMAGE_INFERENCE_RECIPE_ID, REFERENCE_STYLE_RECIPE_ID, minimumRecipeShots } from "@ecomgen/ecom-skill";
 import styles from "./workbench.module.css";
 
 function toLines(value: string[] | null | undefined): string {
@@ -176,7 +177,7 @@ export function SetupPanel({
   const visibleRecipes = useMemo(
     () => ECOMMERCE_SKILL_RECIPES.filter((recipe) =>
       recipe.workflows.includes("PLAN")
-      && recipe.id !== IMAGE_INFERENCE_RECIPE_ID && recipeMatchesProductType(recipe.id, productType),
+      && recipe.id !== IMAGE_INFERENCE_RECIPE_ID && recipe.id !== REFERENCE_STYLE_RECIPE_ID && recipeMatchesProductType(recipe.id, productType),
     ),
     [productType],
   );
@@ -187,6 +188,8 @@ export function SetupPanel({
     saveSuiteShots(detail.id, selectionMode === "SUITE" ? selectedSuiteShots : []);
   }, [detail.id, selectionMode, selectedSuiteShots]);
   const [selectedSkillRecipes, setSelectedSkillRecipes] = useState<string[]>([]);
+  const { products: productCount, total: imageCount } = projectImageCapacity(detail.assets);
+  const referenceCount = detail.assets.filter((asset) => isStyleReference(asset) && asset.purpose !== "SKU" && asset.mimeType.startsWith("image/")).length;
   const activeSelectedSkillRecipes = useMemo(
     () => selectedSkillRecipes.filter((id) => visibleRecipes.some((recipe) => recipe.id === id)),
     [visibleRecipes, selectedSkillRecipes],
@@ -196,11 +199,21 @@ export function SetupPanel({
   const [inferenceChoice, setInferenceChoice] = useState<"ALL" | number | null>(null);
   const inferFromImages = selectionMode === "AI" && !fixedShotIds.length && inferenceChoice !== null;
   const recipeMinimum = minimumRecipeShots(activeSelectedSkillRecipes);
-  const minPlanningCount = Math.max(MIN_TARGET_IMAGE_COUNT, recipeMinimum + Number(inferFromImages));
-  const planningCount = Math.max(targetImageCount, minPlanningCount);
+  const referenceStyleCount = inferFromImages ? referenceCount : 0;
+  const minInference = inferFromImages ? Math.max(1, referenceStyleCount) : 0;
+  const minPlanningCount = Math.max(MIN_TARGET_IMAGE_COUNT, recipeMinimum + minInference);
+  const planningCount = Math.max(Math.min(targetImageCount, MAX_TARGET_IMAGE_COUNT), minPlanningCount);
   const inferenceLimit = planningCount - recipeMinimum;
-  const inferenceCount = inferFromImages ? Math.min(inferenceLimit, inferenceChoice === "ALL" ? inferenceLimit : inferenceChoice) : 0;
-  const remainingCount = planningCount - inferenceCount;
+  const totalInferenceCount = inferFromImages ? Math.max(minInference, Math.min(inferenceLimit, inferenceChoice === "ALL" ? inferenceLimit : inferenceChoice)) : 0;
+  const inferenceCount = totalInferenceCount - referenceStyleCount;
+  const remainingCount = planningCount - totalInferenceCount;
+  const allocationSummary = [
+    `共 ${planningCount} 张`,
+    referenceStyleCount ? `参考图风格 ${referenceStyleCount} 张` : null,
+    !referenceStyleCount && !remainingCount ? "全部自动推理" : `自动推理 ${inferenceCount} 张`,
+    remainingCount ? `${activeSelectedSkillRecipes.length ? "所选配方" : "常规规划"} ${remainingCount} 张` : null,
+  ].filter(Boolean).join("，");
+  const overImageLimit = productCount > MAX_PRODUCT_IMAGE_ASSETS || imageCount > MAX_PROJECT_IMAGE_ASSETS;
   const dressFormOnly = dressFormSelected && activeSelectedSkillRecipes.length === 1 && !inferFromImages;
   const [dressFormAdultProps, setDressFormAdultProps] = useState(false);
   const canSelectAdultProps = selectionMode === "AI" && dressFormOnly && planningCount >= MIN_DRESS_FORM_EXTENDED_LIMIT;
@@ -366,10 +379,10 @@ export function SetupPanel({
   const canRetryPlan = job?.status === "FAILED" && job.retryable && !job.referenceSeries && !job.input?.autoGenerate
     && selectionMode !== "SUITE" && !inferFromImages && !activeSelectedSkillRecipes.length
     && !job.input?.autoInferenceCount && !job.input?.ecommerceSkillRecipeIds;
-  const productCount = detail.assets.filter((asset) => asset.role === "PRODUCT_TRUTH" && asset.mimeType.startsWith("image/")).length;
-  const referenceCount = detail.assets.filter((asset) => asset.role !== "PRODUCT_TRUTH" && asset.mimeType.startsWith("image/")).length;
   const pixelProtectionUnavailable = defaultMode === "PIXEL_PROTECTED" && productCount === 0;
-  const planningUnavailable = pixelProtectionUnavailable || (inferFromImages && !productCount);
+  const imagesPending = useProjectImagesPending(detail.id);
+  const waitingForImages = inferFromImages && imagesPending;
+  const planningUnavailable = pixelProtectionUnavailable || waitingForImages || (inferFromImages && (!productCount || overImageLimit));
   const copywritingJobQuery = useJob(detail.id, activeCopywritingJob?.id);
   const copywritingJob = copywritingJobQuery.data;
   const copywritingResult = useCopywritingResult(
@@ -479,10 +492,7 @@ export function SetupPanel({
     const suiteMode = selectionMode === "SUITE" && !fixedShotsSelected;
     const manualMode = !aiMode && !suiteMode;
     const selectedForProductType = selected.filter((id) => templateMatchesProductType(id, productType));
-    if (planningUnavailable) {
-      notification.error({ title: "请先上传至少一张产品图" });
-      return;
-    }
+    if (planningUnavailable) return;
     if (manualMode && selectedForProductType.length === 0 && !fixedShotsSelected && !dressFormSelected) {
       notification.error({ title: "至少选择一种图片类型" });
       return;
@@ -505,7 +515,8 @@ export function SetupPanel({
         userInstruction: instruction.trim() || undefined,
         candidatesPerType,
         ...(aiMode ? { targetImageCount: planningCount } : {}),
-        ...(aiMode && inferenceCount ? { autoInferenceCount: inferenceCount } : {}),
+        ...(aiMode && totalInferenceCount ? { autoInferenceCount: totalInferenceCount } : {}),
+        ...(aiMode && referenceStyleCount ? { referenceStyleCount } : {}),
         imageResolution,
         imageAspectRatio,
         regenerationKey: job?.status === "SUCCEEDED" ? randomUuid() : undefined,
@@ -586,7 +597,8 @@ export function SetupPanel({
             + (dressForm ? MIN_DRESS_FORM_SHOTS : 0);
           const imageCount = snapshot.payload.planning.targetImageCount ?? manualCount;
           const inferred = snapshot.payload.planning.autoInferenceCount;
-          const countLabel = inferred ? `${imageCount} 张 · 推理 ${inferred} 张` : dressForm ? `${aiMode ? "最多" : "至少"} ${imageCount} 张` : `${imageCount} 张`;
+          const stylesCount = snapshot.payload.planning.referenceStyleCount ?? 0;
+          const countLabel = inferred ? `${imageCount} 张${stylesCount ? ` · 参考图风格 ${stylesCount} 张` : ""} · 推理 ${inferred - stylesCount} 张` : dressForm ? `${aiMode ? "最多" : "至少"} ${imageCount} 张` : `${imageCount} 张`;
           const platform = snapshot.payload.project.platformTargets[0] ? PLATFORM_LABEL[snapshot.payload.project.platformTargets[0]] ?? "—" : "—";
           const market = MARKET_OPTIONS.find((option) => option.value === snapshot.payload.project.targetMarket)?.label ?? "—";
           const mode = snapshot.payload.project.defaultMode === "PIXEL_PROTECTED" ? "像素保护" : "创意模式";
@@ -842,12 +854,12 @@ export function SetupPanel({
               <div className={styles.inferencePanel}>
                 <div className={styles.stepper}>
                   <span>自动推理张数</span>
-                  <button type="button" aria-label="减少自动推理张数" disabled={inferenceCount <= 1} onClick={() => setInferenceChoice(inferenceCount - 1)}>−</button>
+                  <button type="button" aria-label="减少自动推理张数" disabled={totalInferenceCount <= minInference} onClick={() => setInferenceChoice(totalInferenceCount - 1)}>−</button>
                   <strong>{inferenceCount}</strong>
-                  <button type="button" aria-label="增加自动推理张数" disabled={inferenceCount >= inferenceLimit} onClick={() => setInferenceChoice(inferenceCount + 1)}>+</button>
+                  <button type="button" aria-label="增加自动推理张数" disabled={totalInferenceCount >= inferenceLimit} onClick={() => setInferenceChoice(totalInferenceCount + 1)}>+</button>
                 </div>
                 <p className={styles.researchHint}>
-                  {productCount ? `分析 ${productCount} 张产品图${referenceCount ? `，借鉴 ${referenceCount} 张参考图的版式和标注` : ""}，按平台要求搭配主图、卖点图、款式和场景。功能参数请填入「已核验事实」。${detail.webResearchEnabled && webResearchAvailable ? "可联网研究构图。" : "本次不联网。"}` : "请先上传至少一张产品图。参考图可选。"}
+                  {overImageLimit ? `请先将产品图减至 ${MAX_PRODUCT_IMAGE_ASSETS} 张以内，产品图和参考图合计不超过 ${MAX_PROJECT_IMAGE_ASSETS} 张。` : productCount ? `分析 ${productCount} 张产品图${referenceCount ? `，逐张分析 ${referenceStyleCount} 张参考图的构图、光影、配色和版式，每张对应一镜` : ""}，按平台要求搭配主图、卖点图、款式和场景。功能参数请填入「已核验事实」。${detail.webResearchEnabled && webResearchAvailable ? "可联网研究构图。" : "本次不联网。"}` : "请先上传至少一张产品图。参考图可选。"}
                 </p>
               </div>
             ) : null}
@@ -950,9 +962,7 @@ export function SetupPanel({
         ) : (
           <>
             {inferFromImages ? (
-              <p className={styles.allocationSummary} aria-live="polite">{remainingCount
-                ? `共 ${planningCount} 张，自动推理 ${inferenceCount} 张，${activeSelectedSkillRecipes.length ? "所选配方" : "常规规划"} ${remainingCount} 张`
-                : `共 ${planningCount} 张，全部自动推理`}</p>
+              <p className={styles.allocationSummary} aria-live="polite">{allocationSummary}</p>
             ) : (
               <p className={styles.hint}>{activeSelectedSkillRecipes.length > 1 ? `已选 ${activeSelectedSkillRecipes.length} 个配方，${planningCount} 镜将按选择顺序平均分配，每个配方至少 1 镜。` : dressFormSelected ? "第 5、6 镜补左右前 45°。上限为 9 张及以上时安排左右后 45°，并按原图补工艺细节。" : "可多选配方。不选时，AI 会根据商品卖点和素材安排分镜。"}</p>
             )}
@@ -970,7 +980,7 @@ export function SetupPanel({
               <button
                 type="button"
                 aria-label="增加规划图片数"
-                disabled={planningCount >= MAX_TARGET_IMAGE_COUNT}
+                disabled={planningCount >= (inferFromImages ? planningShotLimit(referenceStyleCount, recipeMinimum) : MAX_TARGET_IMAGE_COUNT)}
                 onClick={() => setTargetImageCount(planningCount + 1)}
               >
                 +
@@ -1041,7 +1051,7 @@ export function SetupPanel({
         </Button>
       ) : (
         <Button type="primary" disabled={planningUnavailable} loading={createPlan.isPending || planning} onClick={() => void submitPlan()}>
-          生成分镜
+          {waitingForImages ? "正在同步图片…" : "生成分镜"}
         </Button>
       )}
 

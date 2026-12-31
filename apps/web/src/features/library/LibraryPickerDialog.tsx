@@ -28,12 +28,14 @@ export function LibraryPickerDialog({
   projectId,
   kind,
   excludeHashes,
+  available,
   onClose,
 }: {
   open: boolean;
   projectId: string;
   kind: UserAssetKind;
   excludeHashes: Set<string>;
+  available: number;
   onClose: () => void;
 }) {
   const { notification } = App.useApp();
@@ -112,17 +114,17 @@ export function LibraryPickerDialog({
     setSelectedIds((current) => {
       const next = new Set(current);
       if (next.has(itemId)) next.delete(itemId);
-      else next.add(itemId);
+      else if (next.size < available) next.add(itemId);
       return next;
     });
   };
 
   const handleOk = async () => {
-    if (selectedIds.size === 0) return;
+    if (selectedIds.size === 0 || available === 0) return;
     let succeeded = 0;
     let failed = 0;
     let firstError = "";
-    for (const itemId of selectedIds) {
+    for (const itemId of [...selectedIds].slice(0, available)) {
       try {
         await copy.mutateAsync({ projectId, itemId, kind });
         succeeded += 1;
@@ -145,7 +147,7 @@ export function LibraryPickerDialog({
       open={open}
       title="从资产库添加"
       okText={selectedIds.size > 0 ? `添加 ${selectedIds.size} 张` : "添加"}
-      okButtonProps={{ disabled: selectedIds.size === 0 }}
+      okButtonProps={{ disabled: selectedIds.size === 0 || selectedIds.size > available, loading: copy.isPending }}
       cancelText="取消"
       onOk={handleOk}
       onCancel={onClose}
@@ -167,6 +169,7 @@ export function LibraryPickerDialog({
           aria-label="搜索资产库"
         />
       </div>
+      <p className={styles.hint}>当前还能添加 {available} 张{USER_ASSET_KIND_META[kind].label}。</p>
       <div className={styles.historyFilterRow}>
         <Select
           allowClear
@@ -235,6 +238,7 @@ export function LibraryPickerDialog({
               key={item.id}
               type="button"
               className={styles.historyItem}
+              disabled={copy.isPending || (!selectedIds.has(item.id) && selectedIds.size >= available)}
               data-selected={selectedIds.has(item.id)}
               aria-pressed={selectedIds.has(item.id)}
               aria-label={`选择 ${item.name}`}

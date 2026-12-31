@@ -6,15 +6,11 @@ function asset(id: string, role: string, createdAt: string) {
 }
 
 describe("visual asset selection", () => {
-  it("selects at most six product and six reference images in stable order", () => {
-    const assets = [
-      ...Array.from({ length: 7 }, (_, index) => asset(`product-${index + 1}`, "PRODUCT_TRUTH", `2026-01-01T00:00:0${index}Z`)),
-      ...Array.from({ length: 7 }, (_, index) => asset(`reference-${index + 1}`, "STYLE_REFERENCE", `2026-01-02T00:00:0${index}Z`)),
-    ];
-    expect(selectVisionAssets(assets).map((item) => item.id)).toEqual([
-      "product-1", "product-2", "product-3", "product-4", "product-5", "product-6",
-      "reference-1", "reference-2", "reference-3", "reference-4", "reference-5", "reference-6",
-    ]);
+  it("按稳定顺序优先保留最多 15 张产品图，再用参考图补至合计 20 张", () => {
+    const products = Array.from({ length: 16 }, (_, i) => asset(`product-${i}`, "PRODUCT_TRUTH", String(i).padStart(2, "0")));
+    const references = Array.from({ length: 19 }, (_, i) => asset(`reference-${i}`, "STYLE_REFERENCE", String(i).padStart(2, "0")));
+    expect(selectVisionAssets([...references, ...products].reverse())).toEqual([...products.slice(0, 15), ...references.slice(0, 5)]);
+    expect(selectVisionAssets([products[0]!, ...references])).toHaveLength(20);
   });
 
   it("uses only storyboard references for creative generation and caps non-product references", () => {

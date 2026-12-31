@@ -3,9 +3,9 @@ import type { SkuDerivation } from "@ecomgen/core";
 import { createHash } from "node:crypto";
 import type { JobRecord } from "@ecomgen/core";
 import { EXTERNAL_REQUEST_STARTED } from "@ecomgen/core";
-import { DEFAULT_DRESS_FORM_COLOR_MATCH_PROP, DRESS_FORM_ASPECT_RATIO, DRESS_FORM_COLOR_MATCH_VIEW, dressFormColorMatchProp, dressFormShotFromAssetType, fixedShotFromAssetType, seriesImageInputLimit, imageModelInputLimit, isSeedream55Model, resolveOpenAiImageSize, supportsOpenAiImageOutputFormat, supportsOpenAiImageQuality, updateDressFormColorMatchTitle } from "@ecomgen/contracts";
+import { DEFAULT_DRESS_FORM_COLOR_MATCH_PROP, DRESS_FORM_ASPECT_RATIO, DRESS_FORM_COLOR_MATCH_VIEW, dressFormColorMatchProp, dressFormShotFromAssetType, fixedShotFromAssetType, seriesImageInputLimit, imageModelInputLimit, isStyleReference, isSeedream55Model, resolveOpenAiImageSize, supportsOpenAiImageOutputFormat, supportsOpenAiImageQuality, updateDressFormColorMatchTitle } from "@ecomgen/contracts";
 import type { ImageAspectRatio, ImageResolution } from "@ecomgen/contracts";
-import { dressFormGenerationDirection, dressFormShotNotes, getTemplate, IMAGE_INFERENCE_RECIPE_ID, isSceneRecipe, updateDressFormColorMatchPrompt } from "@ecomgen/ecom-skill";
+import { dressFormGenerationDirection, dressFormShotNotes, getTemplate, IMAGE_INFERENCE_RECIPE_ID, REFERENCE_STYLE_RECIPE_ID, isSceneRecipe, updateDressFormColorMatchPrompt } from "@ecomgen/ecom-skill";
 import { imageEditCapabilitiesFor, highInputFidelityForOpenAiImageModel } from "@ecomgen/providers";
 import { assertPixelProtectedInputs, selectGenerationAssets, withGenerationAssetRoles, assignImageHandles } from "./visual-assets.js";
 import { extensionForMime, generationKeyFor, outputDerivatives } from "./context.js";
@@ -74,13 +74,17 @@ export async function executeGeneration(ctx: WorkerContext, job: JobRecord, sign
       return asset;
     });
   }
-  const inferred = item.ecommerceSkillRecipeIds?.[0] === IMAGE_INFERENCE_RECIPE_ID;
+  const styleShot = item.ecommerceSkillRecipeIds?.[0] === REFERENCE_STYLE_RECIPE_ID;
+  const inferred = styleShot || item.ecommerceSkillRecipeIds?.[0] === IMAGE_INFERENCE_RECIPE_ID;
   // 推理镜头的配色和版式逐张绑定，随机补图或带上其他款式会打乱 P/R 指代。
   const boundAssets = inferred ? samplingAssets.filter((asset) => referencedIds.includes(asset.id)) : projectAssets;
   const generationInputs = skuScene ? authorizedAssets() : !inferred && isSeedream55Model(model.id)
     ? selectGenerationAssets(samplingAssets, item, { maxImages: inputLimit ?? 0, seed: generationKey })
     : supportsImageReference ? selectGenerationAssets(boundAssets, item) : [];
   if (inferred) {
+    if (styleShot && (generationInputs.filter(isStyleReference).length !== 1 || generationInputs.filter((asset) => asset.role !== "PRODUCT_TRUTH").length !== 1)) {
+      throw new Error("MISSING_REQUIRED_ASSET: 参考图风格分镜需要一张对应的参考图，请核对素材或重新规划");
+    }
     if (generationInputs.length !== new Set(referencedIds).size || !generationInputs.some((asset) => asset.role === "PRODUCT_TRUTH")) {
       throw new Error("MISSING_REQUIRED_ASSET: 看图推理需要绑定的产品原图和参考图，请检查素材或重新规划");
     }

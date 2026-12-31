@@ -116,8 +116,9 @@ describe("executeGeneration 看图自动推理", () => {
   const design = { assetType: "infographic", promptInstruction: '保留 P2 蓝球，参考 R1 放大细节。主标题 "Feather & Bell"',
     referencedAssets: ["blue", "detail"], ecommerceSkillRecipeIds: ["image-inference"], mode: "CREATIVE" };
 
-  it.each([["doubao-seedream-5-5-261028", "CREATIVE"], ["gpt-image-1", "PIXEL_PROTECTED"]])("%s 只发送指定配色和版式，保留原图指代和文案", async (model, mode) => {
-    const { request, inputAssets } = await generateShot(model, assets, 4, { ...design, mode });
+  it.each([["doubao-seedream-5-5-261028", "CREATIVE", "reference-style"], ["gpt-image-1", "PIXEL_PROTECTED", "reference-style"],
+    ["gpt-image-1", "CREATIVE", "image-inference"]])("%s 只发送指定配色和版式，保留原图指代和文案", async (model, mode, recipe) => {
+    const { request, inputAssets } = await generateShot(model, assets, 4, { ...design, mode, ecommerceSkillRecipeIds: [recipe] });
     expect(inputAssets.map((asset) => asset.id)).toEqual(["blue", "detail"]);
     expect(request?.images?.map((image) => image.filename)).toEqual(["blue.png", "detail.png"]);
     expect(request?.prompt).toContain("Image 1 (P2): PRODUCT TRUTH");
@@ -127,6 +128,7 @@ describe("executeGeneration 看图自动推理", () => {
 
   it("素材丢失或模型容量不足时阻止错款生图", async () => {
     await expect(generateShot("gpt-image-1", assets.filter((a) => a.id !== "blue"), 2, design)).rejects.toThrow("MISSING_REQUIRED_ASSET");
+    await expect(generateShot("gpt-image-1", assets, 4, { ...design, ecommerceSkillRecipeIds: ["reference-style"], referencedAssets: ["blue", "poster", "detail"] })).rejects.toThrow("MISSING_REQUIRED_ASSET");
     await expect(generateShot("gpt-image-1", assets, 1, design)).rejects.toThrow("CAPABILITY_UNSUPPORTED");
   });
 });

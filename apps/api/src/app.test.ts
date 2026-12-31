@@ -478,7 +478,7 @@ describe("多 SKU 裂变场景", () => {
 describe("asset library", () => {
   it("SKU 专用上传不占用项目素材容量，普通上传仍受容量限制", async () => {
     const project = seedProject("sku-upload-capacity");
-    for (let index = 0; index < 6; index += 1) {
+    for (let index = 0; index < 15; index += 1) {
       repository.createAsset({ projectId: project.id, role: "PRODUCT_TRUTH", storagePath: `assets/${project.id}/${index}.png`, hash: `existing-${index}`, originalName: `${index}.png`, mimeType: "image/png", width: null, height: null });
     }
     const boundary = "----ecomgen-sku-capacity";
@@ -668,11 +668,12 @@ describe("asset library", () => {
     const source = await seedSourceAsset(repository, seedProject("source").id, await samplePng());
 
     const capacityTarget = seedProject("target-capacity");
-    for (let index = 0; index < 6; index += 1) {
+    for (let index = 0; index < 15; index += 1) {
       repository.createAsset({ projectId: capacityTarget.id, role: "PRODUCT_TRUTH", storagePath: `assets/${capacityTarget.id}/${index}.png`, hash: `hash-${index}`, originalName: `${index}.png`, mimeType: "image/png", width: null, height: null });
     }
-    const overCapacity = await app.inject({ method: "POST", url: `/api/v1/projects/${capacityTarget.id}/assets/from-library`, payload: { itemId: `asset:${source.id}`, kind: "PRODUCT" } });
-    expect(overCapacity.statusCode).toBe(400);
+    const productOverCapacity = await app.inject({ method: "POST", url: `/api/v1/projects/${capacityTarget.id}/assets/from-library`, payload: { itemId: `asset:${source.id}`, kind: "PRODUCT" } });
+    expect(productOverCapacity.statusCode).toBe(400);
+    expect(productOverCapacity.json<{ error: { message: string } }>().error.message).toContain("15 张商品图");
 
     const duplicateTarget = seedProject("target-duplicate");
     const first = await app.inject({ method: "POST", url: `/api/v1/projects/${duplicateTarget.id}/assets/from-library`, payload: { itemId: `asset:${source.id}` } });
@@ -682,6 +683,24 @@ describe("asset library", () => {
     expect(second.statusCode).toBe(200);
     expect(second.json<{ id: string }>().id).toBe(firstAssetId);
     expect(repository.listAssets(duplicateTarget.id)).toHaveLength(1);
+  });
+
+  it("批量并发上传不能突破商品图 15 张或图片合计 20 张上限", async () => {
+    const project = seedProject("concurrent-asset-capacity");
+    for (let index = 0; index < 18; index += 1) {
+      repository.createAsset({ projectId: project.id, role: index < 15 ? "PRODUCT_TRUTH" : "STYLE_REFERENCE", storagePath: `assets/${project.id}/seed-${index}.png`, hash: `seed-hash-${index}`, originalName: `${index}.png`, mimeType: "image/png", width: null, height: null });
+    }
+    const boundary = "----ecomgen-bulk-capacity";
+    const postUpload = async (index: number) => app.inject({
+      method: "POST",
+      url: `/api/v1/projects/${project.id}/assets`,
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      payload: multipartBody(boundary, { field: "file", filename: `new-${index}.png`, mimeType: "image/png", content: await samplePng({ r: index * 40, g: 90, b: 130 }) }, { kind: "REFERENCE" }),
+    });
+    const results = await Promise.all([postUpload(1), postUpload(2), postUpload(3), postUpload(4)]);
+    expect(results.filter((result) => result.statusCode === 200)).toHaveLength(2);
+    expect(results.filter((result) => result.statusCode === 400)).toHaveLength(2);
+    expect(repository.listAssets(project.id).filter((asset) => asset.purpose !== "SKU")).toHaveLength(20);
   });
 
   it("重复上传项目图片时复用已有素材，避免容量错误提示", async () => {
@@ -1735,7 +1754,7 @@ describe("POST /api/v1/projects/:projectId/planning-jobs 规划指纹", () => {
   });
 
   it("看图推理要求商品真值，预留配方张数并按自动推理张数区分任务", async () => {
-    const provider = saveProvider(DEFAULT_MODELS.map((model) => ({ ...model, maxInputImages: 1 })));
+    const provider = saveProvider(DEFAULT_MODELS.map((model) => ({ ...model, maxInputImages: model.imageApiKind ? 2 : 1 })));
     const project = makeProject(provider.id);
     const submit = (payload: Record<string, unknown>) => app.inject({ method: "POST", url: "/api/v1/projects/" + project.id + "/planning-jobs", payload });
     await seedSourceAsset(repository, project.id, await samplePng({ r: 10, g: 20, b: 30 }), "STYLE_REFERENCE");
@@ -1746,15 +1765,29 @@ describe("POST /api/v1/projects/:projectId/planning-jobs 规划指纹", () => {
       { autoInferenceCount: 1, planningMode: "MANUAL", requestedTypes: ["lifestyle-scene"] },
       { autoInferenceCount: 5, ecommerceSkillRecipeIds: ["outdoor-scene", "indoor-scene"] },
       { autoInferenceCount: 3, ecommerceSkillRecipeIds: ["dress-form-multi-view"] },
-      { ecommerceSkillRecipeIds: ["image-inference"] },
+      { ecommerceSkillRecipeIds: ["image-inference"] }, { ecommerceSkillRecipeIds: ["reference-style"] },
+      { referenceStyleCount: 1 }, { autoInferenceCount: 2, referenceStyleCount: 2 }, { autoInferenceCount: 2, targetImageCount: 13 },
     ]) expect((await submit(invalid)).statusCode).toBe(400);
     const first = await submit({ autoInferenceCount: 6 });
     expect(first.statusCode).toBe(202);
-    expect(first.json().input).toMatchObject({ targetImageCount: 6, autoInferenceCount: 6 });
+    expect(first.json().input).toMatchObject({ targetImageCount: 6, autoInferenceCount: 6, referenceStyleCount: 1 });
     expect((await submit({ autoInferenceCount: 6 })).json().id).toBe(first.json().id);
     expect((await submit({ autoInferenceCount: 2 })).json().id).not.toBe(first.json().id);
     await seedSourceAsset(repository, project.id, await samplePng({ r: 15, g: 25, b: 35 }), "STYLE_REFERENCE");
     expect((await submit({ autoInferenceCount: 6 })).json().id).not.toBe(first.json().id);
+    expect((await submit({ autoInferenceCount: 1 })).statusCode).toBe(400);
+    for (let i = 2; i < 19; i++) await seedSourceAsset(repository, project.id, await samplePng({ r: i, g: 40, b: 60 }), "STYLE_REFERENCE");
+    expect((await submit({ targetImageCount: 19, autoInferenceCount: 19 })).statusCode).toBe(202);
+  });
+
+  it("单图生图模型不能同时使用产品图和参考图", async () => {
+    const provider = saveProvider(DEFAULT_MODELS.map((model) => ({ ...model, maxInputImages: 1 })));
+    const project = makeProject(provider.id);
+    await seedSourceAsset(repository, project.id, await samplePng());
+    await seedSourceAsset(repository, project.id, await samplePng({ r: 2, g: 7, b: 15 }), "STYLE_REFERENCE");
+    const result = await app.inject({ method: "POST", url: `/api/v1/projects/${project.id}/planning-jobs`, payload: { autoInferenceCount: 1 } });
+    expect(result.statusCode).toBe(422);
+    expect(result.json().error.message).toContain("至少 2 张");
   });
 
   it("技能规划检查商品素材与已声明的模型能力，并将配方写入任务指纹", async () => {

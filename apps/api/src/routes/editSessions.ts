@@ -17,6 +17,7 @@ import type { ApiContext } from "../context.js";
 import { ApiError } from "../errors.js";
 import {
   assertProjectAssetCapacity,
+  saveProjectAsset,
   clampCandidates,
   contentHash,
   ensureProject,
@@ -182,7 +183,7 @@ export function registerEditSessionRoutes(app: FastifyInstance, ctx: ApiContext)
     }
     const role = roleForReferencePurpose(temporary.purpose); assertProjectAssetCapacity(repository, session.projectId, role);
     const content = await storage.read(temporary.storagePath); const stored = await storage.putAsset(session.projectId, temporary.originalName, content);
-    const asset = repository.createAsset({ projectId: session.projectId, role, storagePath: stored.path, hash: stored.hash, originalName: temporary.originalName, mimeType: temporary.mimeType, width: null, height: null });
+    const asset = await saveProjectAsset(repository, storage, { projectId: session.projectId, role, storagePath: stored.path, hash: stored.hash, originalName: temporary.originalName, mimeType: temporary.mimeType, width: null, height: null });
     repository.deleteEditReferenceAsset(temporary.id); await storage.delete(temporary.storagePath); return reply.code(201).send(publicReferenceAsset(asset));
   });
   app.patch("/api/v1/edit-sessions/:sessionId/memory", async (request) => {
