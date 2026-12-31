@@ -39,6 +39,20 @@ async function decode(input,raw) {
   }
   return createImageBitmap(new Blob([input]),{imageOrientation:'from-image'});
 }
+// Canvas 解码后总会给出 RGBA，只有原始 PNG 才能区分不带透明通道的图片和涂满的选区。
+function pngHasAlpha(bytes) {
+  if (bytes[0]!==0x89 || bytes.length<33) return false;
+  const png=Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  if (png.toString('hex',0,8)!=='89504e470d0a1a0a') return false;
+  // IHDR 的颜色类型 4 和 6 自带 alpha，其余类型可在首个 IDAT 前通过 tRNS 指定透明度。
+  if (png[25]===4 || png[25]===6) return true;
+  for (let offset=33;offset+12<=png.length;offset+=12+png.readUInt32BE(offset)) {
+    const type=png.toString('ascii',offset+4,offset+8);
+    if (type==='IDAT') break;
+    if (type==='tRNS') return true;
+  }
+  return false;
+}
 function density(bytes,dpi) {
   const chunk=Buffer.alloc(21);chunk.writeUInt32BE(9);chunk.write('pHYs',4);
   for (const offset of [8,12]) chunk.writeUInt32BE(Math.round(dpi/0.0254),offset);
@@ -65,12 +79,13 @@ export default function sharp(input,opts={}) {
   });}
   const pipe={
     async metadata(){
-      const image=await decode(input,opts.raw),{width,height}=image; image.close?.();
       const data=typeof input==='string'?await readFile(input):input;
-      return {width,height,format:data[0]===255?'jpeg':data[0]===82?'webp':'png'};
+      const image=await decode(data,opts.raw),{width,height}=image; image.close?.();
+      const format=data[0]===255?'jpeg':data[0]===82?'webp':'png';
+      return {width,height,format,...(format==='png' && !opts.raw && {hasAlpha:pngHasAlpha(data)})};
     },
     rotate:()=>pipe,autoOrient:()=>pipe,ensureAlpha:()=>pipe,removeAlpha:()=>pipe,
-    greyscale(){gray=true;return pipe;},extractChannel(n){channel=n;return pipe;},
+    greyscale(){gray=true;return pipe;},extractChannel(n){channel=n==='alpha'?3:n;return pipe;},
     flop:()=>effect('none',true),flip:()=>effect('none',false,true),
     modulate:({hue,saturation,brightness})=>effect('hue-rotate('+hue+'deg) saturate('+saturation+') brightness('+brightness+')'),
     flatten:({background})=>effect('none',false,false,background),blur:n=>effect('blur('+n+'px)'),
